@@ -703,6 +703,18 @@ begin
   M.State.Source.DropLink('stock.o,l>lines.order_id,line');
   M.State.LoadLinkChoices('*stock.o,l>lines.order_id,line', '');
   Check('and read back', M.State.UsedLinkKeys = '*stock.o,l>lines.order_id,line');
+  { where you were, in a database that answers later }
+  Click(M.ToolsPage, '‹ Back');
+  Click(M.SidePage, 'lines');
+  Settle;
+  M.State.AddSort(ColRef('name'), True);
+  M.ShowAll;
+  Settle;
+  Fresh;
+  Click(M.StartPage, 'Continue where you were: lines in pairs.sqlite');
+  Settle;
+  Check('a database file is continued too', (M.State.View.Table = 'lines') and (Length(M.State.View.Order) = 1)
+    and (CellAt(1, Column('name')) = 'item 4'));
   Fresh;
   DeleteFile(fileName);
 end;

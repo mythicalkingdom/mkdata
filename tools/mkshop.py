@@ -3,6 +3,7 @@
 
   tools/mkshop.py --inc src/shopdata.inc    the small part that is compiled into mkdata (for TMemSource)
   tools/mkshop.py --sql shop.sql            SQL for SQLite (M2 makes the full file from it); --full for the large one
+  tools/mkshop.py --sql shop.sql --dialect pg|maria    the same for PostgreSQL or MariaDB
 """
 import argparse
 import datetime
@@ -176,28 +177,49 @@ def write_inc(path, t):
         f.write(');\n')
 
 
-def write_sql(path, t):
+def write_sql(path, t, dialect='sqlite'):
     types = {'i': 'integer', 's': 'text', 'd': 'date', 'm': 'numeric(12,2)', 'b': 'boolean'}
+    if dialect == 'maria':      # a unique or indexed text column needs a length there
+        types['s'] = 'varchar(500)'
     with open(path, 'w', encoding='utf-8') as f:
+        if dialect == 'maria':  # names in double quotes, and a backslash is a backslash, as in the other two
+            f.write("set sql_mode = 'ANSI_QUOTES,NO_BACKSLASH_ESCAPES';\n")
         f.write('begin;\n')
-        for name, _, cols in SCHEMA:
+        said = lambda s: "'%s'" % s.replace("'", "''")
+        later = []      # a server wants the other table there first: the foreign keys are added at the end
+        for name, about, cols in SCHEMA:
             defs = []
-            for cname, kind, flags, _ in cols:
+            for cname, kind, flags, comment in cols:
                 flag, _, ref = flags.partition('>')
                 d = '"%s" %s' % (cname, types[kind])
                 d += ' primary key' if 'k' in flag else ''
                 d += ' not null' if 'n' in flag else ''
                 d += ' unique' if 'u' in flag else ''
+                if comment and dialect == 'pg':
+                    later.append('comment on column "%s"."%s" is %s;\n' % (name, cname, said(comment)))
+                if comment and dialect == 'maria':
+                    d += ' comment %s' % said(comment)
                 if ref:
-                    d += ' references "%s"("%s")' % tuple(ref.split('.'))
+                    if dialect != 'sqlite':
+                        later.append('alter table "%s" add foreign key ("%s") references "%s"("%s");\n' % ((name, cname) + tuple(ref.split('.'))))
+                    else:
+                        d += ' references "%s"("%s")' % tuple(ref.split('.'))
                 defs.append(d)
             defs += ['check (%s)' % c for c in CHECKS.get(name, [])]
-            f.write('create table "%s" (%s);\n' % (name, ', '.join(defs)))
+            options = ''
+            if about and dialect == 'pg':
+                later.append('comment on table "%s" is %s;\n' % (name, said(about)))
+            if about and dialect == 'maria':
+                options = ' comment %s' % said(about)
+            f.write('create table "%s" (%s)%s;\n' % (name, ', '.join(defs), options))
             for x in INDEXES.get(name, []):
                 f.write('create index "%s_%s" on "%s"("%s");\n' % (name, x, name, x))
             for row in t[name]:
-                values = ['null' if v is None else str(v) if isinstance(v, int) else "'%s'" % v.replace("'", "''") for v in row]
+                values = ['null' if v is None else ('true' if v else 'false') if kind == 'b' and dialect == 'pg'
+                          else str(v) if isinstance(v, int) else "'%s'" % v.replace("'", "''")
+                          for v, (_, kind, _, _) in zip(row, cols)]
                 f.write('insert into "%s" values (%s);\n' % (name, ', '.join(values)))
+        f.write(''.join(later))
         f.write('create view "%s" as %s;\ncommit;\n' % VIEW)
 
 
@@ -206,8 +228,9 @@ if __name__ == '__main__':
     ap.add_argument('--inc')
     ap.add_argument('--sql')
     ap.add_argument('--full', action='store_true')
+    ap.add_argument('--dialect', choices=['sqlite', 'pg', 'maria'], default='sqlite')
     a = ap.parse_args()
     if a.inc:
         write_inc(a.inc, build(False))
     if a.sql:
-        write_sql(a.sql, build(a.full))
+        write_sql(a.sql, build(a.full), a.dialect)

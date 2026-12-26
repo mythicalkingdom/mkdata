@@ -74,6 +74,7 @@ const
   cmLinkByHand = 66;
   cmOnlyWith = 67;          { a related table; ArgRef: the value that is there when there is one; N 1: the lines without }
   cmHandAlso = 68;          { S: a column of the key there; S2: the column here that holds it }
+  cmContinue = 69;          { back to what was looked at last }
   cmDropLink = 54;          { S: the link's key }
   cmMoveSort = 53;          { a drag: N from, DropAt to }
 
@@ -91,6 +92,7 @@ type
     Names, Kinds: array of string;
     Error: string;               { why the last one did not open }
     Connecting: string;          { the one being opened; '' none }
+    Last: string;                { what was looked at last time: "orders in Office"; '' nothing }
   end;
 
 procedure BuildStart(p: TPage; const list: TStartList);
@@ -170,6 +172,11 @@ begin
       p.NewLine(22);
     end;
     p.NewLine(20);
+  end;
+  if (list.Last <> '') and (list.Connecting = '') then
+  begin
+    p.Add(ikButton, 'Continue where you were: ' + Cut(list.Last, 70), cmContinue, [isOn]);
+    p.NewLine(48);
   end;
   Heading(p, 'YOUR DATABASES');
   if Length(list.Names) = 0 then

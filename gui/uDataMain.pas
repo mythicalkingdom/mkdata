@@ -38,6 +38,8 @@ type
     FWasBusy: Boolean;
     FSaved: TDbSavedList;
     FLinkStore: string;                  { the open database, in the settings file }
+    FWhere, FRemembered: string;         { how the open database is opened again; what was last written of it }
+    FResume: Boolean;                    { the database being opened is to show what was looked at last }
     FQuiet: Boolean;
     procedure Tick(Sender: TObject);
     function StartList: TStartList;
@@ -61,6 +63,9 @@ type
     procedure OpenFilter(const ref: TColRef);
     procedure SaveLinks;
     procedure LoadLinks;
+    procedure Remember;
+    procedure Resume;
+    procedure Continue_;
     procedure BuildBelow;
     function ViewsFile: string;
     procedure SaveNamedView;
@@ -228,6 +233,7 @@ var
   c: TDbConn;
 begin
   Result := Default(TStartList);
+  if GetSetting('last.where', '') <> '' then Result.Last := GetSetting('last.title', '');
   SetLength(Result.Names, Length(FSaved));
   SetLength(Result.Kinds, Length(FSaved));
   for i := 0 to High(FSaved) do
@@ -266,6 +272,7 @@ procedure TDataMain.OpenSaved(i: Integer);
 var
   password: string;
 begin
+  FResume := False;
   password := '';
   if not Quiet and not FSaved[i].AskPassword and (FSaved[i].Conn.Kind = skPostgres) then
     password := KeyringLookup(AccountOf(FSaved[i].Conn));
@@ -277,6 +284,7 @@ procedure TDataMain.OpenFile(const fileName: string);
 var
   c: TDbSaved;
 begin
+  FResume := False;
   c := Default(TDbSaved);
   c.Name := ExtractFileName(fileName);
   c.Conn.Kind := skSqlite;
@@ -327,6 +335,7 @@ end;
 { the database being opened has said how it went }
 procedure TDataMain.OpenOpened;
 var
+  i: Integer;
   password, why: string;
   keep: Boolean;
   src: TSqlSource;
@@ -340,7 +349,12 @@ begin
     FOpeningPassword := '';
     FState.Open(src);
     FLinkStore := LinkStoreOf(FOpeningSaved.Conn);
+    FWhere := '';
+    for i := 0 to High(FSaved) do
+      if FSaved[i].Name = FOpeningSaved.Name then FWhere := 'conn:' + FSaved[i].Name;
+    if (FWhere = '') and (FOpeningSaved.Conn.Kind = skSqlite) then FWhere := 'file:' + FOpeningSaved.Conn.Database;
     LoadLinks;
+    if FResume then Resume;
     Caption := 'mkdata — ' + FOpeningSaved.Name;
     ShowAll;
   end
@@ -446,6 +460,7 @@ begin
     FSelecting := False;
   end;
   FGrid.DiscardBitmap;
+  Remember;
 end;
 
 procedure TDataMain.ShowSelection;
@@ -777,6 +792,72 @@ begin
   else BuildDefinition(FDefP, FState, Trim(FDefFind.Text));
 end;
 
+{ what is on the screen, kept so that the start screen can offer it again.  Rows reached from one record are not: the
+  record may be gone }
+procedure TDataMain.Remember;
+var
+  now, said: string;
+begin
+  if (FState.Source = nil) or not FState.HasTable or (FWhere = '') or (FState.View.FromTable <> '') then exit;
+  if FWhere = 'shop' then said := 'the sample shop'
+  else if Copy(FWhere, 1, 5) = 'file:' then said := ExtractFileName(Copy(FWhere, 6, MaxInt))
+  else said := Copy(FWhere, 6, MaxInt);
+  if FState.SavedName <> '' then said := FState.SavedName + ' in ' + said
+  else said := TableLabel(FState.Source, FState.View.Table) + ' in ' + said;
+  now := FWhere + #10 + said + #10 + FState.SavedName + #10 + ViewText(FState.View);
+  if now = FRemembered then exit;
+  FRemembered := now;
+  PutSetting('last.where', FWhere);
+  PutSetting('last.title', said);
+  PutSetting('last.saved', FState.SavedName);
+  PutSetting('last.view', ViewText(FState.View));
+end;
+
+{ the database is open: show the view that was on the screen }
+procedure TDataMain.Resume;
+var
+  said, kept: string;
+begin
+  FResume := False;
+  said := GetSetting('last.saved', '');
+  FState.ShowSaved(said, GetSetting('last.view', ''));
+  { it may have been changed and not saved: the dot says so, as it did }
+  if said = '' then exit;
+  kept := SavedText(ViewsFile, FLinkStore, said);
+  if kept = '' then FState.SavedName := '' else FState.SavedBody := kept;
+end;
+
+procedure TDataMain.Continue_;
+var
+  where: string;
+  i: Integer;
+begin
+  where := GetSetting('last.where', '');
+  if where = 'shop' then
+  begin
+    FState.Open(TMemSource.Create);
+    FLinkStore := 'sample';
+    FWhere := 'shop';
+    LoadLinks;
+    Resume;
+    exit;
+  end;
+  if Copy(where, 1, 5) = 'file:' then
+  begin
+    OpenFile(Copy(where, 6, MaxInt));
+    FResume := True;
+    exit;
+  end;
+  for i := 0 to High(FSaved) do
+    if 'conn:' + FSaved[i].Name = where then
+    begin
+      OpenSaved(i);
+      FResume := True;
+      exit;
+    end;
+  FStartError := 'That database is no longer in your list.';
+end;
+
 procedure TDataMain.LoadLinks;
 begin
   FState.ViewNames := SavedNames(ViewsFile, FLinkStore);
@@ -832,8 +913,10 @@ begin
   case Cmd of
     cmOpenShop:
       begin
+        FResume := False;
         FState.Open(TMemSource.Create);
         FLinkStore := 'sample';
+        FWhere := 'shop';
         LoadLinks;
       end;
     cmTable: FState.OpenTable(Item.S);
@@ -993,6 +1076,7 @@ begin
         SaveLinks;
       end;
     cmOnlyWith: FState.OnlyWith(Item.Ref, Item.N = 1);
+    cmContinue: Continue_;
     cmDropLink:
       begin
         FState.DropLink(Item.S);

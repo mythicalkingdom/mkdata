@@ -110,6 +110,8 @@ What made it easy to approach (choices listed on the screen, menus in plain word
 | A click on the `›` of a cell opens what it leads to, a click elsewhere in the cell only selects it | One step (A7) without making every click on a number jump away |
 | The line under the grid is taller in a narrow window | With the panel open its buttons did not fit two lines. The height depends on the width only, so the grid does not jump |
 | One filter for each column | Enough for step 1's window; a second one on the same column replaces the first. `between` covers ranges |
+| "Continue where you were: orders in NAME" stands above the list of databases | A2 asks for the last view in one click; a named view was two, after opening its database. It brings back table, columns, filters and sort, saved or not. Rows reached from one record are not remembered: the record may be gone |
+| A1 to A13 are run on the sample shop twice: the made-up data, and the same shop loaded into PostgreSQL | The same numbers hold in both. It found a crumb without its number on a real database. The loaded copy has no trigger, so that one line of A13 is left out there |
 | No table of actions (`uActions`) yet; V5 holds because the menus have only Quit and Dark | To be made when menus get more |
 | `tools/slowline` is in Python, and `tools/testdb.sh` in shell | Test tools only; nothing of them is in the program. Its delay is a round trip, half each way |
 | The definition shows each column's value from one row | The other way the owner finds columns is by looking at data sideways; this shows it downwards. A suggestion of the planner, not asked for |

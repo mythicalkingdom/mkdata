@@ -470,11 +470,13 @@ end;
 procedure TAppState.OpenRelated(r: Integer; const path: TLinkPath);
 var
   from, name, key, table: string;
+  n: Integer;
 begin
   from := View.Table;
   name := RowName(from, Rows, r);
   key := Rows.RowKey(r);
   table := PathTable(Source, from, path);
+  n := Rows.RelatedCount(r, path);        { what the cell that was clicked says, if it has said it }
   Push;
   SavedName := '';
   View := DefaultView(Source, table);
@@ -488,7 +490,8 @@ begin
   Col := 0;
   Refresh_;
   Crumb := TableLabel(Source, from) + ' › ' + name + ' › ' + TableLabel(Source, table);
-  if not Source.Deferred then Crumb := Crumb + ' (' + IntToStr(Rows.TotalCount) + ')';
+  if not Source.Deferred then n := Rows.TotalCount;
+  if n >= 0 then Crumb := Crumb + ' (' + IntToStr(n) + ')';
 end;
 
 procedure TAppState.OneRowFor(const path: TLinkPath);

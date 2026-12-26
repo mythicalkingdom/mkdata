@@ -16,9 +16,15 @@ Left of M4:
 
 * The sample shop's awkward cases are only partly in the tests: a link to a target that is not unique is refused.
 * The owner looks through the suggestions on their own databases without declared keys; the rules for names are then adjusted.
-* A1 to A13 and V1 to V8 as one run on PostgreSQL (the tasks are checked on the sample shop, the features on PostgreSQL), and round 2 with people.
+* Round 2 with people.
+
+A1 to A13 and V1 to V8 now run on the made-up data and on the same shop in PostgreSQL (2026-12-26). What the machine does not settle: V3's question whether one picture answers everything is for people; V5 holds only because the menus have nothing but Quit and Dark (no `uActions` table yet); V6's pictures are looked over by eye.
 
 Also left out: dragging columns, remembered column widths, tabs; see [NOTES.md](NOTES.md). Then M5, MariaDB.
+
+## Asked for, for later
+
+* The schemas in the list of tables should open and shut (the owner, 2026-12-26).
 
 ## To check before building on the sibling projects
 

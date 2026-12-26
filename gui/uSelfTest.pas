@@ -26,6 +26,9 @@ var
   Fails, Total, Steps: Integer;
   M: TDataMain;
   Where, ShotBase: string;
+  ShopDb: Boolean;                     { the shop is a database's, not the made-up one }
+  ShopSaved: TDbSaved;
+  ShopPassword: string;
 
 procedure Check(const name: string; ok: Boolean);
 begin
@@ -59,10 +62,19 @@ begin
 end;
 
 { the start screen, with nothing remembered }
+procedure Settle; forward;
+procedure Wait; forward;
+function LinkStore: string; forward;
+
 procedure Fresh;
 begin
   PutSetting('sample.links.used', '');
   PutSetting('sample.links.refused', '');
+  if ShopDb then
+  begin
+    PutSetting(LinkStore + '.links.used', '');
+    PutSetting(LinkStore + '.links.refused', '');
+  end;
   M.State.CloseSource;
   M.State.Expanded.Clear;
   M.State.Shut.Clear;
@@ -72,6 +84,7 @@ begin
   M.State.LinesAll := False;
   M.PanelFind.Text := '';
   M.ShowAll;
+  Wait;
   Application.ProcessMessages;
   Steps := 0;
 end;
@@ -123,6 +136,7 @@ begin
   p.ClickItem(i);
   Application.ProcessMessages;
   Inc(Steps);
+  Wait;
 end;
 
 function CellPoint(r, c: Integer; out rc: TRect): Boolean;
@@ -147,6 +161,7 @@ begin
   if not CellPoint(r, c, rc) then exit;
   if atMark then PressGrid(rc.Right - S_(8), (rc.Top + rc.Bottom) div 2)
   else PressGrid(rc.Left + S_(14), (rc.Top + rc.Bottom) div 2);
+  Wait;
 end;
 
 { where a field really is on the window: below the menu, above the status strip }
@@ -169,6 +184,7 @@ begin
   e.OnKeyDown(e, key, []);
   Application.ProcessMessages;
   Inc(Steps);
+  Wait;
 end;
 
 function Column(const title: string): Integer;
@@ -190,11 +206,44 @@ begin
   Result := p.Visible and (Pos(part, all) > 0);
 end;
 
+{ the same tasks are run on the made-up data and on the sample shop loaded into a real database }
 procedure OpenShopTable(const table: string);
 begin
   Fresh;
-  Click(M.StartPage, 'Open the sample shop');
+  if ShopDb then
+  begin
+    M.StartOpen(ShopSaved, ShopPassword);
+    Settle;
+    Inc(Steps);                              { the click on its name }
+  end
+  else Click(M.StartPage, 'Open the sample shop');
   Click(M.SidePage, table);
+end;
+
+{ a real database answers later }
+procedure Wait;
+begin
+  if ShopDb then Settle;
+end;
+
+{ where the open shop keeps its choices about links }
+function LinkStore: string;
+begin
+  if ShopDb then Result := 'pg ' + ShopSaved.Conn.Host + ' ' + IntToStr(ShopSaved.Conn.Port) + ' ' + ShopSaved.Conn.Database
+  else Result := 'sample';
+end;
+
+{ on a database a row is fetched when it is wanted }
+procedure Arrive(row: Integer);
+var
+  until_: QWord;
+begin
+  until_ := GetTickCount64 + 10000;
+  while ShopDb and (M.State.Rows.ValueOf(row, M.State.View.Columns[0]).State = dsPending) and (GetTickCount64 < until_) do
+  begin
+    Application.ProcessMessages;
+    Sleep(2);
+  end;
 end;
 
 function Keys: string;
@@ -202,7 +251,11 @@ var
   i: Integer;
 begin
   Result := '';
-  for i := 0 to M.State.Rows.Count - 1 do Result := Result + M.State.Rows.RowKey(i) + ' ';
+  for i := 0 to M.State.Rows.Count - 1 do
+  begin
+    Arrive(i);
+    Result := Result + M.State.Rows.RowKey(i) + ' ';
+  end;
 end;
 
 procedure WholeAndWorded(const what: string); forward;
@@ -226,6 +279,7 @@ begin
   if (i < 0) or (k < 0) then exit;
   M.LinesPage.DragItem(i, k, after);
   Application.ProcessMessages;
+  Wait;
 end;
 
 procedure Tasks;
@@ -254,11 +308,14 @@ begin
   Check('A3 in 2 steps', Steps <= 2);
   Check('A3 filtered', (M.State.Rows.Count < 700) and (M.State.Rows.Count > 0) and Has(M.LinesPage, 'customer_id = ' + cust));
   for r := 0 to M.State.Rows.Count - 1 do
+  begin
+    Arrive(r);
     if M.State.Rows.Value(r, c).Text <> cust then
     begin
       Check('A3 every row has it', False);
       break;
     end;
+  end;
 
   { A10: take it away with its ×, in 1 }
   Steps := 0;
@@ -358,6 +415,7 @@ begin
   c := Column('total');
   M.State.Pane := pnPickColumn;
   M.ShowAll;
+  Wait;
   Click(M.PanePage, 'total');
   Click(M.PanePage, 'more than (>)');
   Check('the field for a value is on the window', InWindow(M.ValueField));
@@ -442,7 +500,7 @@ begin
   Click(M.PanelPage, 'how many (COUNT)', '▾ payments');
   Check('A11 in 3 steps', Steps <= 3);
   Check('A11 the column is there, the lines the same', (Column('payments: how many') >= 0) and (M.State.Rows.Count = 700));
-  Check('A11 the link is remembered', Pos('payments.order_no', GetSetting('sample.links.used', '')) > 0);
+  Check('A11 the link is remembered', Pos('payments.order_no', GetSetting(LinkStore + '.links.used', '')) > 0);
 
   { A13: the definition of a table, in 1 }
   OpenShopTable('orders');
@@ -451,13 +509,31 @@ begin
   Check('A13 in 1 step', Steps <= 1);
   Check('A13 columns, keys and links', Has(M.DefPage, 'customer_id') and Has(M.DefPage, 'may be NULL') and Has(M.DefPage, 'POINTS TO (foreign keys)')
     and Has(M.DefPage, 'customer_id → customers.id') and Has(M.DefPage, 'order_lines.order_id') and Has(M.DefPage, 'in row 4313')
-    and Has(M.DefPage, 'trigger orders_total'));
+    and (ShopDb or Has(M.DefPage, 'trigger orders_total')));     { the loaded copy has no trigger }
   WholeAcross(M.DefPage);
   Snap('definition');
   Click(M.DefPage, 'customer_id → customers.id');
   Check('a table named there opens its definition', (M.State.View.Table = 'customers') and (M.State.Face = faDefinition) and Has(M.DefPage, 'office number'));
   Click(M.ToolsPage, '‹ Back');
   Check('and Back returns', (M.State.View.Table = 'orders') and (M.State.Face = faDefinition));
+end;
+
+{ A2: what was looked at last is one click from the start }
+procedure WhereYouWere;
+var
+  rows: Integer;
+begin
+  OpenShopTable('orders');
+  M.State.SetFilter(ColRef('paid'), foIs, [DbValue('0')]);
+  M.State.AddSort(ColRef('total'), True);
+  M.ShowAll;
+  rows := M.State.Rows.Count;
+  Fresh;
+  Snap('continue');
+  Click(M.StartPage, 'Continue where you were: orders in the sample shop');
+  Check('A2 in 1 step', Steps <= 1);
+  Check('A2 the same table, filter and sort', (M.State.View.Table = 'orders') and (M.State.Rows.Count = rows)
+    and (Length(M.State.View.Order) = 1) and (Length(M.State.View.Filter) = 1));
 end;
 
 { products and orders are joined by the order lines: many to many, in one step }
@@ -479,6 +555,7 @@ begin
   M.State.Row := 0;
   M.OpenCell;
   Application.ProcessMessages;
+  Wait;
   Check('and opens those products', (M.State.View.Table = 'products') and (IntToStr(M.State.Rows.Count) = first));
 end;
 
@@ -494,6 +571,7 @@ begin
   M.State.SetFilter(ColRef('paid'), foIs, [DbValue('0')]);
   M.State.AddSort(ColRef('total'), True);
   M.ShowAll;
+  Wait;
   rows := M.State.Rows.Count;
   titles := Length(M.State.View.Columns);
   Steps := 0;
@@ -504,6 +582,7 @@ begin
   Check('A9 kept in 3 steps', (Steps <= 3) and Has(M.SidePage, 'To be paid') and not Has(M.SidePage, 'To be paid  •'));
   M.State.AddSort(ColRef('ordered'), False);
   M.ShowAll;
+  Wait;
   Check('a changed view has a dot', ItemOf(M.SidePage, 'To be paid  •') >= 0);
   Click(M.SidePage, 'customers');
   Steps := 0;
@@ -580,6 +659,7 @@ begin
   for i := 0 to High(M.State.View.Columns) do M.State.SetFilter(M.State.View.Columns[i], foNotEmpty, []);
   M.State.SetFilter(ColRef('id'), foNotEmpty, []);
   M.ShowAll;
+  Wait;
   i := -1;
   for c := 0 to M.LinesPage.Count - 1 do
     if (Pos('+', M.LinesPage.Items[c].Text) = 1) and (Pos(' more', M.LinesPage.Items[c].Text) > 0) then i := c;
@@ -614,7 +694,7 @@ begin
   OpenShopTable('orders');
   Click(M.LinesPage, '+ Columns, related tables');
   Click(M.PanelPage, 'Not related', 'SUGGESTED');
-  Check('refused, and remembered', not Has(M.PanelPage, 'SUGGESTED') and (Pos('payments.order_no', GetSetting('sample.links.refused', '')) > 0));
+  Check('refused, and remembered', not Has(M.PanelPage, 'SUGGESTED') and (Pos('payments.order_no', GetSetting(LinkStore + '.links.refused', '')) > 0));
 
   { dates have words of their own }
   OpenShopTable('orders');
@@ -680,6 +760,7 @@ begin
   M.State.SetFilter(ColRef('paid'), foIs, [DbValue('0')]);
   M.State.SetFilter(ColRef('total'), foMore, [DbValue('10')]);
   M.ShowAll;
+  Wait;
   WholeAndWorded('two filters');
   h := M.Grid.Height * 100 div M.ClientHeight;
   WriteLn('  rows take ', h, ' % of the height at ', M.ClientWidth, ' × ', M.ClientHeight);
@@ -703,6 +784,72 @@ begin
 end;
 
 {$I uSelfTestDb.inc}
+
+{ A1 to A13 and V1 to V8 again, on the sample shop in a PostgreSQL database of its own }
+procedure ShopOnPostgres;
+var
+  p: TStringArray;
+  db: TDbSession;
+  conn: TDbConn;
+  script, output: string;
+  run: TProcess;
+  i, size: Integer;
+begin
+  p := GetEnvironmentVariable('MKDATA_PGTEST').Split('|');
+  if Length(p) <> 5 then
+  begin
+    WriteLn('  the tasks on PostgreSQL: skipped (MKDATA_PGTEST is not set)');
+    exit;
+  end;
+  Where := 'shop on postgres';
+  conn := Default(TDbConn);
+  conn.Host := p[0];
+  conn.Database := p[1];
+  conn.User := p[2];
+  conn.Port := StrToInt(p[4]);
+  db := TPgSession.Create;
+  db.Connect(conn, p[3], False);
+  db.Exec('create database shop');
+  db.Free;
+  conn.Database := 'shop';
+  script := GetTempDir + 'mkdata-shop-' + IntToStr(GetProcessID) + '.sql';
+  Check('the shop is written for PostgreSQL', RunCommand('python3', ['-I', 'tools/mkshop.py', '--sql', script, '--dialect', 'pg'], output));
+  run := TProcess.Create(nil);
+  try
+    run.Executable := 'psql';
+    run.Parameters.AddStrings(['-X', '-q', '-v', 'ON_ERROR_STOP=1', '-h', conn.Host, '-p', IntToStr(conn.Port), '-U', conn.User,
+      '-d', conn.Database, '-f', script]);
+    for i := 1 to GetEnvironmentVariableCount do run.Environment.Add(GetEnvironmentString(i));
+    run.Environment.Add('PGPASSWORD=' + p[3]);
+    run.Options := [poWaitOnExit];
+    run.Execute;
+    Check('and loaded', run.ExitStatus = 0);
+    size := run.ExitStatus;
+  finally
+    run.Free;
+  end;
+  DeleteFile(script);
+  if size <> 0 then exit;
+  ShopSaved := Default(TDbSaved);
+  ShopSaved.Name := 'Shop';
+  ShopSaved.Conn := conn;
+  ShopPassword := p[3];
+  ShopDb := True;
+  for size := 0 to 1 do
+  begin
+    if size = 0 then M.SetBounds(M.Left, M.Top, S_(1200), S_(800)) else M.SetBounds(M.Left, M.Top, S_(1000), S_(700));
+    Application.ProcessMessages;
+    Where := 'postgres ' + IntToStr(M.ClientWidth) + ' × ' + IntToStr(M.ClientHeight);
+    Tasks;
+    RecordAndRest;
+    NamedViews;
+    AcrossLines;
+    More;
+    Room;
+  end;
+  ShopDb := False;
+  Fresh;
+end;
 
 function RunSelfTest(f: TDataMain; const shot: string): Integer;
 var
@@ -733,6 +880,7 @@ begin
     RecordAndRest;
     NamedViews;
     AcrossLines;
+    WhereYouWere;
     More;
     Room;
     if (size = 1) and (shot <> '') then
@@ -756,6 +904,7 @@ begin
 
   if shot <> '' then ShotBase := ChangeFileExt(shot, '');
   Databases;
+  ShopOnPostgres;
 
   WriteLn(Total - Fails, '/', Total, ' checks passed');
   Result := Fails;
