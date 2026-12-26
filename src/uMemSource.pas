@@ -33,7 +33,27 @@ type
     function Matches(const table: string; const there: TStringArray; const row: TMemRow; const here: array of Integer): TIntList;
     function IndexOf(const table, column: string): TFPHashObjectList;
     procedure Load;
+  private { changing }
+    FAllowed, FReported: Boolean;
+    FReport: TWriteReport;
+    FUndo, FRedo: array of TObject;
+    function RowOfKey(t: TMemTable; const key: string): Integer;
+    function Refusal(t: TMemTable; row: Integer; const values: TMemRow): string;
+    function Referenced(t: TMemTable; row: Integer): string;
+    procedure Keep(step: TObject; undoing, redoing: Boolean);
+    function KeyOfRow(t: TMemTable; row: Integer): string;
+    procedure Ended(what: TWriteWhat; const table, key: string; state: TWriteState; const said: string);
   public
+    function WhyNotWritable(const table: string): string; override;
+    procedure StartChange(shot: TRecordShot; const changes: TEditChanges); override;
+    procedure StartAdd(const table: string; const changes: TEditChanges); override;
+    procedure StartDelete(const shots: TRecordShots); override;
+    procedure StartUndo(redo: Boolean); override;
+    function CanUndo(redo: Boolean): Boolean; override;
+    function TakeReport(out r: TWriteReport): Boolean; override;
+    procedure AllowChanges(yes: Boolean); override;
+    { for the tests: someone else changes a value behind one's back }
+    procedure Meddle(const table, key, column, text: string);
     constructor Create;
     destructor Destroy; override;
     function Title: string; override;
@@ -53,6 +73,14 @@ implementation
 {$I shopdata.inc}
 
 type
+  { a step of undo: the records before (nil: it was not there) and after (nil: it was deleted), by their row's place }
+  TMemStep = class
+    Table: string;
+    At: array of Integer;
+    Before, After: array of TMemRow;
+  end;
+
+type
   TIntArray = array of Integer;
 
   TMemRowset = class(TRowset)
@@ -70,6 +98,7 @@ type
     function KeyOf(baseRow: Integer): string;
     procedure Sort;
   public
+    function Shot(row: Integer): TRecordShot; override;
     constructor Create(source: TMemSource; const view: TView);
     function Count: Integer; override;
     function TotalCount: Integer; override;
@@ -118,7 +147,11 @@ begin
 end;
 
 destructor TMemSource.Destroy;
+var
+  i: Integer;
 begin
+  for i := 0 to High(FUndo) do FUndo[i].Free;
+  for i := 0 to High(FRedo) do FRedo[i].Free;
   FIndexes.Free;
   FTables.Free;
   inherited Destroy;
@@ -842,6 +875,382 @@ begin
   finally
     seen.Free;
   end;
+end;
+
+{ ---- changing: the sample is real enough to try everything on; it is gone when it is closed ---- }
+
+function TMemRowset.Shot(row: Integer): TRecordShot;
+var
+  i: Integer;
+begin
+  Result := nil;
+  if (row < 0) or (row > High(FRows)) then exit;
+  Result := TRecordShot.Create;
+  Result.Table := FBase.Info.Name;
+  Result.Key := KeyOf(FRows[row]);
+  SetLength(Result.Values, Length(FBase.Info.Columns));
+  for i := 0 to High(Result.Values) do Result.Values[i] := FBase.Rows[FRows[row]][i];
+end;
+
+procedure TMemSource.AllowChanges(yes: Boolean);
+begin
+  FAllowed := yes;
+end;
+
+function TMemSource.WhyNotWritable(const table: string): string;
+var
+  t: TMemTable;
+begin
+  t := Tbl(table);
+  if t.Info.Kind = tkView then Result := 'a view, made from other tables'
+  else if Length(t.Info.Key) = 0 then Result := 'no primary key: nothing tells two equal rows apart'
+  else if not FAllowed then Result := 'this connection is set to look only'
+  else Result := '';
+end;
+
+function TMemSource.RowOfKey(t: TMemTable; const key: string): Integer;
+var
+  i, c: Integer;
+  k: string;
+begin
+  for i := 0 to High(t.Rows) do
+  begin
+    k := '';
+    for c := 0 to High(t.Info.Key) do
+    begin
+      if c > 0 then k := k + #31;
+      k := k + t.Rows[i][t.Info.Key[c]].Text;
+    end;
+    if k = key then exit(i);
+  end;
+  Result := -1;
+end;
+
+function Same_(const a, b: TDbValue): Boolean;
+begin
+  Result := (a.State = b.State) and ((a.State = dsNull) or (a.Text = b.Text));
+end;
+
+{ what a database would say about these values; row -1: a new record }
+function TMemSource.Refusal(t: TMemTable; row: Integer; const values: TMemRow): string;
+var
+  i, j: Integer;
+  l: TLink;
+  list: TIntList;
+  x: Double;
+  fs: TFormatSettings;
+begin
+  fs := DefaultFormatSettings;
+  fs.DecimalSeparator := '.';
+  for i := 0 to High(t.Info.Columns) do
+  begin
+    if values[i].State = dsNull then
+    begin
+      if t.Info.Columns[i].NotNull then exit(t.Info.Columns[i].Name + ' cannot be left empty.');
+      continue;
+    end;
+    if (t.Info.Columns[i].Kind in [dkInteger, dkDecimal]) and not TryStrToFloat(values[i].Text, x, fs) then
+      exit(t.Info.Columns[i].Name + ' takes a number.');
+    if t.Info.Columns[i].Unique or ((Length(t.Info.Key) = 1) and (t.Info.Key[0] = i)) then
+      for j := 0 to High(t.Rows) do
+        if (j <> row) and Same_(t.Rows[j][i], values[i]) then exit('Another record already has this ' + t.Info.Columns[i].Name + '.');
+  end;
+  for l in FLinks do
+  begin
+    if (l.Origin <> loDeclared) or (l.FromTable <> t.Info.Name) then continue;
+    i := ColumnIndex(t.Info.Name, l.FromCols[0]);
+    if values[i].State = dsNull then continue;
+    list := TIntList(IndexOf(l.ToTable, l.ToCols[0]).Find(values[i].Text));
+    if list = nil then exit('There is no record that this ' + l.FromCols[0] + ' could point at.');
+  end;
+  Result := '';
+end;
+
+{ the table that points at this record; '' none }
+function TMemSource.Referenced(t: TMemTable; row: Integer): string;
+var
+  l: TLink;
+  v: TDbValue;
+begin
+  Result := '';
+  for l in FLinks do
+  begin
+    if (l.Origin <> loDeclared) or (l.ToTable <> t.Info.Name) then continue;
+    v := t.Rows[row][ColumnIndex(t.Info.Name, l.ToCols[0])];
+    if (v.State <> dsNull) and (IndexOf(l.FromTable, l.FromCols[0]).Find(v.Text) <> nil) then exit(l.FromTable);
+  end;
+end;
+
+procedure TMemSource.Ended(what: TWriteWhat; const table, key: string; state: TWriteState; const said: string);
+begin
+  FReport := Default(TWriteReport);
+  FReport.What := what;
+  FReport.Table := table;
+  FReport.Key := key;
+  FReport.State := state;
+  FReport.Said := said;
+  FReport.Column := -1;
+  FReported := True;
+  { what the links are found by has changed }
+  if state = wsSaved then FIndexes.Clear;
+end;
+
+function TMemSource.TakeReport(out r: TWriteReport): Boolean;
+begin
+  Result := FReported;
+  r := FReport;
+  FReported := False;
+  FReport := Default(TWriteReport);
+end;
+
+procedure TMemSource.Keep(step: TObject; undoing, redoing: Boolean);
+var
+  i: Integer;
+begin
+  if undoing then Insert(step, FRedo, Length(FRedo))
+  else
+  begin
+    Insert(step, FUndo, Length(FUndo));
+    if not redoing then
+    begin
+      for i := 0 to High(FRedo) do FRedo[i].Free;
+      FRedo := nil;
+    end;
+  end;
+end;
+
+procedure TMemSource.StartChange(shot: TRecordShot; const changes: TEditChanges);
+var
+  t: TMemTable;
+  row, i: Integer;
+  now, after: TMemRow;
+  why: string;
+  step: TMemStep;
+begin
+  t := Tbl(shot.Table);
+  if WhyNotWritable(shot.Table) <> '' then
+  begin
+    Ended(wwChange, shot.Table, shot.Key, wsRefused, 'This cannot be changed: ' + WhyNotWritable(shot.Table) + '.');
+    exit;
+  end;
+  row := RowOfKey(t, shot.Key);
+  if row < 0 then
+  begin
+    Ended(wwChange, shot.Table, shot.Key, wsGone, 'This record is not there any more.');
+    exit;
+  end;
+  now := t.Rows[row];
+  for i := 0 to High(now) do
+    if not Same_(now[i], shot.Values[i]) then
+    begin
+      Ended(wwChange, shot.Table, shot.Key, wsConflict, 'Someone else has changed this record.');
+      FReport.Theirs := TRecordShot.Create;
+      FReport.Theirs.Table := shot.Table;
+      FReport.Theirs.Key := shot.Key;
+      FReport.Theirs.Values := Copy(TDbValueList(now));
+      exit;
+    end;
+  after := Copy(now);
+  for i := 0 to High(changes) do after[changes[i].Column] := changes[i].Value;
+  why := Refusal(t, row, after);
+  if why <> '' then
+  begin
+    Ended(wwChange, shot.Table, shot.Key, wsRefused, why);
+    exit;
+  end;
+  step := TMemStep.Create;
+  step.Table := shot.Table;
+  step.At := [row];
+  step.Before := [Copy(now)];
+  step.After := [after];
+  t.Rows[row] := Copy(after);
+  Keep(step, False, False);
+  Ended(wwChange, shot.Table, KeyOfRow(t, row), wsSaved, 'Saved.');
+  FReport.Patched := True;
+end;
+
+procedure TMemSource.StartAdd(const table: string; const changes: TEditChanges);
+var
+  t: TMemTable;
+  row, i, j: Integer;
+  values: TMemRow;
+  why: string;
+  step: TMemStep;
+  most: Int64;
+begin
+  t := Tbl(table);
+  if WhyNotWritable(table) <> '' then
+  begin
+    Ended(wwAdd, table, '', wsRefused, 'This cannot be changed: ' + WhyNotWritable(table) + '.');
+    exit;
+  end;
+  SetLength(values, Length(t.Info.Columns));
+  for i := 0 to High(values) do values[i] := DbNull;
+  for i := 0 to High(changes) do values[changes[i].Column] := changes[i].Value;
+  for i := 0 to High(t.Info.Columns) do
+    if t.Info.Columns[i].AutoNumber and (values[i].State = dsNull) then
+    begin
+      most := 0;
+      for j := 0 to High(t.Rows) do most := Max(most, StrToInt64Def(t.Rows[j][i].Text, 0));
+      values[i] := DbValue(IntToStr(most + 1));
+    end;
+  why := Refusal(t, -1, values);
+  if why <> '' then
+  begin
+    Ended(wwAdd, table, '', wsRefused, why);
+    exit;
+  end;
+  row := Length(t.Rows);
+  SetLength(t.Rows, row + 1);
+  t.Rows[row] := values;
+  t.Info.RowCount := row + 1;
+  step := TMemStep.Create;
+  step.Table := table;
+  step.At := [row];
+  step.Before := [nil];
+  step.After := [Copy(values)];
+  Keep(step, False, False);
+  Ended(wwAdd, table, KeyOfRow(t, row), wsSaved, 'Added.');
+end;
+
+procedure TMemSource.StartDelete(const shots: TRecordShots);
+var
+  t: TMemTable;
+  i, k, row: Integer;
+  who: string;
+  step: TMemStep;
+begin
+  if Length(shots) = 0 then exit;
+  t := Tbl(shots[0].Table);
+  if WhyNotWritable(shots[0].Table) <> '' then
+  begin
+    Ended(wwDelete, shots[0].Table, '', wsRefused, 'This cannot be changed: ' + WhyNotWritable(shots[0].Table) + '.');
+    exit;
+  end;
+  step := TMemStep.Create;
+  step.Table := shots[0].Table;
+  { all or none: each is looked at first }
+  for k := 0 to High(shots) do
+  begin
+    row := RowOfKey(t, shots[k].Key);
+    who := '';
+    if row >= 0 then
+    begin
+      who := Referenced(t, row);
+      for i := 0 to High(t.Rows[row]) do
+        if not Same_(t.Rows[row][i], shots[k].Values[i]) then
+        begin
+          step.Free;
+          Ended(wwDelete, shots[0].Table, shots[k].Key, wsConflict, 'Someone else has changed a record. Nothing was deleted.');
+          exit;
+        end;
+    end;
+    if (row < 0) or (who <> '') then
+    begin
+      step.Free;
+      if row < 0 then Ended(wwDelete, shots[0].Table, '', wsGone, 'A record is not there any more. Nothing was deleted.')
+      else Ended(wwDelete, shots[0].Table, '', wsRefused, 'Records of ' + who + ' point at this one, so it has to stay. Nothing was deleted.');
+      exit;
+    end;
+    { kept in order of their places, so that they go back where they were }
+    i := 0;
+    while (i < Length(step.At)) and (step.At[i] < row) do Inc(i);
+    Insert(row, step.At, i);
+    Insert(Copy(t.Rows[row]), step.Before, i);
+  end;
+  SetLength(step.After, Length(step.At));
+  for i := High(step.At) downto 0 do Delete(t.Rows, step.At[i], 1);
+  t.Info.RowCount := Length(t.Rows);
+  Keep(step, False, False);
+  Ended(wwDelete, step.Table, '', wsSaved, 'Deleted.');
+end;
+
+function TMemSource.CanUndo(redo: Boolean): Boolean;
+begin
+  if redo then Result := Length(FRedo) > 0 else Result := Length(FUndo) > 0;
+end;
+
+procedure TMemSource.StartUndo(redo: Boolean);
+var
+  step: TMemStep;
+  t: TMemTable;
+  i, j, row: Integer;
+  from, to_: array of TMemRow;
+  what: TWriteWhat;
+  key: string;
+begin
+  if redo then what := wwRedo else what := wwUndo;
+  if not CanUndo(redo) then exit;
+  if redo then step := TMemStep(FRedo[High(FRedo)]) else step := TMemStep(FUndo[High(FUndo)]);
+  t := Tbl(step.Table);
+  if redo then
+  begin
+    from := step.Before;
+    to_ := step.After;
+  end
+  else
+  begin
+    from := step.After;
+    to_ := step.Before;
+  end;
+  { only if the records are still as they were left }
+  for i := 0 to High(step.At) do
+    if from[i] <> nil then
+    begin
+      row := step.At[i];
+      if row > High(t.Rows) then row := -1;
+      if row >= 0 then
+        for j := 0 to High(from[i]) do
+          if not Same_(t.Rows[step.At[i]][j], from[i][j]) then row := -1;
+      if row < 0 then
+      begin
+        Ended(what, step.Table, '', wsConflict, 'The record has been changed since, so this cannot be undone.');
+        exit;
+      end;
+    end;
+  key := '';
+  for i := High(step.At) downto 0 do
+    if (from[i] <> nil) and (to_[i] = nil) then Delete(t.Rows, step.At[i], 1);
+  for i := 0 to High(step.At) do
+    if from[i] = nil then Insert(Copy(to_[i]), t.Rows, step.At[i])
+    else if to_[i] <> nil then t.Rows[step.At[i]] := Copy(to_[i]);
+  for i := 0 to High(step.At) do
+    if to_[i] <> nil then key := KeyOfRow(t, step.At[i]);
+  t.Info.RowCount := Length(t.Rows);
+  if redo then
+  begin
+    SetLength(FRedo, High(FRedo));
+    Keep(step, False, True);
+  end
+  else
+  begin
+    SetLength(FUndo, High(FUndo));
+    Keep(step, True, False);
+  end;
+  Ended(what, step.Table, key, wsSaved, 'Done.');
+end;
+
+function TMemSource.KeyOfRow(t: TMemTable; row: Integer): string;
+var
+  c: Integer;
+begin
+  Result := '';
+  for c := 0 to High(t.Info.Key) do
+  begin
+    if c > 0 then Result := Result + #31;
+    Result := Result + t.Rows[row][t.Info.Key[c]].Text;
+  end;
+end;
+
+procedure TMemSource.Meddle(const table, key, column, text: string);
+var
+  t: TMemTable;
+  row: Integer;
+begin
+  t := Tbl(table);
+  row := RowOfKey(t, key);
+  if row >= 0 then t.Rows[row][ColumnIndex(table, column)] := DbValue(text);
+  FIndexes.Clear;
 end;
 
 end.

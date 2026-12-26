@@ -24,6 +24,7 @@ type
   TUndoList = class
   private
     FUndo, FRedo: array of TUndoStep;
+    FLast: TSqlWriter;
     function Turn(undoing: Boolean): TWriteResult;
   public
     { after every write.  Only wrSaved is kept.  The result: '' can be undone, else why not }
@@ -35,6 +36,7 @@ type
     function CanRedo: Boolean;
     procedure Clear;
     procedure Forget(writer: TSqlWriter);
+    property Last: TSqlWriter read FLast;     { the table the last Undo or Redo wrote to }
   end;
 
 { '' when this can be taken back }
@@ -109,6 +111,7 @@ begin
     if not CanRedo then raise EDbError.CreateDb(ecOther, 'There is nothing to do again.');
     step := FRedo[High(FRedo)];
   end;
+  FLast := step.Writer;
   Result := Invert(step);
   if Result.Outcome <> wrSaved then exit;
   if undoing then SetLength(FUndo, High(FUndo)) else SetLength(FRedo, High(FRedo));

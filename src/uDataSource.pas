@@ -105,12 +105,51 @@ type
 
   TDataSource = class;
 
+  { ---- changing (step 2) ---- }
+
+  TEditChange = record
+    Column: Integer;             { of the table, not of the view }
+    Value: TDbValue;             { dsNull, or dsFull: the text in the database's own notation }
+  end;
+  TEditChanges = array of TEditChange;
+
+  { one record as it was shown, with every column of its table.  A source hangs on to what else it needs to tell
+    later whether anyone has changed it }
+  TRecordShot = class
+  public
+    Table: string;
+    Key: string;                 { as TRowset.RowKey says it; '' for a new one }
+    Values: TDbValueList;        { in the order of the table's columns }
+    function Copy_: TRecordShot; virtual;
+  end;
+  TRecordShots = array of TRecordShot;
+
+  TWriteState = (wsSaved, wsConflict, wsGone, wsRefused, wsNotSaved, wsUncertain);
+  TWriteWhat = (wwChange, wwAdd, wwDelete, wwUndo, wwRedo);
+
+  { how a write ended }
+  TWriteReport = record
+    State: TWriteState;
+    What: TWriteWhat;
+    Table: string;
+    Said: string;                { one plain sentence }
+    Detail: string;              { the server's own words }
+    Column: Integer;             { the one that was refused; -1 not one }
+    Theirs: TRecordShot;         { wsConflict: what is there now.  Whoever takes the report frees it }
+    Key: string;                 { wsSaved: the record's, '' unknown or deleted }
+    NoUndo: string;              { wsSaved: why it cannot be taken back; '' it can }
+    Patched: Boolean;            { wsSaved, a change: the rows on the screen already show it }
+  end;
+
   { the rows of a view, in order }
   TRowset = class
   public
     function Count: Integer; virtual; abstract;
     function Loading: Boolean; virtual;                  { nothing has arrived yet: Count says nothing }
     function CountExact: Boolean; virtual;
+    { a row as it is now, for changing or deleting it; nil while it is not here, or the source cannot write.
+      The caller frees it }
+    function Shot(row: Integer): TRecordShot; virtual;
     function Problem: string; virtual;                   { why rows are missing; '' }
     function TotalCount: Integer; virtual; abstract;            { without the filters and the find box }
     function Value(row, col: Integer): TDbValue; virtual; abstract;              { col: of the view's columns }
@@ -148,6 +187,19 @@ type
     function Notice: string; virtual;                    { '' or what is wrong with the connection }
     { answers come later: nothing may be concluded from what is not here yet }
     function Deferred: Boolean; virtual;
+
+    { '' the table's records can be changed; else why not, to follow "READ-ONLY ·" }
+    function WhyNotWritable(const table: string): string; virtual;
+    function WhyColumnNotWritable(const table: string; column: Integer): string; virtual;
+    { one write at a time: only when not Writing.  Each ends with a report, at once or later }
+    procedure StartChange(shot: TRecordShot; const changes: TEditChanges); virtual;
+    procedure StartAdd(const table: string; const changes: TEditChanges); virtual;
+    procedure StartDelete(const shots: TRecordShots); virtual;
+    procedure StartUndo(redo: Boolean); virtual;
+    function CanUndo(redo: Boolean): Boolean; virtual;
+    function Writing: Boolean; virtual;
+    function TakeReport(out r: TWriteReport): Boolean; virtual;
+    procedure AllowChanges(yes: Boolean); virtual;     { the setting of the connection; off to begin with }
     { the record a link leads to from these values, one for each of its columns.  Only for a Deferred source }
     function LookUp(const link: TLink; const values: array of TDbValue; out key, name: string; out pending: Boolean): Boolean; virtual;
 
@@ -165,6 +217,65 @@ function DbNull: TDbValue;
 function NameColumnOf(const t: TTableInfo): Integer;
 
 implementation
+
+function TRecordShot.Copy_: TRecordShot;
+begin
+  Result := TRecordShot.Create;
+  Result.Table := Table;
+  Result.Key := Key;
+  Result.Values := Copy(Values);
+end;
+
+function TRowset.Shot(row: Integer): TRecordShot;
+begin
+  Result := nil;
+end;
+
+function TDataSource.WhyNotWritable(const table: string): string;
+begin
+  Result := 'this version only looks';
+end;
+
+function TDataSource.WhyColumnNotWritable(const table: string; column: Integer): string;
+begin
+  Result := '';
+end;
+
+procedure TDataSource.StartChange(shot: TRecordShot; const changes: TEditChanges);
+begin
+end;
+
+procedure TDataSource.StartAdd(const table: string; const changes: TEditChanges);
+begin
+end;
+
+procedure TDataSource.StartDelete(const shots: TRecordShots);
+begin
+end;
+
+procedure TDataSource.StartUndo(redo: Boolean);
+begin
+end;
+
+function TDataSource.CanUndo(redo: Boolean): Boolean;
+begin
+  Result := False;
+end;
+
+function TDataSource.Writing: Boolean;
+begin
+  Result := False;
+end;
+
+function TDataSource.TakeReport(out r: TWriteReport): Boolean;
+begin
+  r := Default(TWriteReport);
+  Result := False;
+end;
+
+procedure TDataSource.AllowChanges(yes: Boolean);
+begin
+end;
 
 function LinkKey(const l: TLink): string;
 begin

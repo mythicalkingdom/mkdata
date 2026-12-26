@@ -7,7 +7,8 @@ unit uSqlSource;
 interface
 
 uses
-  Classes, SysUtils, Math, uDbTypes, uDbSession, uDbCatalog, uSqlText, uDataSource, uViews, uSqlBrowse, uDataWorker;
+  Classes, SysUtils, Math, uDbTypes, uDbSession, uDbCatalog, uSqlText, uDataSource, uViews, uSqlBrowse, uDataWorker,
+  uSqlWrite, uWriteWorker;
 
 const
   PageSize = 200;
@@ -22,6 +23,7 @@ type
     Info: TTableInfo;
     Details: TTableDetails;
     Browse: TBrowse;
+    Cat: TCatTable;
   end;
 
   TSqlSource = class(TDataSource)
@@ -48,6 +50,16 @@ type
     procedure BuildTables(const cat: TCatalog);
     procedure Deliver(job: TJob);
     procedure ClearValues;
+  private { changing }
+    FConn: TDbConn;
+    FPassword: string;
+    FAllowed, FReported: Boolean;
+    FWriter: TWriteWorker;              { made with the first write }
+    FReport: TWriteReport;
+    function TableOfName(const name: string): TSqlTable;
+    function ShotOf(t: TSqlTable; const row: TDbRow; const key: string): TRecordShot;
+    procedure Send(job: TWriteJob);
+    procedure Written(job: TWriteJob);
   public
     Ready: Boolean;                    { the tables are known }
     Failure: string;                   { why it could not be opened }
@@ -80,6 +92,16 @@ type
     function ValueList(const view: TView; const ref: TColRef; limit: Integer; out more, pending: Boolean): TValueCounts; override;
     procedure Forget; override;
     function Notice: string; override;
+    procedure AllowChanges(yes: Boolean); override;
+    function WhyNotWritable(const table: string): string; override;
+    function WhyColumnNotWritable(const table: string; column: Integer): string; override;
+    procedure StartChange(shot: TRecordShot; const changes: TEditChanges); override;
+    procedure StartAdd(const table: string; const changes: TEditChanges); override;
+    procedure StartDelete(const shots: TRecordShots); override;
+    procedure StartUndo(redo: Boolean); override;
+    function CanUndo(redo: Boolean): Boolean; override;
+    function Writing: Boolean; override;
+    function TakeReport(out r: TWriteReport): Boolean; override;
     function Deferred: Boolean; override;
     function LookUp(const link: TLink; const values: array of uDataSource.TDbValue; out key, name: string; out pending: Boolean): Boolean; override;
   end;
@@ -125,6 +147,11 @@ type
   TCheckJob = class(TAskJob)           { a suggestion against the data: given up after two seconds }
   end;
 
+  TSqlShot = class(TRecordShot)
+    Raw: TDbRow;                       { as read; a binary column only with its size }
+    function Copy_: TRecordShot; override;
+  end;
+
   TAskEntry = class
     Pending: Boolean;
     Rows: array of TDbRow;
@@ -162,7 +189,6 @@ type
     procedure Request(page: Integer; urgent: Boolean);
     procedure TakePage(job: TPageJob);
     function AnchorOf(const row: TDbRow): uDbTypes.TDbValues;
-    function Shown(const v: uDbTypes.TDbValue; column: Integer): uDataSource.TDbValue;
   public
     constructor Create(source: TSqlSource; table: TSqlTable; const view: TView);
     destructor Destroy; override;
@@ -172,6 +198,8 @@ type
     function CountExact: Boolean; override;
     function Problem: string; override;
     function Value(row, col: Integer): uDataSource.TDbValue; override;
+    function Shot(row: Integer): TRecordShot; override;
+    procedure Patch(const oldKey: string; const after: TDbRow);
     function ValueOf(row: Integer; const ref: TColRef): uDataSource.TDbValue; override;
     function RowKey(row: Integer): string; override;
     function FindRow(const key: string): Integer; override;
@@ -227,6 +255,8 @@ var
   job: TCatalogJob;
 begin
   FTitle := aTitle;
+  FConn := conn;
+  FPassword := password;
   case conn.Kind of
     skPostgres: FDialect := sdPostgres;
     skMysql: FDialect := sdMysql;
@@ -255,11 +285,13 @@ end;
 destructor TSqlSource.Destroy;
 begin
   if FPageWorker <> nil then FPageWorker.Stop;
+  if FWriter <> nil then FWriter.Stop;
   if FSideWorker <> nil then FSideWorker.Stop;
   FValues.Free;
   FAsked.Free;
   FRowsets.Free;
   FTables.Free;
+  FReport.Theirs.Free;
   inherited Destroy;
 end;
 
@@ -363,6 +395,7 @@ begin
     end;
     for i := 0 to High(c.Indexed) do Insert(c.Indexed[i], t.Info.Indexed, Length(t.Info.Indexed));
     t.Info.NameColumn := NameColumnOf(t.Info);
+    t.Cat := c;
     for i := 0 to High(c.Checks) do Insert(c.Checks[i], t.Details.Checks, Length(t.Details.Checks));
     for i := 0 to High(c.Triggers) do Insert(c.Triggers[i], t.Details.Triggers, Length(t.Details.Triggers));
     for i := 0 to High(c.ForeignKeys) do Insert(c.ForeignKeys[i], t.Details.ForeignKeys, Length(t.Details.ForeignKeys));
@@ -1091,6 +1124,7 @@ begin
       job.Free;
     until False;
   end;
+  if FWriter <> nil then Written(FWriter.Take);
   if (FSideWorker.BusyMs > 2000) and (FSideWorker.CurrentJob is TCheckJob) then FSideWorker.Forget(FSideWorker.CurrentJob.Owner);
   if (FSideWorker.BusyMs > CountLimitMs) and (FSideWorker.CurrentJob is TCountJob) then FSideWorker.Forget(FSideWorker.CurrentJob.Owner);
   if Lost and not FPinged and (GetTickCount64 >= RetryAt) then
@@ -1625,10 +1659,10 @@ begin
   Result := FProblem;
 end;
 
-function TSqlRowset.Shown(const v: uDbTypes.TDbValue; column: Integer): uDataSource.TDbValue;
+function ShownValue(const column: TBrowseColumn; const v: uDbTypes.TDbValue): uDataSource.TDbValue;
 begin
   if v.State = uDbTypes.dsNull then exit(uDataSource.DbNull);
-  if FBrowse.Columns[column].Binary then
+  if column.Binary then
   begin
     { the size was fetched, or the bytes themselves where they serve to tell rows apart }
     if v.Kind = uDbTypes.dkInteger then exit(uDataSource.DbValue('(binary, ' + v.Text + ' bytes)'));
@@ -1637,7 +1671,7 @@ begin
   if v.Kind = uDbTypes.dkBinary then exit(uDataSource.DbValue('(binary, ' + IntToStr(Length(v.Text)) + ' bytes)'));
   if v.State = uDbTypes.dsBad then exit(uDataSource.DbValue('(not valid text)'));
   Result := uDataSource.DbValue(v.Text);
-  if FBrowse.Columns[column].Kind = uDataSource.dkBool then
+  if column.Kind = uDataSource.dkBool then
   begin
     if (v.Text = 't') or (v.Text = '1') then Result.Text := '1'
     else if (v.Text = 'f') or (v.Text = '0') then Result.Text := '0';
@@ -1662,7 +1696,7 @@ begin
       if (i > PageSize - 60) and (Count > (p + 1) * PageSize) then Request(p + 1, False)
       else if (i < 60) and (p > 0) then Request(p - 1, False);
     end;
-    if i < Length(FPages[p].Rows) then exit(Shown(FPages[p].Rows[i][c], c));
+    if i < Length(FPages[p].Rows) then exit(ShownValue(FBrowse.Columns[c], FPages[p].Rows[i][c]));
     Result := uDataSource.DbValue('');
     exit;
   end;
@@ -1756,6 +1790,296 @@ var
   pending: Boolean;
 begin
   Result := FSource.ValueList(FView, ref, limit, more, pending);
+end;
+
+{ ---- changing ---- }
+
+function TSqlShot.Copy_: TRecordShot;
+var
+  s: TSqlShot;
+begin
+  s := TSqlShot.Create;
+  s.Table := Table;
+  s.Key := Key;
+  s.Values := Copy(Values);
+  s.Raw := Copy(Raw);
+  Result := s;
+end;
+
+function TSqlSource.TableOfName(const name: string): TSqlTable;
+begin
+  Result := Tbl(name);
+end;
+
+function TSqlSource.ShotOf(t: TSqlTable; const row: TDbRow; const key: string): TRecordShot;
+var
+  s: TSqlShot;
+  i: Integer;
+begin
+  s := TSqlShot.Create;
+  s.Table := t.Info.Name;
+  s.Key := key;
+  SetLength(s.Raw, t.Browse.Shown);
+  SetLength(s.Values, t.Browse.Shown);
+  for i := 0 to t.Browse.Shown - 1 do
+  begin
+    s.Raw[i] := row[i];
+    s.Values[i] := ShownValue(t.Browse.Columns[i], row[i]);
+    { only the size of bytes was fetched: that is what is compared }
+    if t.Browse.Columns[i].Binary and (row[i].State = uDbTypes.dsFull) and (row[i].Kind = uDbTypes.dkInteger) then
+    begin
+      s.Raw[i].State := uDbTypes.dsPreview;
+      s.Raw[i].Kind := uDbTypes.dkBinary;
+      s.Raw[i].FullSize := StrToInt64Def(row[i].Text, 0);
+      s.Raw[i].Text := '';
+    end;
+  end;
+  Result := s;
+end;
+
+function TSqlRowset.Shot(row: Integer): TRecordShot;
+var
+  p, i: Integer;
+begin
+  Result := nil;
+  if (row < 0) or (FView.Table = '') then exit;
+  p := row div FPageSize;
+  i := row - p * FPageSize;
+  if (p >= Length(FPages)) or not FPages[p].Have or (i >= Length(FPages[p].Rows)) then exit;
+  Result := FSource.ShotOf(FTable, FPages[p].Rows[i], RowKey(row));
+end;
+
+{ the changed record in place, so that it does not move or vanish under one's hands.  Columns of related tables are
+  asked again by the caller reading the rows anew }
+procedure TSqlRowset.Patch(const oldKey: string; const after: TDbRow);
+var
+  p, i, c: Integer;
+  v: uDbTypes.TDbValue;
+begin
+  for p := 0 to High(FPages) do
+    if FPages[p].Have then
+      for i := 0 to High(FPages[p].Rows) do
+        if RowKey(p * FPageSize + i) = oldKey then
+        begin
+          for c := 0 to High(after) do
+          begin
+            v := after[c];
+            { bytes are shown by their size, as when read }
+            if FBrowse.Columns[c].Binary and (v.State = uDbTypes.dsFull) and (FPages[p].Rows[i][c].Kind = uDbTypes.dkInteger) then
+              v := DbText(IntToStr(Length(v.Text)), uDbTypes.dkInteger);
+            FPages[p].Rows[i][c] := v;
+          end;
+          exit;
+        end;
+end;
+
+procedure TSqlSource.AllowChanges(yes: Boolean);
+begin
+  FAllowed := yes;
+end;
+
+function TSqlSource.WhyNotWritable(const table: string): string;
+var
+  t: TSqlTable;
+begin
+  t := Tbl(table);
+  if t.Cat.IsView then Result := 'a view, made from other tables'
+  else if Length(t.Cat.Key) = 0 then Result := 'no primary key: nothing tells two equal rows apart'
+  else if not FAllowed then Result := 'this connection is set to look only'
+  else Result := '';
+end;
+
+function TSqlSource.WhyColumnNotWritable(const table: string; column: Integer): string;
+begin
+  Result := uSqlWrite.WhyColumnNotWritable(Tbl(table).Cat, column);
+end;
+
+procedure TSqlSource.Send(job: TWriteJob);
+begin
+  if FWriter = nil then FWriter := TWriteWorker.Create(FConn, FPassword);
+  FWriter.Add(job);
+end;
+
+function EditValue(const t: TCatTable; const c: TEditChange): TChange;
+begin
+  if c.Value.State = uDataSource.dsNull then Result := Change(c.Column, uDbTypes.DbNull)
+  else Result := Change(c.Column, TypedValue(t, c.Column, c.Value.Text));
+end;
+
+procedure TSqlSource.StartChange(shot: TRecordShot; const changes: TEditChanges);
+var
+  job: TWriteJob;
+  i: Integer;
+begin
+  if Writing or not FAllowed then exit;
+  job := TWriteJob.Create;
+  job.Kind := wkChange;
+  job.Name := shot.Table;
+  job.Table := Tbl(shot.Table).Cat;
+  SetLength(job.Shown, 1);
+  job.Shown[0] := Copy(TSqlShot(shot).Raw);
+  SetLength(job.Changes, Length(changes));
+  for i := 0 to High(changes) do job.Changes[i] := EditValue(job.Table, changes[i]);
+  Send(job);
+end;
+
+procedure TSqlSource.StartAdd(const table: string; const changes: TEditChanges);
+var
+  job: TWriteJob;
+  i: Integer;
+begin
+  if Writing or not FAllowed then exit;
+  job := TWriteJob.Create;
+  job.Kind := wkAdd;
+  job.Name := table;
+  job.Table := Tbl(table).Cat;
+  SetLength(job.Changes, Length(changes));
+  for i := 0 to High(changes) do job.Changes[i] := EditValue(job.Table, changes[i]);
+  Send(job);
+end;
+
+procedure TSqlSource.StartDelete(const shots: TRecordShots);
+var
+  job: TWriteJob;
+  i: Integer;
+begin
+  if Writing or not FAllowed or (Length(shots) = 0) then exit;
+  job := TWriteJob.Create;
+  job.Kind := wkDelete;
+  job.Name := shots[0].Table;
+  job.Table := Tbl(job.Name).Cat;
+  SetLength(job.Shown, Length(shots));
+  for i := 0 to High(shots) do job.Shown[i] := Copy(TSqlShot(shots[i]).Raw);
+  Send(job);
+end;
+
+procedure TSqlSource.StartUndo(redo: Boolean);
+var
+  job: TWriteJob;
+begin
+  if Writing or not FAllowed or not CanUndo(redo) then exit;
+  job := TWriteJob.Create;
+  if redo then job.Kind := wkRedo else job.Kind := wkUndo;
+  Send(job);
+end;
+
+function TSqlSource.CanUndo(redo: Boolean): Boolean;
+begin
+  Result := (FWriter <> nil) and FWriter.CanUndo(redo);
+end;
+
+function TSqlSource.Writing: Boolean;
+begin
+  Result := (FWriter <> nil) and FWriter.Busy;
+end;
+
+{ the answer of the writing thread, turned into what the window understands }
+procedure TSqlSource.Written(job: TWriteJob);
+var
+  t: TSqlTable;
+  r: TWriteReport;
+  i, k: Integer;
+  key: string;
+
+  function KeyOf(const row: TDbRow): string;
+  var
+    c: Integer;
+  begin
+    Result := '';
+    if row = nil then exit;
+    for c in t.Browse.Key do
+    begin
+      if Result <> '' then Result := Result + #31;
+      Result := Result + row[c].Text;
+    end;
+  end;
+
+begin
+  if job = nil then exit;
+  r := Default(TWriteReport);
+  case job.Kind of
+    wkChange: r.What := wwChange;
+    wkAdd: r.What := wwAdd;
+    wkDelete: r.What := wwDelete;
+    wkUndo: r.What := wwUndo;
+  else
+    r.What := wwRedo;
+  end;
+  r.Table := job.Name;
+  r.Column := job.Column;
+  r.Detail := job.Detail;
+  r.NoUndo := job.NoUndo;
+  t := nil;
+  if FTables.IndexOf(job.Name) >= 0 then t := TableOfName(job.Name);
+  if job.Refused <> '' then
+  begin
+    if job.Lost then r.State := wsNotSaved else r.State := wsRefused;
+    r.Said := job.Refused;
+  end
+  else
+    case job.Done.Outcome of
+      wrSaved:
+        begin
+          r.State := wsSaved;
+          case job.Done.Op of
+            opAdd: r.Said := 'Added.';
+            opDelete: r.Said := 'Deleted.';
+          else
+            r.Said := 'Saved.';
+          end;
+          if (t <> nil) and (job.Done.Op <> opDelete) and (Length(job.Done.After) > 0) then r.Key := KeyOf(job.Done.After[0]);
+          if (job.Kind = wkChange) and (t <> nil) then
+          begin
+            key := KeyOf(job.Shown[0]);
+            { a view with columns from elsewhere has to be read again for them }
+            r.Patched := True;
+            for i := 0 to FRowsets.Count - 1 do
+              if TSqlRowset(FRowsets[i]).FTable = t then
+              begin
+                for k := t.Browse.Shown to High(TSqlRowset(FRowsets[i]).FBrowse.Columns) do
+                  if Length(TSqlRowset(FRowsets[i]).FBrowse.Columns[k].Ref.Path) > 0 then r.Patched := False;
+                TSqlRowset(FRowsets[i]).Patch(key, job.Done.After[0]);
+              end;
+          end;
+          { looked up before: may be different now }
+          ClearValues;
+          FAsked.Clear;
+        end;
+      wrConflict:
+        begin
+          r.State := wsConflict;
+          r.Said := 'Someone else has changed this record.';
+          if job.Kind in [wkUndo, wkRedo] then r.Said := 'The record has been changed since, so this cannot be undone.';
+          if job.Kind = wkDelete then r.Said := 'Someone else has changed a record. Nothing was deleted.';
+          if (t <> nil) and (job.Done.Theirs <> nil) then r.Theirs := ShotOf(t, job.Done.Theirs, KeyOf(job.Done.Theirs));
+        end;
+      wrGone:
+        begin
+          r.State := wsGone;
+          r.Said := 'This record is not there any more.';
+        end;
+      wrNotSaved:
+        begin
+          r.State := wsNotSaved;
+          r.Said := 'The connection was lost. Nothing was saved.';
+        end;
+    else
+      r.State := wsUncertain;
+      r.Said := 'The connection was lost while saving, and whether it was saved cannot be told. Refresh (F5) and look.';
+    end;
+  job.Free;
+  FReport.Theirs.Free;
+  FReport := r;
+  FReported := True;
+  Changed(puAll);
+end;
+
+function TSqlSource.TakeReport(out r: TWriteReport): Boolean;
+begin
+  Result := FReported;
+  r := FReport;
+  FReported := False;
+  FReport := Default(TWriteReport);
 end;
 
 end.
