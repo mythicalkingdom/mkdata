@@ -897,7 +897,7 @@ Lock, look, compare, write. The record is read again under a lock, and its text 
 begin read write;
 select <the same columns, written the same way as for browsing> from t where id = $1 for update;
 -- compared byte for byte with what the user saw; a difference: roll back, show the conflict
-update t set name = $1::varchar(40) where id = $2;          -- only the changed columns; exactly 1 row
+update t set name = $1 where id = $2;                        -- only the changed columns; exactly 1 row
 select <the same columns> from t where id = $1;              -- what triggers and defaults made of it (by the new key, if it changed),
                                                              -- and in PostgreSQL the transaction's number (section 11)
 commit;
@@ -918,7 +918,7 @@ at all. This way also gives the conflict window both versions, and works alike i
 
 | | PostgreSQL | MariaDB | SQLite |
 |---|---|---|---|
-| Parameters | sent apart (`PQsendQueryParams`), each cast to the column's type | written into the SQL in forms that can only be a value (below) | bound |
+| Parameters | sent apart (`PQsendQueryParams`), taking the column's type (no cast, which would cut a long text) | written into the SQL in forms that can only be a value (below) | bound |
 | Rows matched | command tag | connect with `CLIENT_FOUND_ROWS`; without it an update to the same values counts 0 | `sqlite3_changes` |
 | The new record's key | `INSERT ... RETURNING` | `INSERT ... RETURNING` from 10.5; before, `mysql_insert_id` or the typed key | `last_insert_rowid`, or the typed key |
 | Automatic number | identity, `serial` (a default) | `AUTO_INCREMENT` | `INTEGER PRIMARY KEY` |
