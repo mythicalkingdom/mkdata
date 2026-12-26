@@ -5,7 +5,7 @@
 * **M0 is done.** **M1 is built**: start, table, filters, related columns, suggested links, record, definition, going there and back, on `TMemSource`. A1, A3 to A8, A10, A11, A13 and the V rules are checked by `mkdata --selftest`; `--shot` writes pictures.
 * **M1 is not finished**: round 1 with people ([ROUND1.md](ROUND1.md)) has not been held, and what stands in their way is still to be changed.
 * **M2 is done**, in a new repository next to this one, `../mkdb`: `uDbTypes`, `uSqlText`, `uDbSession`, `uDbPg`, `uDbLite`. `make test` there. Nothing in mkdata uses it yet.
-* Both repositories are local only; nothing has been pushed. A submodule needs an address for mkdb, so until it has one, M3 builds with `MKDB=../mkdb`.
+* mkdb is public at https://github.com/mythicalkingdom/mkdb, with a local bare copy at the remote `local`. mkdata is local only. M3 adds mkdb as a submodule, with `MKDB=../mkdb` for the checkout next door.
 * The owner asked for Claude Opus to write the design plan, and it did.
 
 ## Next
