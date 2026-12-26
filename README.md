@@ -5,7 +5,7 @@ query to build first. In the spirit of Alpha Four and Adminer, going further wit
 
 Mainly for **PostgreSQL**, then **MariaDB**; also SQLite files. Free Pascal, Lazarus / LCL, with the look of its siblings mkwrite and mkcalc.
 
-**State (2026-12-26): PostgreSQL and MariaDB databases and SQLite files can be opened and browsed, read-only (milestones M3 and M5): filter, sort, search, records, table definitions, the SQL always shown. Related information (milestone M4) is mostly there: columns, counts and totals from related tables, suggested and hand-made links, saved views, links of one or several columns, and the other side of a go-between table in one step. Trying it with people is still to do.** Run `make gui`, then `build/mkdata` (or `build/mkdata file.sqlite`).
+**State (2026-12-26): PostgreSQL and MariaDB databases and SQLite files can be opened and browsed, read-only (milestones M3 and M5): filter, sort, search, records, table definitions, the SQL always shown. Related information (milestone M4) is mostly there: columns, counts and totals from related tables, suggested and hand-made links, saved views, links of one or several columns, and the other side of a go-between table in one step. Trying it with people is still to do. The code that changes data is written and tested (M7), but the window does not use it yet.** Run `make gui`, then `build/mkdata` (or `build/mkdata file.sqlite`).
 
 ## Building
 
@@ -16,7 +16,7 @@ Needs Free Pascal, Lazarus with BGRABitmap and BGRAControls; for the tests also 
 | Step | What | State |
 |---|---|---|
 | 1 | Look: browse, search, filter, sort; columns, counts and totals from related tables; go from record to record; named views; the SQL always shown; table definitions | mostly built |
-| 2 | Change: edit, add and delete, in the grid and in a form; choose related records from a list | designed |
+| 2 | Change: edit, add and delete, in the grid and in a form; choose related records from a list | writing and undo done; in the window to come |
 | 3 | A parent record and its child rows on one screen, both editable | later; room is left for it |
 | 4 | Import and export, "open in mkcalc"; DBF as a small addition | later; room is left for it |
 | 5 | Saved forms, reports, labels | an idea |

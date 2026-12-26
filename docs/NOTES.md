@@ -291,3 +291,26 @@ To be tried when the milestone needs it:
 * Not tried: two programs saving at the same instant (no lock: the later one wins), Windows.
 * An old installed copy of either program keeps using its old file and does not see the shared one.
 
+## M7: writing, without a window (2026-12-26)
+
+`uSqlWrite` (one table, its own writing session) and `uDataUndo`. Synchronous: M8 runs them on a worker and fits them behind `TDataSource`, which has no writer yet; `TMemSource` cannot write yet either.
+
+Differences from DESIGN, and things found:
+
+* **No cast on parameters.** `$1::varchar(40)` cuts a longer text without a word. Without a cast PostgreSQL takes the column's type and refuses it.
+* **mkdata checks numbers itself**: PostgreSQL and MariaDB round places the column does not hold, and MariaDB a fraction put into a whole-number column.
+* **Aria and MyISAM have no transactions.** A save cut off is judged by the changed columns only; a new record whose number never came back stays "not certain" until given up (`GiveUp`); several deletions are all checked before the first, but can still stop half way.
+* **They do not enforce foreign keys** either.
+* A connection that died while nothing was said is opened anew before anything is changed.
+* A deletion records which tables lost or had emptied records with it, and then has no undo; one level is looked at, which is enough to say that it did.
+* MariaDB writing sessions set `NO_AUTO_VALUE_ON_ZERO`.
+* mkdb's catalogue now says which columns are `GENERATED ALWAYS` identities.
+
+For M8:
+
+* The writer is created only when the connection allows changes; it refuses otherwise. The setting itself is still to be made.
+* A record is compared as the writer reads it: every column, whole. The window has to keep the record that way (it browses sizes of binary columns: state `dsPreview` with the size compares), with the value's own kind in SQLite.
+* After `wrUncertain` call `Settle` until it answers, and add to the undo list only then.
+
+The test cuts the line 100 times at random moments during an update, and 80 times during adding and deleting, on PostgreSQL, MariaDB and Aria: what was reported was true each time. Not tried: a line gone silent rather than cut, the 50 ms slow line, records near the 16 MB undo limit, a user without the right to write.
+

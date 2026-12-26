@@ -11,7 +11,11 @@
 * mkdata is local only.
 * The owner asked for Claude Opus to write the design plan, and it did.
 
+**M7 is done** (2026-12-26): `src/uSqlWrite.pas` and `src/uDataUndo.pas`, tested by `tests/sqlwrite_test.pas` on all three databases and on Aria. The window does not use them yet.
+
 ## Next
+
+**M8, editing in the window** (PLAN): grid and form, choosing a relative, new record, delete, NULL, long text, the conflict window, undo, and "allow changes" for a connection, off by default. NOTES "M7" says what the window has to take care of.
 
 Left of M4:
 
@@ -21,7 +25,7 @@ Left of M4:
 
 A1 to A13 and V1 to V8 now run on the made-up data and on the same shop in PostgreSQL and in MariaDB (2026-12-26). What the machine does not settle: V3's question whether one picture answers everything is for people; V5 holds only because the menus have nothing but Quit and Dark (no `uActions` table yet); V6's pictures are looked over by eye.
 
-Also left out: dragging columns, remembered column widths, tabs; see [NOTES.md](NOTES.md). Then step 2 (M7, writing).
+Also left out: dragging columns, remembered column widths, tabs; see [NOTES.md](NOTES.md). Then M8 (above).
 
 **M6 is done** (2026-12-26): mkcalc and mksheet use mkdb; see NOTES. To look at once by hand in mkcalc: a query on a real database, and stopping a long one.
 
