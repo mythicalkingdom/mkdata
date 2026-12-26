@@ -1,0 +1,755 @@
+unit uFaces;
+{$mode objfpc}{$H+}
+{ The panel of columns and related tables, one record, and a table's definition. }
+
+interface
+
+uses
+  Classes, SysUtils, Math, uPage, uTheme, uDataSource, uViews, uState, uScreens;
+
+procedure BuildPanelHead(p: TPage);
+procedure BuildPanel(p: TPage; st: TAppState; const find: string);
+procedure BuildRecord(p: TPage; st: TAppState);
+procedure BuildDefinition(p: TPage; st: TAppState; const find: string);
+function NodeKey(const path: TLinkPath): string;
+
+implementation
+
+type
+  TBranch = record
+    Link: TLink;
+    Forward: Boolean;
+    Table: string;       { at the far end }
+    One: Boolean;
+  end;
+  TBranches = array of TBranch;
+
+function NodeKey(const path: TLinkPath): string;
+var
+  s: TLinkStep;
+begin
+  Result := '';
+  for s in path do
+  begin
+    Result := Result + s.Link;
+    if s.Forward then Result := Result + '+' else Result := Result + '-';
+  end;
+end;
+
+{ the links that lead on from a table, without the way straight back }
+function Branches(st: TAppState; const table: string; const path: TLinkPath): TBranches;
+var
+  l: TLink;
+
+  procedure Put(forward: Boolean; const target: string; one: Boolean);
+  var
+    b: TBranch;
+  begin
+    if (Length(path) > 0) and (path[High(path)].Link = LinkKey(l)) and (path[High(path)].Forward <> forward) then exit;
+    { after "several" only "several": anything else could count a row twice }
+    if one and not PathIsOne(st.Source, path) then exit;
+    b.Link := l;
+    b.Forward := forward;
+    b.Table := target;
+    b.One := one;
+    Insert(b, Result, Length(Result));
+  end;
+
+begin
+  Result := nil;
+  for l in st.Source.Links do
+  begin
+    if l.FromTable = table then Put(True, l.ToTable, l.ToUnique);
+    if l.ToTable = table then Put(False, l.FromTable, l.FromUnique);
+  end;
+end;
+
+function BranchTitle(const all: TBranches; i: Integer; const from: string): string;
+var
+  b: TBranch;
+  j, same: Integer;
+  role: string;
+begin
+  b := all[i];
+  Result := b.Table;
+  same := 0;
+  for j := 0 to High(all) do
+    if all[j].Table = b.Table then Inc(same);
+  if b.Forward then
+  begin
+    role := LinkRole(b.Link);
+    if (role <> b.Table) and (role <> One(b.Table)) or (b.Table = from) then Result := Result + ', as ' + role;
+  end
+  else if (same > 1) or (b.Table = from) then Result := Result + ', by ' + b.Link.FromCol;
+end;
+
+{ the name of the record at the end of a path of "one" steps, seen from the row one is on }
+function ExampleOf(st: TAppState; const path: TLinkPath; const table: string): string;
+var
+  t: TTableInfo;
+  v: TDbValue;
+begin
+  t := st.Source.Info(table);
+  Result := '';
+  if Length(t.Key) > 0 then
+  begin
+    v := st.Rows.ValueOf(st.Row, PathRef(path, t.Columns[t.Key[0]].Name));
+    if v.State = dsNull then exit('none (NULL)');
+    Result := v.Text;
+  end;
+  if t.NameColumn >= 0 then
+  begin
+    v := st.Rows.ValueOf(st.Row, PathRef(path, t.Columns[t.NameColumn].Name));
+    if v.State <> dsNull then Result := Result + ' ' + Cut(v.Text, 24);
+  end;
+end;
+
+procedure Tick(p: TPage; st: TAppState; const text: string; const ref: TColRef);
+var
+  i: Integer;
+  style: TItemStyle;
+begin
+  style := [];
+  if FindColumn(st.View, ref) >= 0 then style := [isOn];
+  if p.X + p.WidthOf(ikCheck, text) > p.Width - S_(10) then p.NewLine(23);
+  i := p.Add(ikCheck, text, cmToggleRef, style);
+  p.ArgRef(i, ref);
+  p.Gap(10);
+end;
+
+{ the columns of a table: its name first, its key last; the first few, and the rest behind "▸ n more" }
+procedure ColumnTicks(p: TPage; st: TAppState; const table: string; const path: TLinkPath; few: Integer);
+var
+  t: TTableInfo;
+  order: array of Integer;
+  i, k, shown: Integer;
+  key: string;
+  all: Boolean;
+
+  procedure Put(c: Integer);
+  begin
+    Insert(c, order, Length(order));
+  end;
+
+begin
+  t := st.Source.Info(table);
+  order := nil;
+  if Length(path) = 0 then
+    for i := 0 to High(t.Columns) do Put(i)           { the view's own table: as it is }
+  else
+  begin
+    if t.NameColumn >= 0 then Put(t.NameColumn);
+    for i := 0 to High(t.Columns) do
+      if (i <> t.NameColumn) and ((Length(t.Key) = 0) or (i <> t.Key[0])) then Put(i);
+    if (Length(t.Key) > 0) and (t.Key[0] <> t.NameColumn) then Put(t.Key[0]);
+  end;
+  key := table + '/' + NodeKey(path);
+  all := st.AllColumns.IndexOf(key) >= 0;
+  shown := 0;
+  for k := 0 to High(order) do
+    if all or (k < few) or (Length(path) = 0) and (FindColumn(st.View, PathRef(path, t.Columns[order[k]].Name)) >= 0) then
+    begin
+      Tick(p, st, t.Columns[order[k]].Name, PathRef(path, t.Columns[order[k]].Name));
+      Inc(shown);
+    end;
+  if shown < Length(order) then
+  begin
+    if p.X + S_(90) > p.Width then p.NewLine(23);
+    i := p.Add(ikLink, '▸ ' + IntToStr(Length(order) - shown) + ' more', cmMoreColumns);
+    p.Arg(i, 0, key);
+  end;
+  p.NewLine(24);
+end;
+
+{ a line of small grey words, broken where the panel ends }
+procedure Muted(p: TPage; const s: string);
+var
+  word, line: string;
+begin
+  line := '';
+  for word in s.Split(' ') do
+    if (line <> '') and (p.X + p.Measure(line + ' ' + word, [isSmall]) > p.Width - S_(10)) then
+    begin
+      p.Add(ikText, line, 0, [isMuted, isSmall]);
+      p.NewLine(18);
+      line := '  ' + word;
+    end
+    else if line = '' then line := word
+    else line := line + ' ' + word;
+  p.Add(ikText, line, 0, [isMuted, isSmall]);
+  p.NewLine(18);
+end;
+
+procedure Node(p: TPage; st: TAppState; const from: string; const path: TLinkPath; const all: TBranches; i: Integer; topCount: Integer); forward;
+
+procedure Inside(p: TPage; st: TAppState; const from: string; const path: TLinkPath; const b: TBranch);
+var
+  t: TTableInfo;
+  c: TDbColumn;
+  i, n, j: Integer;
+  sub: TBranches;
+  s: TSummary;
+  key, sum: string;
+  plain: Boolean;
+
+  { a number that means something summed: not a key, not a pointer }
+  function Addable(const col: TDbColumn; index: Integer): Boolean;
+  var
+    l: TLink;
+  begin
+    Result := (col.Kind in [dkInteger, dkDecimal]) and ((Length(t.Key) = 0) or (t.Key[0] <> index));
+    for l in st.Source.Links do
+      if (l.FromTable = b.Table) and (l.FromCol = col.Name) then Result := False;
+  end;
+
+begin
+  t := st.Source.Info(b.Table);
+  if b.One then
+  begin
+    if st.Rows.Count > 0 then Muted(p, One(st.View.Table) + ' ' + st.Rows.RowKey(st.Row) + ' → ' + ExampleOf(st, path, b.Table));
+    Muted(p, 'foreign key ' + b.Link.FromTable + '.' + b.Link.FromCol + ' → ' + b.Link.ToTable + '.' + b.Link.ToCol);
+    ColumnTicks(p, st, b.Table, path, 4);
+  end
+  else
+  begin
+    if st.Rows.Count > 0 then
+    begin
+      n := st.Rows.RelatedCount(st.Row, path);
+      Muted(p, One(st.View.Table) + ' ' + st.Rows.RowKey(st.Row) + ' ← ' + Rows_(n) + ', so shown as one number:');
+    end
+    else n := 0;
+    Tick(p, st, 'how many (COUNT)', PathRef(path, '', suCount));
+    sum := '';
+    for j := 0 to High(t.Columns) do
+      if (sum = '') and Addable(t.Columns[j], j) then sum := t.Columns[j].Name;
+    if sum <> '' then Tick(p, st, 'total of ' + sum + ' (SUM)', PathRef(path, sum, suSum))
+    else
+    begin
+      p.NewLine(20);
+      p.Add(ikText, 'no number columns, so no total', 0, [isMuted, isSmall]);
+    end;
+    p.NewLine(24);
+    key := 'sums/' + NodeKey(path);
+    if st.Expanded.IndexOf(key) < 0 then
+    begin
+      i := p.Add(ikLink, '▸ average, smallest, largest', cmNode);
+      p.Arg(i, 0, key);
+      p.NewLine(23);
+    end
+    else
+      for j := 0 to High(t.Columns) do
+      begin
+        c := t.Columns[j];
+        plain := Addable(c, j);
+        if not (plain or (c.Kind = dkDate)) then continue;
+        Muted(p, c.Name);
+        for s := suSum to suLargest do
+          if plain or (s in [suSmallest, suLargest]) then Tick(p, st, SummaryWords[s], PathRef(path, c.Name, s));
+        p.NewLine(23);
+      end;
+    if n > 0 then
+    begin
+      i := p.Add(ikButton, 'Open the ' + Rows_(n) + ' ›', cmOpenRows, [isSmall]);
+      p.ArgRef(i, PathRef(path, ''));
+      p.NewLine(22);
+    end;
+    if Length(path) = 1 then
+    begin
+      i := p.Add(ikButton, 'One row for each ' + b.Table + ' row', cmOneRow, [isSmall]);
+      p.ArgRef(i, PathRef(path, ''));
+      p.NewLine(24);
+    end;
+  end;
+  if Length(path) < 3 then
+  begin
+    sub := Branches(st, b.Table, path);
+    for i := 0 to High(sub) do
+      Node(p, st, b.Table, AddStep(path, sub[i].Link, sub[i].Forward), sub, i, 0);
+  end;
+end;
+
+{ topCount: how many related tables the view's own table has; 0: a step further on }
+procedure Node(p: TPage; st: TAppState; const from: string; const path: TLinkPath; const all: TBranches; i: Integer; topCount: Integer);
+var
+  b: TBranch;
+  open: Boolean;
+  key, head, mark, words: string;
+  k, indent: Integer;
+begin
+  b := all[i];
+  key := NodeKey(path);
+  open := (st.Expanded.IndexOf(key) >= 0) or (topCount in [1..4]) and (st.Shut.IndexOf(key) < 0);
+  if open then mark := '▾ ' else mark := '▸ ';
+  head := BranchTitle(all, i, from);
+  if b.One then words := 'ONE for each row' else words := 'SEVERAL for each row';
+  if topCount > 0 then
+  begin
+    p.NewLine(4);
+    k := p.Add(ikLink, mark + head, cmNode);
+    p.Arg(k, Ord(open), key);
+    p.Gap;
+    if p.X + p.Measure(words, [isSmall]) > p.Width - S_(8) then
+    begin
+      p.NewLine(20);
+      p.Gap(14);
+    end;
+    p.Add(ikText, words, 0, [isSmall]);
+    p.NewLine(20);
+    if b.One then Muted(p, 'many-to-one') else Muted(p, 'one-to-many');
+  end
+  else
+  begin
+    words := 'through ' + b.Link.FromTable + '.' + b.Link.FromCol;
+    if p.X + p.WidthOf(ikLink, mark + head + ', ' + words, [isSmall]) <= p.Width - S_(8) then
+    begin
+      k := p.Add(ikLink, mark + head + ', ' + words, cmNode, [isSmall]);
+      p.Arg(k, Ord(open), key);
+    end
+    else
+    begin
+      k := p.Add(ikLink, mark + head, cmNode, [isSmall]);
+      p.Arg(k, Ord(open), key);
+      p.NewLine(18);
+      p.Add(ikText, '    ' + words, 0, [isSmall, isMuted]);
+    end;
+    p.NewLine(20);
+  end;
+  if open then
+  begin
+    indent := p.Left_;
+    p.Left_ := p.Left_ + S_(14);
+    p.X := p.Left_;
+    Inside(p, st, from, path, b);
+    p.Left_ := indent;
+    p.X := indent;
+  end;
+end;
+
+procedure Found(p: TPage; st: TAppState; const find: string);
+var
+  root: string;
+  any: Boolean;
+
+  procedure Look(const table: string; const path: TLinkPath; depth: Integer);
+  var
+    t: TTableInfo;
+    c: TDbColumn;
+    b: TBranch;
+    way: string;
+  begin
+    t := st.Source.Info(table);
+    for c in t.Columns do
+      if Pos(LowerCase(find), LowerCase(c.Name)) > 0 then
+      begin
+        any := True;
+        Tick(p, st, c.Name, PathRef(path, c.Name));
+        if Length(path) = 0 then way := 'this table' else way := table + ', ' + ColTitle(st.Source, PathRef(path, c.Name));
+        p.NewLine(20);
+        Muted(p, '      ' + way);
+      end;
+    if depth < 2 then
+      for b in Branches(st, table, path) do
+        if b.One then Look(b.Table, AddStep(path, b.Link, b.Forward), depth + 1);
+  end;
+
+begin
+  root := st.View.Table;
+  any := False;
+  Look(root, nil, 0);
+  if not any then Muted(p, 'No column with "' + find + '" within two steps.');
+end;
+
+procedure BuildPanel(p: TPage; st: TAppState; const find: string);
+var
+  root: string;
+  all: TBranches;
+  i, k, j, found_, tried, n: Integer;
+  order: array of Integer;
+  share: array of Double;
+  l: TLink;
+  s: string;
+  path: TLinkPath;
+begin
+  p.Clear;
+  p.OnPanel := True;
+  p.Left_ := S_(10);
+  p.X := p.Left_;
+  root := st.View.Table;
+  if find <> '' then
+  begin
+    Found(p, st, find);
+    p.Done;
+    exit;
+  end;
+  p.Add(ikText, root, 0);
+  p.Gap;
+  p.Add(ikText, 'this table', 0, [isMuted, isSmall]);
+  p.NewLine(24);
+  ColumnTicks(p, st, root, nil, 6);
+  all := Branches(st, root, nil);
+  for i := 0 to High(all) do
+    Node(p, st, root, AddStep(nil, all[i].Link, all[i].Forward), all, i, Length(all));
+
+  { suggested links, best first }
+  order := nil;
+  share := nil;
+  SetLength(share, Length(st.Suggested));
+  for i := 0 to High(st.Suggested) do
+  begin
+    l := st.Suggested[i];
+    if (l.FromTable <> root) and (l.ToTable <> root) then continue;
+    st.Source.CheckLink(l, 1000, found_, tried);
+    if tried > 0 then share[i] := found_ / tried else share[i] := -1;
+    j := 0;
+    while (j < Length(order)) and (share[order[j]] >= share[i]) do Inc(j);
+    Insert(i, order, j);
+  end;
+  if Length(order) > 0 then
+  begin
+    p.NewLine(12);
+    p.Add(ikText, 'SUGGESTED', 0, [isHeading, isSmall]);
+    p.NewLine(20);
+    Muted(p, 'not declared in the database; judged by name');
+    for n := 0 to High(order) do
+    begin
+      i := order[n];
+      l := st.Suggested[i];
+      if l.FromTable = root then s := l.ToTable else s := l.FromTable;
+      p.Add(ikText, s + ',', 0, [isSmall]);
+      p.NewLine(18);
+      Muted(p, 'by ' + l.FromTable + '.' + l.FromCol + ' = ' + l.ToTable + '.' + l.ToCol);
+      st.Source.CheckLink(l, 1000, found_, tried);
+      if tried = 0 then s := 'not checked: no values to try'
+      else
+      begin
+        s := Thousands(found_) + ' of ' + Thousands(tried) + ' ' + l.FromTable + ' tried have such ' + One(l.ToTable) + ' row';
+        if found_ * 2 < tried then
+        begin
+          Muted(p, 'the names fit, the data does not:');
+        end;
+      end;
+      Muted(p, s);
+      k := p.Add(ikButton, 'Use this link', cmUseLink, [isSmall]);
+      p.Arg(k, i);
+      p.Gap;
+      k := p.Add(ikButton, 'Not related', cmRefuseLink, [isSmall]);
+      p.Arg(k, i);
+      p.NewLine(30);
+    end;
+  end;
+  if (Length(all) = 0) and (Length(order) = 0) then
+  begin
+    Muted(p, 'No links from or to ' + root + ' are declared,');
+    Muted(p, 'and none could be guessed.');
+  end;
+  p.NewLine(16);
+  k := p.Add(ikButton, 'Link another table...', 0, [isSmall]);
+  p.Refuse(k, 'Linking by hand ' + NotYet + '.');
+  p.Gap;
+  k := p.Add(ikButton, 'All links...', 0, [isSmall]);
+  p.Refuse(k, 'The list of all links ' + NotYet + '.');
+  p.NewLine(26);
+  if st.Why <> '' then p.Add(ikText, st.Why, 0, [isAccent, isSmall]);
+  path := nil;
+  p.Done;
+end;
+
+{ above the list: it does not scroll; the find field lies on it }
+procedure BuildPanelHead(p: TPage);
+begin
+  p.Clear;
+  p.OnPanel := True;
+  p.Left_ := S_(10);
+  p.X := p.Left_;
+  p.Y := S_(8);
+  p.Add(ikText, 'COLUMNS AND RELATED TABLES', 0, [isHeading, isSmall]);
+  p.X := p.Width - S_(36);
+  p.Add(ikButton, '×', cmPanelClose);
+  p.Done;
+end;
+
+procedure BuildRecord(p: TPage; st: TAppState);
+var
+  t: TTableInfo;
+  c: TDbColumn;
+  i, k, bottom, right, valueX, n: Integer;
+  v: TDbValue;
+  l: TLink;
+  key, name, s: string;
+  b: TBranches;
+  path: TLinkPath;
+  wide: Boolean;
+begin
+  p.Clear;
+  if not st.HasTable or (st.Rows.Count = 0) then
+  begin
+    p.Done;
+    exit;
+  end;
+  t := st.Source.Info(st.View.Table);
+  wide := p.Width >= S_(760);
+  if wide then right := p.Width * 55 div 100 else right := S_(12);
+  valueX := S_(150);
+  p.Y := S_(8);
+  p.X := p.Width - S_(190);
+  i := p.Add(ikButton, '‹ Previous', cmPrev);
+  if st.Row = 0 then p.Refuse(i, 'Previous: this is the first row');
+  p.Gap;
+  i := p.Add(ikButton, 'Next ›', cmNext);
+  if st.Row >= st.Rows.Count - 1 then p.Refuse(i, 'Next: this is the last row');
+  p.NewLine(30);
+  if st.Why <> '' then
+  begin
+    p.Add(ikText, st.Why, 0, [isAccent]);
+    p.NewLine(24);
+  end;
+  bottom := p.Y;
+  for i := 0 to High(t.Columns) do
+  begin
+    c := t.Columns[i];
+    p.X := p.Left_;
+    p.Add(ikText, c.Name, 0, [isMuted]);
+    p.X := valueX;
+    v := st.Rows.ValueOf(st.Row, ColRef(c.Name));
+    if v.State = dsNull then p.Add(ikText, 'NULL (no value)', 0, [isMuted])
+    else
+    begin
+      s := ShowValue(c.Kind, v);
+      p.Add(ikText, Cut(s, 34), 0);
+      if Length(s) > 34 then
+      begin
+        p.Gap;
+        k := p.Add(ikButton, 'Show all', cmShowAll, [isSmall]);
+        p.Arg(k, 0, v.Text);
+      end;
+    end;
+    if (Length(t.Key) > 0) and (t.Key[0] = i) then
+    begin
+      p.Gap(12);
+      p.Add(ikText, 'primary key: tells the rows apart', 0, [isMuted, isSmall]);
+    end
+    else if st.LinkAt(ColRef(c.Name), l) and (v.State <> dsNull) then
+      if st.FindTarget(l, st.Row, key, name) then
+      begin
+        Delete(name, 1, Length(key) + 1);
+        p.Gap;
+        p.Add(ikText, Cut(name, 18), 0);
+        p.Gap;
+        k := p.Add(ikButton, 'Open ›', cmOpenLink, [isSmall]);
+        p.ArgRef(k, ColRef(c.Name));
+      end
+      else
+      begin
+        p.Gap;
+        p.Add(ikText, '(not in ' + l.ToTable + ')', 0, [isMuted]);
+      end;
+    p.NewLine(26);
+  end;
+  n := p.Y;
+
+  p.Left_ := right;
+  if wide then p.Y := bottom else p.Y := n + S_(10);
+  p.X := right;
+  b := Branches(st, st.View.Table, nil);
+  if Length(b) > 0 then
+  begin
+    p.Add(ikText, 'RELATED TABLES', 0, [isHeading, isSmall]);
+    p.NewLine(24);
+    for i := 0 to High(b) do
+    begin
+      path := AddStep(nil, b[i].Link, b[i].Forward);
+      p.Add(ikText, BranchTitle(b, i, st.View.Table), 0);
+      p.X := right + S_(170);
+      if b[i].One then
+      begin
+        p.Add(ikText, 'ONE', 0, [isSmall, isMuted]);
+        p.X := right + S_(240);
+        if st.LinkAt(ColRef(b[i].Link.FromCol), l) and st.FindTarget(b[i].Link, st.Row, key, name) then
+        begin
+          Delete(name, 1, Length(key) + 1);
+          p.Add(ikText, Cut(name, 14), 0);
+          p.Gap;
+          k := p.Add(ikButton, 'Open ›', cmOpenRows, [isSmall]);
+          p.ArgRef(k, PathRef(path, ''));
+        end
+        else p.Add(ikText, 'none', 0, [isMuted, isSmall]);
+      end
+      else
+      begin
+        p.Add(ikText, 'SEVERAL', 0, [isSmall, isMuted]);
+        p.X := right + S_(240);
+        n := st.Rows.RelatedCount(st.Row, path);
+        p.Add(ikText, IntToStr(n), 0);
+        if n > 0 then
+        begin
+          p.Gap;
+          k := p.Add(ikButton, 'Open ›', cmOpenRows, [isSmall]);
+          p.ArgRef(k, PathRef(path, ''));
+        end;
+      end;
+      p.NewLine(26);
+    end;
+  end;
+  k := 0;
+  for i := 0 to High(st.Suggested) do
+  begin
+    l := st.Suggested[i];
+    if (l.FromTable <> st.View.Table) and (l.ToTable <> st.View.Table) then continue;
+    if k = 0 then
+    begin
+      p.NewLine(10);
+      p.Add(ikText, 'SUGGESTED, not declared in the database', 0, [isHeading, isSmall]);
+      p.NewLine(24);
+    end;
+    Inc(k);
+    if l.FromTable = st.View.Table then s := l.ToTable else s := l.FromTable;
+    p.Add(ikText, s + ', by ' + l.FromTable + '.' + l.FromCol, 0);
+    p.Gap(12);
+    n := p.Add(ikButton, 'Look at this link', cmLookLink, [isSmall]);
+    p.Arg(n, i);
+    p.NewLine(26);
+  end;
+  p.Done;
+end;
+
+procedure BuildDefinition(p: TPage; st: TAppState; const find: string);
+const
+  Heads: array[0..5] of string = ('name', 'type', 'NULL', 'default', 'comment', 'in row');
+  Share: array[0..5] of Integer = (0, 19, 34, 48, 59, 82);     { percent of the width }
+var
+  t: TTableInfo;
+  d: TTableDetails;
+  c: TDbColumn;
+  i, k, col: Integer;
+  cell: array[0..5] of string;
+  l: TLink;
+  s, inRow: string;
+
+  function At(n: Integer): Integer;
+  begin
+    Result := S_(12) + (p.Width - S_(20)) * Share[n] div 100;
+  end;
+
+  procedure Head(const text: string);
+  begin
+    p.NewLine(10);
+    p.Add(ikText, text, 0, [isHeading, isSmall]);
+    p.NewLine(22);
+  end;
+
+  { "table.column" that opens that table's definition }
+  procedure Other(const table, text: string);
+  var
+    j: Integer;
+  begin
+    if p.X + p.WidthOf(ikLink, text) > p.Width - S_(10) then p.NewLine(22);
+    j := p.Add(ikLink, text, cmDefTable);
+    p.Arg(j, 0, table);
+    p.Gap(20);
+  end;
+
+begin
+  p.Clear;
+  t := st.Source.Info(st.View.Table);
+  d := st.Source.Details(st.View.Table);
+  Head('COLUMNS');
+  for i := 0 to 5 do
+  begin
+    p.X := At(i);
+    s := Heads[i];
+    if (i = 5) and (st.Rows.Count > 0) then s := 'in row ' + st.Rows.RowKey(st.Row);
+    p.Add(ikText, s, 0, [isMuted, isSmall]);
+  end;
+  p.NewLine(20);
+  for col := 0 to High(t.Columns) do
+  begin
+    c := t.Columns[col];
+    if (find <> '') and (Pos(LowerCase(find), LowerCase(c.Name + ' ' + c.Comment)) = 0) then continue;
+    inRow := '';
+    if st.Rows.Count > 0 then inRow := ShowValue(c.Kind, st.Rows.ValueOf(st.Row, ColRef(c.Name)));
+    cell[0] := c.Name;
+    cell[1] := c.TypeName;
+    if c.NotNull then cell[2] := 'not NULL' else cell[2] := 'may be NULL';
+    if c.AutoNumber then cell[3] := 'automatic' else cell[3] := c.DefaultText;
+    s := c.Comment;
+    if (Length(t.Key) > 0) and (t.Key[0] = col) then s := Trim('primary key  ' + s);
+    for l in st.Source.Links do
+      if (l.Origin = loDeclared) and (l.FromTable = t.Name) and (l.FromCol = c.Name) then
+        s := Trim('→ ' + l.ToTable + '.' + l.ToCol + '  ' + s);
+    cell[4] := s;
+    cell[5] := inRow;
+    for i := 0 to 5 do
+    begin
+      p.X := At(i);
+      if i < 5 then k := At(i + 1) - p.X else k := p.Width - p.X;
+      s := cell[i];
+      while (Length(UTF8Decode(s)) > 4) and (p.Measure(s) > k - S_(8)) do s := Cut(s, Length(UTF8Decode(s)) - 1);
+      p.Add(ikText, s, 0);
+    end;
+    p.NewLine(23);
+  end;
+
+  Head('KEYS AND INDEXES');
+  s := '';
+  if Length(t.Key) > 0 then s := 'primary key (' + t.Columns[t.Key[0]].Name + ')';
+  for c in t.Columns do
+    if c.Unique then s := s + '      unique (' + c.Name + ')';
+  for i := 0 to High(t.Indexed) do s := s + '      index (' + t.Indexed[i] + ')';
+  if s = '' then s := 'none';
+  p.Add(ikText, Trim(s), 0);
+  p.NewLine(22);
+  Head('POINTS TO (foreign keys)');
+  k := 0;
+  for l in st.Source.Links do
+    if (l.FromTable = t.Name) and (l.Origin = loDeclared) then
+    begin
+      Other(l.ToTable, l.FromCol + ' → ' + l.ToTable + '.' + l.ToCol);
+      Inc(k);
+    end;
+  if k = 0 then p.Add(ikText, 'none', 0);
+  p.NewLine(22);
+  Head('POINTED TO BY');
+  k := 0;
+  for l in st.Source.Links do
+    if (l.ToTable = t.Name) and (l.Origin = loDeclared) then
+    begin
+      Other(l.FromTable, l.FromTable + '.' + l.FromCol);
+      Inc(k);
+    end;
+  if k = 0 then p.Add(ikText, 'none', 0);
+  p.NewLine(22);
+  Head('CHECKS AND TRIGGERS');
+  for s in d.Checks do
+  begin
+    p.Add(ikText, 'check (' + s + ')', 0);
+    p.NewLine(22);
+  end;
+  for s in d.Triggers do
+  begin
+    p.Add(ikText, 'trigger ' + s, 0);
+    p.NewLine(22);
+  end;
+  if (Length(d.Checks) = 0) and (Length(d.Triggers) = 0) then p.Add(ikText, 'none', 0);
+  if d.ViewText <> '' then
+  begin
+    Head('THE SQL THAT MAKES THIS VIEW');
+    s := d.ViewText;
+    while s <> '' do
+    begin
+      i := Length(s);
+      while (i > 10) and (p.Measure(Copy(s, 1, i), [isMono, isSmall]) > p.Width - S_(30)) do Dec(i);
+      if i < Length(s) then
+      begin
+        k := i;
+        while (k > 10) and (s[k] <> ' ') do Dec(k);
+        i := k;
+      end;
+      p.Add(ikText, Copy(s, 1, i), 0, [isMono, isSmall]);
+      Delete(s, 1, i);
+      p.NewLine(18);
+    end;
+  end;
+  p.Done;
+end;
+
+end.

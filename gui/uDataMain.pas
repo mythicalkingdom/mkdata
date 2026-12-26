@@ -1,81 +1,667 @@
 unit uDataMain;
 {$mode objfpc}{$H+}
-{ The main window.  In M0 it holds only what every later screen stands in: the menu bar and the status strip,
-  in the look of mkgui. }
+{ The main window: it lays the pages and the grid out, hands each click to the state and draws what follows. }
 
 interface
 
 uses
-  Classes, SysUtils, Forms, Controls, Graphics, LCLType, uTheme, uFlat, uVersion;
+  Classes, SysUtils, Math, Types, Forms, Controls, Graphics, StdCtrls, ExtCtrls, LCLType, Clipbrd,
+  uTheme, uFlat, uGrid, uPage, uDataSource, uMemSource, uViews, uState, uRowModel, uScreens, uFaces, uVersion;
 
 const
-  cmQuit = 1;
-  cmDark = 2;
+  mcQuit = 1;
+  mcDark = 2;
 
 type
   TDataMain = class(TForm)
   private
+    FState: TAppState;
+    FModel: TRowModel;
     FMenu: TFlatMenuBar;
     FStatus: TFlatStatus;
+    FStart, FSide, FTools, FLines, FPaneP, FValue, FSql, FPanelP, FRecordP, FDefP, FSideHead, FPanelHead: TPage;
+    FGrid: TFlatGrid;
+    FSideFind, FFind, FPanelFind, FDefFind, FField: TEdit;
+    FSelecting: Boolean;                 { the grid is being set up: its events mean nothing }
+    FDownX: Integer;                     { where the grid was last pressed }
+    function NewPage: TPage;
+    function NewField(const what: string; onKey: TKeyEvent; onChange: TNotifyEvent): TEdit;
+    procedure PageItem(Page: TPage; const Item: TPageItem);
     procedure MenuCommand(Cmd: Integer);
     procedure FormKey(Sender: TObject; var Key: Word; Shift: TShiftState);
+    procedure FormResized(Sender: TObject);
+    procedure GridSelected(Sender: TObject);
+    procedure GridPicked(Sender: TObject);
+    procedure GridDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+    procedure GridButton(Sender: TObject; r, c: Integer);
+    procedure GridDouble(Sender: TObject; r, c: Integer);
+    procedure GridKey(Sender: TObject; var Key: Word; Shift: TShiftState);
+    procedure FindKey(Sender: TObject; var Key: Word; Shift: TShiftState);
+    procedure FieldKey(Sender: TObject; var Key: Word; Shift: TShiftState);
+    procedure ListFindChanged(Sender: TObject);
     procedure ApplyLook(ADark: Boolean);
+    procedure OpenFilter(const ref: TColRef);
+    procedure OpenCell;
+    procedure SaveLinks;
+    procedure KeepScroll;                { before anything that Back should undo }
   public
     constructor Create(AOwner: TComponent); override;
-    procedure Command(Cmd: Integer);
+    destructor Destroy; override;
+    procedure Command(Cmd: Integer);                      { a menu's command }
+    procedure Act(Cmd: Integer; const Item: TPageItem);   { a page's }
+    procedure ShowAll;                                    { lay out and draw again from the state }
+    procedure ShowSelection;                              { only what follows the cell one is on }
+    procedure Relayout;
+    property State: TAppState read FState;
     property Menu_: TFlatMenuBar read FMenu;
     property Status: TFlatStatus read FStatus;
+    property Grid: TFlatGrid read FGrid;
+    property StartPage: TPage read FStart;
+    property SidePage: TPage read FSide;
+    property ToolsPage: TPage read FTools;
+    property LinesPage: TPage read FLines;
+    property PanePage: TPage read FPaneP;
+    property ValuePage: TPage read FValue;
+    property SqlPage: TPage read FSql;
+    property PanelPage: TPage read FPanelP;
+    property PanelHead: TPage read FPanelHead;
+    property RecordPage: TPage read FRecordP;
+    property DefPage: TPage read FDefP;
+    property FindField: TEdit read FFind;
+    property ValueField: TEdit read FField;
+    property PanelFind: TEdit read FPanelFind;
   end;
 
 implementation
+
+function TDataMain.NewPage: TPage;
+begin
+  Result := TPage.Create(Self);
+  Result.Parent := Self;
+  Result.OnItem := @PageItem;
+  Result.Visible := False;
+end;
+
+function TDataMain.NewField(const what: string; onKey: TKeyEvent; onChange: TNotifyEvent): TEdit;
+begin
+  { mkgui's field stands in a holder of its own: that is what is placed and shown }
+  Result := FlatField(Self, 0, 0, S_(180));
+  Result.TextHint := what;
+  Result.OnKeyDown := onKey;
+  Result.OnChange := onChange;
+  Result.Parent.Visible := False;
+end;
 
 constructor TDataMain.Create(AOwner: TComponent);
 begin
   inherited CreateNew(AOwner);
   Scaled := False;
   InitScale;
+  ApplyThemeColors(GetSetting('dark', '0') = '1');
   Caption := 'mkdata';
   Width := S_(1200);
   Height := S_(800);
   Position := poScreenCenter;
   KeyPreview := True;
   OnKeyDown := @FormKey;
+  FState := TAppState.Create;
+  FModel := TRowModel.Create(FState);
 
   FMenu := TFlatMenuBar.Create(Self);
   FMenu.Parent := Self;
-  FMenu.Align := alTop;
-  FMenu.Height := S_(28);
   FMenu.OnCommand := @MenuCommand;
   FMenu.AddMenu('File', 'F');
-  FMenu.AddItem('Quit', cmQuit, VK_Q, [ssCtrl]);
+  FMenu.AddItem('Quit', mcQuit, VK_Q, [ssCtrl]);
   FMenu.AddMenu('View', 'V');
-  FMenu.AddCheck('Dark', cmDark);
-
+  FMenu.AddCheck('Dark', mcDark);
   FStatus := TFlatStatus.Create(Self);
   FStatus.Parent := Self;
-  FStatus.Align := alBottom;
-  FStatus.Height := S_(26);
-  FStatus.LeftText := 'Nothing to show yet';
   FStatus.RightText := 'mkdata ' + VERSION;
 
-  ApplyLook(GetSetting('dark', '0') = '1');
+  FStart := NewPage;
+  FSide := NewPage;
+  FSide.OnPanel := True;
+  FTools := NewPage;
+  FLines := NewPage;
+  FPaneP := NewPage;
+  FValue := NewPage;
+  FSql := NewPage;
+  FPanelP := NewPage;
+  FRecordP := NewPage;
+  FDefP := NewPage;
+  FSideHead := NewPage;
+  FSideHead.OnPanel := True;
+  FPanelHead := NewPage;
+
+  FGrid := TFlatGrid.Create(Self);
+  FGrid.Parent := Self;
+  FGrid.Visible := False;
+  FGrid.ReadOnly := True;
+  FGrid.ShowColTitles := False;          { the titles are a frozen row of the model, so that they can carry ▾ }
+  FGrid.ShowRowTitles := False;
+  FGrid.Model := FModel;
+  FGrid.OnSelect := @GridSelected;
+  FGrid.OnPicked := @GridPicked;
+  FGrid.OnMouseDown := @GridDown;
+  FGrid.OnCellButton := @GridButton;
+  FGrid.OnCellDblClick := @GridDouble;
+  FGrid.OnKeyDown := @GridKey;
+
+  FSideFind := NewField('find table', nil, @ListFindChanged);
+  FPanelFind := NewField('find a column in any table', nil, @ListFindChanged);
+  FDefFind := NewField('find a column', nil, @ListFindChanged);
+  FFind := NewField('find in table', @FindKey, nil);
+  FField := NewField('', @FieldKey, nil);
+
+  ApplyLook(Dark);
+  OnResize := @FormResized;
+end;
+
+destructor TDataMain.Destroy;
+begin
+  FGrid.Model := nil;
+  FreeAndNil(FModel);
+  FreeAndNil(FState);
+  inherited Destroy;
 end;
 
 procedure TDataMain.ApplyLook(ADark: Boolean);
+var
+  e: TEdit;
 begin
   ApplyThemeColors(ADark);
   Color := Theme.Bg;
-  FMenu.SetChecked(cmDark, ADark);
+  { a field stands out from its ground: light on the bars, darker on the page }
+  for e in [FSideFind, FPanelFind, FDefFind, FFind, FField] do
+  begin
+    if (e = FFind) or (e = FDefFind) then e.Color := Theme.Panel else e.Color := Theme.Bg;
+    TPanel(e.Parent).Color := e.Color;
+    e.Font.Color := Theme.Text;
+  end;
+  FMenu.SetChecked(mcDark, ADark);
   FMenu.ApplyTheme;
   FStatus.DiscardBitmap;        { it keeps its picture until told }
-  Invalidate;
+  FGrid.DiscardBitmap;
+  ShowAll;
+end;
+
+procedure TDataMain.ShowAll;
+var
+  table: Boolean;
+begin
+  table := FState.HasTable;
+  if table and (FFind.TextHint <> 'find in ' + FState.View.Table) then FFind.TextHint := 'find in ' + FState.View.Table;
+  if table and (FFind.Text <> FState.View.AnyText) then FFind.Text := FState.View.AnyText;
+  if FState.Pane <> pnFilter then FField.Text := '';
+  FSelecting := True;
+  try
+    FModel.Reload;
+    Relayout;
+    if table and (FState.Rows.Count > 0) then
+    begin
+      FGrid.TopRow := FState.TopRow;
+      FGrid.LeftCol := FState.LeftCol;
+      FGrid.SelectCell(FState.Row + 1, FState.Col);
+      FGrid.ShowCell(FState.Row + 1, FState.Col);
+    end;
+  finally
+    FSelecting := False;
+  end;
+  FGrid.DiscardBitmap;
+end;
+
+procedure TDataMain.ShowSelection;
+begin
+  BuildValue(FValue, FState);
+  BuildSql(FSql, FState);
+  if FState.PanelOpen then BuildPanel(FPanelP, FState, Trim(FPanelFind.Text));
+  FStatus.LeftText := StatusText(FState);
+end;
+
+procedure TDataMain.Relayout;
+var
+  menuH, statusH, y0, bottom, x0, right, sideW, panelW, h, toolsH, sqlH, valueH, w, i, fieldY, fieldW, total: Integer;
+  field: TRect;
+  has, onTable, started: Boolean;
+
+  procedure Place(c: TControl; x, y, cw, ch: Integer; show: Boolean);
+  begin
+    if show then c.SetBounds(x, y, Max(1, cw), Max(1, ch));
+    c.Visible := show;
+  end;
+
+  procedure PutField(e: TEdit; x, y, cw, ch: Integer; show: Boolean);
+  begin
+    Place(e.Parent, x, y, cw, ch, show);
+    if show then e.SetBounds(S_(8), (ch - e.Height) div 2, Max(1, cw - S_(14)), e.Height);
+    e.Visible := show;
+  end;
+
+begin
+  if FSql = nil then exit;
+  w := ClientWidth;
+  menuH := S_(28);
+  statusH := S_(26);
+  FMenu.SetBounds(0, 0, w, menuH);
+  FStatus.SetBounds(0, ClientHeight - statusH, w, statusH);
+  FStatus.LeftText := StatusText(FState);
+  y0 := menuH;
+  bottom := ClientHeight - statusH;
+  started := FState.Source <> nil;
+  has := started and FState.HasTable;
+  onTable := has and (FState.Face = faTable);
+
+  Place(FStart, 0, y0, w, bottom - y0, not started);
+  if not started then BuildStart(FStart);
+
+  sideW := S_(196);
+  Place(FSideHead, 0, y0, sideW, S_(62), started);
+  Place(FSide, 0, y0 + S_(62), sideW, bottom - y0 - S_(62), started);
+  PutField(FSideFind, S_(8), y0 + S_(32), sideW - S_(16), S_(26), started);
+  x0 := sideW;
+
+  panelW := 0;
+  if onTable and FState.PanelOpen then panelW := Min(S_(340), w * 30 div 100);
+  Place(FPanelHead, w - panelW, y0, panelW, S_(66), panelW > 0);
+  Place(FPanelP, w - panelW, y0 + S_(66), panelW, bottom - y0 - S_(66), panelW > 0);
+  if panelW > 0 then BuildPanelHead(FPanelHead);
+  PutField(FPanelFind, w - panelW + S_(10), y0 + S_(32), panelW - S_(20), S_(26), panelW > 0);
+  right := w - panelW;
+  if started then
+  begin
+    BuildSideHead(FSideHead, FState);
+    BuildSide(FSide, FState, Trim(FSideFind.Text));
+    if panelW > 0 then BuildPanel(FPanelP, FState, Trim(FPanelFind.Text));
+  end;
+
+  toolsH := S_(42);
+  Place(FTools, x0, y0, right - x0, toolsH, started);
+  { the find field stands at the end of the tools, or on a line of its own when they fill it }
+  h := 0;
+  fieldY := y0 + S_(8);
+  fieldW := 0;
+  if started then
+  begin
+    BuildTools(FTools, FState);
+    for i := 0 to FTools.Count - 1 do h := Max(h, FTools.Items[i].R.Right);
+    toolsH := Max(toolsH, FTools.ContentHeight + S_(6));
+    fieldW := Min(S_(230), right - x0 - h - S_(20));
+    if onTable or (has and (FState.Face = faDefinition)) then
+      if fieldW < S_(140) then
+      begin
+        fieldW := S_(230);
+        fieldY := y0 + toolsH;
+        Inc(toolsH, S_(32));
+      end;
+    FTools.Height := toolsH;
+    FTools.Done;
+  end;
+  PutField(FFind, right - fieldW - S_(8), fieldY, fieldW, S_(26), onTable);
+  PutField(FDefFind, right - fieldW - S_(8), fieldY, fieldW, S_(26), has and (FState.Face = faDefinition));
+  Inc(y0, toolsH);
+
+  Place(FLines, x0, y0, right - x0, S_(30), started);
+  if started then
+  begin
+    total := 0;
+    if onTable then
+      for i := 0 to FModel.ColCount - 1 do Inc(total, S_(FModel.ColWidth(i)));
+    FState.MoreRight := total > right - x0 - S_(12);
+    BuildLines(FLines, FState);
+    h := FLines.ContentHeight;
+    if not has then h := bottom - y0;
+    FLines.Height := h;
+    Inc(y0, h);
+  end;
+
+  Place(FPaneP, x0, y0, right - x0, S_(30), has and (FState.Pane <> pnNone));
+  field := Rect(0, 0, 0, 0);
+  if FPaneP.Visible then
+  begin
+    BuildPane(FPaneP, FState, field);
+    h := Min(FPaneP.ContentHeight + S_(4), (bottom - y0) div 2);
+    FPaneP.Height := h;
+    FPaneP.Done;
+  end;
+  PutField(FField, x0 + field.Left, y0 + field.Top, field.Width, field.Height, FPaneP.Visible and (field.Width > 0));
+  if FPaneP.Visible then Inc(y0, FPaneP.Height);
+
+  if FState.SqlTall then sqlH := S_(130) else sqlH := S_(48);
+  Place(FSql, x0, bottom - sqlH, right - x0, sqlH, has);
+  if has then
+  begin
+    BuildSql(FSql, FState);
+    Dec(bottom, sqlH);
+  end;
+
+  { fixed for a width, so that the grid does not jump as one moves about in it }
+  if right - x0 >= S_(900) then valueH := S_(54)
+  else if right - x0 >= S_(640) then valueH := S_(78)
+  else valueH := S_(102);
+  Place(FValue, x0, bottom - valueH, right - x0, valueH, onTable);
+  if onTable then
+  begin
+    BuildValue(FValue, FState);
+    Dec(bottom, valueH);
+  end;
+
+  Place(FGrid, x0 + S_(8), y0, right - x0 - S_(12), bottom - y0, onTable);
+  Place(FRecordP, x0, y0, right - x0, bottom - y0, has and (FState.Face = faRecord));
+  Place(FDefP, x0, y0, right - x0, bottom - y0, has and (FState.Face = faDefinition));
+  if FRecordP.Visible then BuildRecord(FRecordP, FState);
+  if FDefP.Visible then BuildDefinition(FDefP, FState, Trim(FDefFind.Text));
+end;
+
+procedure TDataMain.FormResized(Sender: TObject);
+begin
+  ShowAll;
+end;
+
+procedure TDataMain.ListFindChanged(Sender: TObject);
+begin
+  if Sender = FSideFind then
+  begin
+    if FState.Source <> nil then BuildSide(FSide, FState, Trim(FSideFind.Text));
+  end
+  else if Sender = FPanelFind then
+  begin
+    if FState.PanelOpen then BuildPanel(FPanelP, FState, Trim(FPanelFind.Text));
+  end
+  else if FDefP.Visible then BuildDefinition(FDefP, FState, Trim(FDefFind.Text));
+end;
+
+procedure TDataMain.GridSelected(Sender: TObject);
+begin
+  if FSelecting or not FState.HasTable then exit;
+  FState.Why := '';
+  if (FGrid.Row > 0) and (FGrid.Row <= FState.Rows.Count) then FState.Row := FGrid.Row - 1;
+  if (FGrid.Col >= 0) and (FGrid.Col < Length(FState.View.Columns)) then FState.Col := FGrid.Col;
+  ShowSelection;
+end;
+
+procedure TDataMain.GridDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+begin
+  FDownX := X;
+end;
+
+{ a click on a title sorts: upwards, downwards, the usual order.  A click on the › of a cell opens what it leads to }
+procedure TDataMain.GridPicked(Sender: TObject);
+var
+  r: TRect;
+  s: string;
+begin
+  if FSelecting or not FState.HasTable then exit;
+  if FGrid.Row <> 0 then
+  begin
+    s := FModel.CellText(FGrid.Row, FGrid.Col);
+    if (Length(s) >= Length('›')) and (Copy(s, Length(s) - Length('›') + 1, MaxInt) = '›') and FGrid.CellRect(FGrid.Row, FGrid.Col, r)
+      and (FDownX >= r.Right - S_(20)) and (FDownX < r.Right) then OpenCell;
+    exit;
+  end;
+  FState.Col := FGrid.Col;
+  FState.CycleSort(FState.View.Columns[FGrid.Col]);
+  ShowAll;
+end;
+
+procedure TDataMain.GridButton(Sender: TObject; r, c: Integer);
+begin
+  if r <> 0 then exit;
+  FState.Pane := pnColumnMenu;
+  FState.PaneRef := FState.View.Columns[c];
+  FState.Why := '';
+  ShowAll;
+end;
+
+procedure TDataMain.OpenCell;
+var
+  ref: TColRef;
+  l: TLink;
+begin
+  if not FState.HasTable or (FState.Rows.Count = 0) then exit;
+  KeepScroll;
+  ref := FState.View.Columns[FState.Col];
+  if (ref.Summary = suCount) and (FState.Rows.Value(FState.Row, FState.Col).Text <> '0') then
+    FState.OpenRelated(FState.Row, ref.Path)
+  else if FState.LinkAt(ref, l) and (FState.Rows.Value(FState.Row, FState.Col).State <> dsNull) then
+    FState.OpenRecordAt(l, FState.Row)
+  else exit;
+  ShowAll;
+end;
+
+procedure TDataMain.GridDouble(Sender: TObject; r, c: Integer);
+begin
+  if r > 0 then OpenCell;
+end;
+
+procedure TDataMain.GridKey(Sender: TObject; var Key: Word; Shift: TShiftState);
+begin
+  if (Key = VK_RETURN) and (Shift = []) then
+  begin
+    Key := 0;
+    OpenCell;
+  end;
+end;
+
+procedure TDataMain.FindKey(Sender: TObject; var Key: Word; Shift: TShiftState);
+begin
+  if Key = VK_RETURN then
+  begin
+    Key := 0;
+    FState.FindText(FFind.Text);
+    ShowAll;
+  end;
+end;
+
+procedure TDataMain.OpenFilter(const ref: TColRef);
+var
+  i: Integer;
+  more: Boolean;
+begin
+  FState.Pane := pnFilter;
+  FState.PaneRef := ref;
+  FState.Why := '';
+  i := FState.FilterOn(ref);
+  if i >= 0 then
+  begin
+    FState.PaneOp := FState.View.Filter[i].Op;
+    if FState.PaneOp = foIs then FState.PaneOp := foOneOf;
+  end
+  else
+  begin
+    { a list to tick when there are few values, else a field to type in }
+    FState.Rows.Values(ref, 50, more);
+    if not more then FState.PaneOp := foOneOf
+    else if RefKind(FState.Source, FState.View.Table, ref) = dkText then FState.PaneOp := foContains
+    else FState.PaneOp := foIs;
+  end;
+end;
+
+procedure TDataMain.FieldKey(Sender: TObject; var Key: Word; Shift: TShiftState);
+var
+  words: TStringArray;
+  a, b: TDbValue;
+begin
+  if Key <> VK_RETURN then exit;
+  Key := 0;
+  if Trim(FField.Text) = '' then FState.SetFilter(FState.PaneRef, FState.PaneOp, [])
+  else if FState.PaneOp = foBetween then
+  begin
+    words := Trim(FField.Text).Split(' ', TStringSplitOptions.ExcludeEmpty);
+    if Length(words) <> 2 then FState.Why := 'Between needs two values, a space between them'
+    else if FState.CheckText(FState.PaneRef, words[0], a) and FState.CheckText(FState.PaneRef, words[1], b) then
+      FState.SetFilter(FState.PaneRef, foBetween, [a, b]);
+  end
+  else if FState.PaneOp in [foContains, foNotContains, foStarts] then
+    FState.SetFilter(FState.PaneRef, FState.PaneOp, [DbValue(FField.Text)])
+  else if FState.CheckText(FState.PaneRef, FField.Text, a) then
+    FState.SetFilter(FState.PaneRef, FState.PaneOp, [a]);
+  ShowAll;
+end;
+
+procedure TDataMain.SaveLinks;
+var
+  refused: string;
+begin
+  FState.Refused.Delimiter := ';';
+  FState.Refused.StrictDelimiter := True;
+  refused := FState.Refused.DelimitedText;
+  PutSetting('sample.links.used', FState.UsedLinkKeys);
+  PutSetting('sample.links.refused', refused);
+end;
+
+procedure TDataMain.KeepScroll;
+begin
+  if not FGrid.Visible then exit;
+  FState.TopRow := FGrid.TopRow;
+  FState.LeftCol := FGrid.LeftCol;
+end;
+
+procedure TDataMain.PageItem(Page: TPage; const Item: TPageItem);
+begin
+  if Item.WhyNot <> '' then
+  begin
+    { why it cannot be done, where one is looking }
+    FState.Why := Item.WhyNot;
+    if (FState.Source <> nil) and FState.HasTable then ShowAll
+    else FStatus.LeftText := Item.WhyNot;
+    exit;
+  end;
+  Act(Item.Cmd, Item);
+end;
+
+procedure TDataMain.Act(Cmd: Integer; const Item: TPageItem);
+var
+  l: TLink;
+  v: TDbValue;
+  path: TLinkPath;
+  key: string;
+
+  procedure Toggle(list: TStringList; const s: string; present: Boolean);
+  var
+    j: Integer;
+  begin
+    j := list.IndexOf(s);
+    if present and (j < 0) then list.Add(s);
+    if not present and (j >= 0) then list.Delete(j);
+  end;
+
+begin
+  KeepScroll;
+  FState.Why := '';
+  if Item.N = 1 then v := DbNull else v := DbValue(Item.S);
+  case Cmd of
+    cmOpenShop:
+      begin
+        FState.Open(TMemSource.Create);
+        FState.LoadLinkChoices(GetSetting('sample.links.used', ''), GetSetting('sample.links.refused', ''));
+      end;
+    cmTable: FState.OpenTable(Item.S);
+    cmBack: FState.Back;
+    cmFaceTable: FState.ShowFace(faTable);
+    cmFaceRecord: FState.ShowFace(faRecord);
+    cmFaceDef: FState.ShowFace(faDefinition);
+    cmRefresh:
+      begin
+        FState.Push;
+        FState.Back;
+      end;
+    cmPanel:
+      begin
+        FState.PanelOpen := True;
+        if FState.Face <> faTable then FState.ShowFace(faTable);
+      end;
+    cmPanelClose: FState.PanelOpen := False;
+    cmToggleRef:
+      begin
+        FState.ToggleRef(Item.Ref);
+        FState.Pane := pnNone;
+      end;
+    cmLinesMore: FState.LinesAll := not FState.LinesAll;
+    cmAddFilter: FState.Pane := pnPickColumn;
+    cmRemoveFilter: FState.RemoveFilter(Item.N);
+    cmRemoveSort: FState.RemoveSort(Item.N);
+    cmPickColumn, cmFilterColumn: OpenFilter(Item.Ref);
+    cmEditFilter: OpenFilter(FState.View.Filter[Item.N].Ref);
+    cmFlipSort: FState.SortBy(FState.View.Order[Item.N].Ref, not FState.View.Order[Item.N].Desc);
+    cmSortUp, cmSortDown:
+      begin
+        FState.SortBy(Item.Ref, Cmd = cmSortDown);
+        FState.Pane := pnNone;
+      end;
+    cmPaneClose: FState.Pane := pnNone;
+    cmOp:
+      begin
+        FState.PaneOp := TFilterOp(Item.N);
+        if FState.PaneOp in [foEmpty, foNotEmpty] then FState.SetFilter(FState.PaneRef, FState.PaneOp, []);
+      end;
+    cmTickValue: FState.ToggleValue(FState.PaneRef, v);
+    cmDateWords: FState.DateWords(FState.PaneRef, Item.S);
+    cmOnly:
+      if Item.N = 1 then FState.SetFilter(Item.Ref, foEmpty, []) else FState.SetFilter(Item.Ref, foIs, [v]);
+    cmNot:
+      if Item.N = 1 then FState.SetFilter(Item.Ref, foNotEmpty, []) else FState.SetFilter(Item.Ref, foIsNot, [v]);
+    cmOpenLink:
+      if FState.LinkAt(Item.Ref, l) then FState.OpenRecordAt(l, FState.Row);
+    cmOpenRows:
+      begin
+        path := Item.Ref.Path;
+        { one relative opens as a record, several as rows }
+        if (Length(path) = 1) and path[0].Forward and FState.Source.FindLink(path[0].Link, l) and l.ToUnique then
+          FState.OpenRecordAt(l, FState.Row)
+        else FState.OpenRelated(FState.Row, path);
+      end;
+    cmCopy: Clipboard.AsText := Item.S;
+    cmShowAll:
+      begin
+        FState.Pane := pnText;
+        FState.PaneText := Item.S;
+      end;
+    cmSqlMore: FState.SqlTall := not FState.SqlTall;
+    cmNode:
+      begin
+        Toggle(FState.Expanded, Item.S, Item.N = 0);
+        Toggle(FState.Shut, Item.S, Item.N = 1);
+      end;
+    cmMoreColumns: FState.AllColumns.Add(Item.S);
+    cmOneRow: FState.OneRowFor(Item.Ref.Path);
+    cmUseLink:
+      begin
+        l := FState.Suggested[Item.N];
+        FState.UseSuggestion(Item.N);
+        { open where its columns now are }
+        key := NodeKey(AddStep(nil, l, l.FromTable = FState.View.Table));
+        Toggle(FState.Expanded, key, True);
+        Toggle(FState.Shut, key, False);
+        SaveLinks;
+      end;
+    cmRefuseLink:
+      begin
+        FState.RefuseSuggestion(Item.N);
+        SaveLinks;
+      end;
+    cmPrev: FState.SetRow(FState.Row - 1);
+    cmNext: FState.SetRow(FState.Row + 1);
+    cmLookLink:
+      begin
+        FState.ShowFace(faTable);
+        FState.PanelOpen := True;
+      end;
+    cmDefTable:
+      begin
+        FState.ShowDefinition(Item.S);
+        FDefFind.Text := '';
+      end;
+  end;
+  if Cmd = cmOpenShop then FSideFind.Text := '';
+  if Cmd = cmTable then FDefFind.Text := '';
+  ShowAll;
 end;
 
 procedure TDataMain.Command(Cmd: Integer);
 begin
   case Cmd of
-    cmQuit: Close;
-    cmDark:
+    mcQuit: Close;
+    mcDark:
       begin
         ApplyLook(not Dark);
         PutSetting('dark', IntToStr(Ord(Dark)));
@@ -91,13 +677,38 @@ end;
 procedure TDataMain.FormKey(Sender: TObject; var Key: Word; Shift: TShiftState);
 var
   c: Integer;
+  typing: Boolean;
 begin
-  if FMenu.HandleKey(Key, Shift) then
-    Key := 0
+  typing := ActiveControl is TCustomEdit;
+  if FMenu.HandleKey(Key, Shift) then Key := 0
   else if FMenu.FindShortcut(Key, Shift, c) then
   begin
     Key := 0;
     Command(c);
+  end
+  else if FState.HasTable then
+  begin
+    KeepScroll;
+    if ((Key = VK_LEFT) and (Shift = [ssAlt])) or ((Key = VK_BACK) and (Shift = []) and not typing) then FState.Back
+    else if (Key = VK_F8) and (Shift = []) then
+    begin
+      if FState.Face = faRecord then FState.ShowFace(faTable) else FState.ShowFace(faRecord);
+    end
+    else if (Key = VK_F5) and (Shift = []) then
+    begin
+      FState.Push;
+      FState.Back;
+    end
+    else if (Key = VK_ESCAPE) and (FState.Pane <> pnNone) then FState.Pane := pnNone
+    else if (Key = VK_F) and (Shift = [ssCtrl]) and FFind.Parent.Visible then
+    begin
+      Key := 0;
+      FFind.SetFocus;
+      exit;
+    end
+    else exit;
+    Key := 0;
+    ShowAll;
   end;
 end;
 

@@ -2,17 +2,17 @@
 
 ## Where things stand
 
-* **M0 is done**: the repository, `Makefile`, mkgui as a submodule, an empty window with `--selftest [--shot file.png]`, `tools/testdb.sh` and `tools/slowline`. `make test` passed on a fresh local clone with submodules. No remote is set up; nothing has been pushed.
-* The design of steps 1 and 2 was written from reading the sibling projects' code, and revised after the owner's feedback. Latest: the SQL is always on screen, and a table's definition is a third face beside table and record (DESIGN section 3).
+* **M0 is done.** **M1 is built**: start, table, filters, related columns, suggested links, record, definition, going there and back, on `TMemSource`. A1, A3 to A8, A10, A11, A13 and the V rules are checked by `mkdata --selftest`; `--shot` writes pictures.
+* **M1 is not finished**: round 1 with people ([ROUND1.md](ROUND1.md)) has not been held, and what stands in their way is still to be changed.
+* The repository is local only; nothing has been pushed.
 * The owner asked for Claude Opus to write the design plan, and it did.
 
 ## Next
 
-M1, the window on made-up data; see [PLAN.md](PLAN.md). The mockups (DESIGN sections 2 to 4) are worth the owner's look before the window is built.
+Round 1. Then M2, mkdb with PostgreSQL and SQLite (a new repository); see [PLAN.md](PLAN.md). What M1 left out is listed in [NOTES.md](NOTES.md).
 
 ## To check before building on the sibling projects
 
-* M1 needs additions to mkgui (DESIGN section 3, "The look"). `~/mkgui` was clean and level with its remote when M0 was made, the menu fix included.
 * mkdata starts from the mksheet inside `~/mkcalc`, not `~/mksheet`, which is far behind. For mkgui, `~/mkgui` is the newer one.
 
 ## Found along the way, outside mkdata

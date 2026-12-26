@@ -1,0 +1,666 @@
+unit uScreens;
+{$mode objfpc}{$H+}
+{ What stands on each page around the grid: the start, the list of tables, the tools, the lines above the rows, the pane
+  that opens under them, the line under the grid and the SQL (DESIGN section 3). }
+
+interface
+
+uses
+  Classes, SysUtils, Math, Types, uPage, uTheme, uDataSource, uViews, uState, uRowModel;
+
+const
+  cmOpenShop = 1;
+  cmTable = 2;              { S: the table }
+  cmBack = 3;
+  cmFaceTable = 4;
+  cmFaceRecord = 5;
+  cmFaceDef = 6;
+  cmRefresh = 7;
+  cmPanel = 8;
+  cmPanelClose = 9;
+  cmToggleRef = 10;         { Ref }
+  cmLinesMore = 11;
+  cmAddFilter = 12;
+  cmRemoveFilter = 13;      { N; -1 the find box }
+  cmEditFilter = 14;        { N }
+  cmRemoveSort = 15;        { N }
+  cmPickColumn = 16;        { Ref }
+  cmSortUp = 17;
+  cmSortDown = 18;
+  cmFilterColumn = 19;
+  cmPaneClose = 20;
+  cmOp = 21;                { N: the operator }
+  cmTickValue = 22;         { S: the value; N = 1: NULL }
+  cmDateWords = 23;         { S }
+  cmOnly = 24;              { Ref, S, N = 1: NULL }
+  cmNot = 25;
+  cmOpenLink = 26;          { Ref: the foreign key column }
+  cmOpenRows = 27;          { Ref.Path }
+  cmCopy = 28;              { S }
+  cmShowAll = 29;           { S }
+  cmSqlMore = 30;
+  cmNode = 31;              { S: the node; N = 1: it is open }
+  cmMoreColumns = 32;       { S }
+  cmOneRow = 33;            { Ref.Path }
+  cmUseLink = 34;           { N }
+  cmRefuseLink = 35;
+  cmPrev = 36;
+  cmNext = 37;
+  cmLookLink = 38;          { S: the node }
+  cmDefTable = 39;          { S }
+  cmFlipSort = 40;          { N }
+
+  NotYet = 'comes with a later version';
+
+{ the singular of a table's name, for "order 5012" }
+function One(const table: string): string;
+function Cut(const s: string; n: Integer): string;
+function Thousands(n: Integer): string;
+function Rows_(n: Integer): string;          { "1 row", "12 rows" }
+
+procedure BuildStart(p: TPage);
+procedure BuildSideHead(p: TPage; st: TAppState);
+procedure BuildSide(p: TPage; st: TAppState; const find: string);
+procedure BuildTools(p: TPage; st: TAppState);
+procedure BuildLines(p: TPage; st: TAppState);
+{ field: where a field for typing a value is wanted; empty: none }
+procedure BuildPane(p: TPage; st: TAppState; out field: TRect);
+procedure BuildValue(p: TPage; st: TAppState);
+procedure BuildSql(p: TPage; st: TAppState);
+function StatusText(st: TAppState): string;
+
+implementation
+
+function One(const table: string): string;
+var
+  n: Integer;
+begin
+  Result := table;
+  n := Length(table);
+  if (n > 3) and (Copy(table, n - 2, 3) = 'ies') then Result := Copy(table, 1, n - 3) + 'y'
+  else if (n > 4) and (Copy(table, n - 3, 4) = 'sses') then Result := Copy(table, 1, n - 2)
+  else if (n > 1) and (table[n] = 's') then Result := Copy(table, 1, n - 1);
+end;
+
+function Cut(const s: string; n: Integer): string;
+var
+  u: UnicodeString;
+begin
+  u := UTF8Decode(s);
+  if Length(u) <= n then exit(s);
+  Result := UTF8Encode(Copy(u, 1, n - 1)) + '…';
+end;
+
+function Thousands(n: Integer): string;
+var
+  fs: TFormatSettings;
+begin
+  fs := DefaultFormatSettings;
+  fs.ThousandSeparator := ',';
+  Result := FormatFloat('#,##0', n, fs);
+end;
+
+function Rows_(n: Integer): string;
+begin
+  if n = 1 then Result := '1 row' else Result := Thousands(n) + ' rows';
+end;
+
+procedure Heading(p: TPage; const s: string);
+begin
+  p.Add(ikText, s, 0, [isHeading]);
+  p.NewLine(28);
+end;
+
+procedure BuildStart(p: TPage);
+var
+  i: Integer;
+begin
+  p.Clear;
+  p.Left_ := S_(60);
+  p.X := p.Left_;
+  p.Y := S_(50);
+  Heading(p, 'YOUR DATABASES');
+  p.Add(ikText, 'none yet', 0, [isMuted]);
+  p.NewLine(34);
+  i := p.Add(ikButton, '+ Add a database', 0);
+  p.Refuse(i, 'Adding a database ' + NotYet + '.');
+  p.Gap;
+  i := p.Add(ikButton, 'Open an SQLite file...', 0);
+  p.Refuse(i, 'Opening a file ' + NotYet + '.');
+  p.NewLine(56);
+  Heading(p, 'NEW HERE?');
+  p.Add(ikButton, 'Open the sample shop', cmOpenShop, [isOn]);
+  p.Gap;
+  p.Add(ikText, 'invented data; nothing you do there can harm anything', 0, [isMuted]);
+  p.Done;
+end;
+
+{ above the list: it does not scroll; the find field lies on it }
+procedure BuildSideHead(p: TPage; st: TAppState);
+begin
+  p.Clear;
+  p.Left_ := S_(6);
+  p.X := p.Left_;
+  p.Add(ikText, st.Source.Title, 0);
+  p.Done;
+end;
+
+procedure BuildSide(p: TPage; st: TAppState; const find: string);
+var
+  name, pass: string;
+  i: Integer;
+  kind: TTableKind;
+begin
+  p.Clear;
+  p.Left_ := S_(6);
+  p.X := p.Left_;
+  p.Add(ikText, 'SAVED VIEWS', 0, [isHeading, isSmall]);
+  p.NewLine(20);
+  p.Add(ikText, '  none yet', 0, [isMuted, isSmall]);
+  p.NewLine(26);
+  for kind := tkTable to tkView do
+  begin
+    if kind = tkTable then pass := 'TABLES' else pass := 'VIEWS';
+    p.Add(ikText, pass, 0, [isHeading, isSmall]);
+    p.NewLine(20);
+    for name in st.Source.Tables do
+      if (st.Source.Info(name).Kind = kind) and ((find = '') or (Pos(LowerCase(find), LowerCase(name)) > 0)) then
+      begin
+        if st.HasTable and (st.View.Table = name) then i := p.Add(ikRow, name, cmTable, [isOn])
+        else i := p.Add(ikRow, name, cmTable);
+        p.Arg(i, 0, name);
+        p.NewLine(23);
+      end;
+    p.NewLine(8);
+  end;
+  p.Done;
+end;
+
+procedure BuildTools(p: TPage; st: TAppState);
+const
+  Faces: array[TFace] of string = ('Table', 'Record', 'Definition');
+var
+  f: TFace;
+  i: Integer;
+begin
+  p.Clear;
+  p.Y := S_(8);
+  i := p.Add(ikButton, '‹ Back', cmBack);
+  if not st.CanBack then p.Refuse(i, 'Back: this is where you started');
+  p.Gap(16);
+  for f := Low(TFace) to High(TFace) do
+  begin
+    if st.HasTable and (st.Face = f) then i := p.Add(ikButton, Faces[f], cmFaceTable + Ord(f), [isOn])
+    else i := p.Add(ikButton, Faces[f], cmFaceTable + Ord(f));
+    if not st.HasTable then p.Refuse(i, Faces[f] + ': choose a table first');
+    p.Gap(2);
+  end;
+  p.Gap(16);
+  if p.X + p.WidthOf(ikButton, 'Save view') + p.WidthOf(ikButton, 'Refresh') + S_(20) > p.Width then p.NewLine(30);
+  i := p.Add(ikButton, 'Save view', 0);
+  p.Refuse(i, 'Save view: named views ' + NotYet + '.');
+  p.Gap;
+  i := p.Add(ikButton, 'Refresh', cmRefresh);
+  if not st.HasTable then p.Refuse(i, 'Refresh: choose a table first');
+  p.Done;
+end;
+
+function SortWords(st: TAppState; i: Integer): string;
+var
+  desc: Boolean;
+begin
+  desc := st.View.Order[i].Desc;
+  Result := ColTitle(st.Source, st.View.Order[i].Ref) + ', ';
+  case RefKind(st.Source, st.View.Table, st.View.Order[i].Ref) of
+    dkDate: if desc then Result := Result + 'newest first' else Result := Result + 'oldest first';
+    dkInteger, dkDecimal, dkBool: if desc then Result := Result + 'largest first' else Result := Result + 'smallest first';
+  else
+    if desc then Result := Result + 'Z to A' else Result := Result + 'A to Z';
+  end;
+end;
+
+procedure BuildLines(p: TPage; st: TAppState);
+var
+  i, k, own, limit, hidden, shown: Integer;
+  t: TTableInfo;
+  ref: TColRef;
+  text: string;
+
+  { a removable item: on this line, or on the next when all are asked for; else it is counted as hidden }
+  function Chip(const s: string; cmd, n: Integer; room: Integer): Integer;
+  begin
+    Result := -1;
+    if p.X + p.WidthOf(ikChip, s) > p.Width - room then
+    begin
+      { the first one is always shown: "+2 more" alone says nothing }
+      if not st.LinesAll and (shown > 0) then
+      begin
+        Inc(hidden);
+        exit;
+      end;
+      p.NewLine(24);
+      p.Gap(20);
+    end;
+    Result := p.Add(ikChip, s, cmd);
+    p.Arg(Result, n);
+    p.Gap(6);
+    Inc(shown);
+  end;
+
+  procedure More(n: Integer);
+  begin
+    if n > 0 then
+    begin
+      p.Add(ikButton, '+' + IntToStr(n) + ' more', cmLinesMore);
+      p.Gap(6);
+    end;
+  end;
+
+begin
+  p.Clear;
+  if not st.HasTable then
+  begin
+    p.Y := S_(20);
+    p.Add(ikText, 'Choose a table to see its rows', 0);
+    p.Done;
+    exit;
+  end;
+  if st.Crumb <> '' then
+  begin
+    p.Add(ikText, st.Crumb, 0, [isAccent]);
+    if st.Face = faRecord then
+    begin
+      p.Gap(20);
+      p.Add(ikText, 'row ' + Thousands(st.Row + 1) + ' of ' + Thousands(st.Rows.Count), 0, [isMuted]);
+    end;
+    p.NewLine(24);
+  end;
+  t := st.Source.Info(st.View.Table);
+  if st.Face = faDefinition then
+  begin
+    if t.Kind = tkView then text := 'view' else text := 'table';
+    p.Add(ikText, st.View.Table + '    ' + text + '    ' + Thousands(t.RowCount) + ' rows    ' + t.Comment, 0);
+    if st.Why <> '' then
+    begin
+      p.NewLine(24);
+      p.Add(ikText, st.Why, 0, [isAccent]);
+    end;
+    p.Done;
+    exit;
+  end;
+
+  if st.Face = faTable then
+  begin
+    own := 0;
+    for ref in st.View.Columns do
+      if Length(ref.Path) = 0 then Inc(own);
+    p.Add(ikText, 'Columns', 0, [isMuted]);
+    p.Gap;
+    p.Add(ikText, st.View.Table + ': ' + IntToStr(own) + ' of ' + IntToStr(Length(t.Columns)), cmPanel);
+    p.Gap(12);
+    limit := p.WidthOf(ikButton, '+ Columns, related tables') + p.WidthOf(ikButton, '+99 more') + S_(24);
+    hidden := 0;
+    shown := 0;
+    for i := 0 to High(st.View.Columns) do
+    begin
+      ref := st.View.Columns[i];
+      if Length(ref.Path) = 0 then continue;
+      k := Chip(ColTitle(st.Source, ref), cmToggleRef, 0, limit);
+      if k >= 0 then
+      begin
+        p.ArgRef(k, ref);
+        p.Words(k, cmPanel);
+      end;
+    end;
+    More(hidden);
+    if p.X + p.WidthOf(ikButton, '+ Columns, related tables') > p.Width then p.NewLine(24);
+    p.Add(ikButton, '+ Columns, related tables', cmPanel);
+    p.NewLine(26);
+  end;
+
+  p.Add(ikText, 'Filter (WHERE)', 0, [isMuted]);
+  p.Gap;
+  limit := p.WidthOf(ikButton, '+ Filter') + p.WidthOf(ikButton, '+99 more') + p.Measure('99,999 of 99,999 rows') + S_(30);
+  hidden := 0;
+  shown := 0;
+  for i := 0 to High(st.View.Filter) do
+  begin
+    k := Chip(FilterText(st.Source, st.View.Table, st.View.Filter[i]), cmRemoveFilter, i, limit);
+    if k >= 0 then p.Words(k, cmEditFilter);
+  end;
+  if st.View.AnyText <> '' then
+  begin
+    Chip('find "' + st.View.AnyText + '"', cmRemoveFilter, -1, limit);
+  end;
+  More(hidden);
+  if (Length(st.View.Filter) = 0) and (st.View.AnyText = '') then
+  begin
+    p.Add(ikText, 'none, all rows shown', 0);
+    p.Gap;
+  end;
+  if p.X + p.WidthOf(ikButton, '+ Filter') + p.Measure('99,999 of 99,999 rows') + S_(12) > p.Width then p.NewLine(24);
+  p.Add(ikButton, '+ Filter', cmAddFilter);
+  if (Length(st.View.Filter) > 0) or (st.View.AnyText <> '') then
+  begin
+    p.Gap;
+    p.Add(ikText, Thousands(st.Rows.Count) + ' of ' + Thousands(st.Rows.TotalCount) + ' rows', 0, [isMuted]);
+  end;
+
+  { the sort shares the line when there is room }
+  if st.Face = faTable then
+  begin
+    text := '';
+    for i := 0 to High(st.View.Order) do text := text + SortWords(st, i);
+    k := p.Measure('Sort (ORDER BY)  ' + text) + S_(90);
+    if p.X + k > p.Width then p.NewLine(26) else p.Gap(24);
+    p.Add(ikText, 'Sort (ORDER BY)', 0, [isMuted]);
+    p.Gap;
+    if Length(st.View.Order) = 0 then p.Add(ikText, 'the order of the key', 0)
+    else
+      for i := 0 to High(st.View.Order) do
+      begin
+        k := p.Add(ikChip, SortWords(st, i), cmRemoveSort);
+        p.Arg(k, i);
+        p.Words(k, cmFlipSort);
+      end;
+    if st.MoreRight then
+    begin
+      p.Gap(24);
+      if p.X + p.Measure('more columns to the right →') > p.Width then p.NewLine(24);
+      p.Add(ikText, 'more columns to the right →', 0, [isMuted]);
+    end;
+  end;
+  p.Done;
+end;
+
+procedure BuildPane(p: TPage; st: TAppState; out field: TRect);
+var
+  t: TTableInfo;
+  kind: TDbKind;
+  values: TValueCounts;
+  more: Boolean;
+  i, k, f, x: Integer;
+  op: TFilterOp;
+  c: TDbColumn;
+  ref: TColRef;
+  v: TValueCount;
+  s: string;
+  w: TView;
+  rows: TRowset;
+
+  function Ticked(const value: TDbValue): Boolean;
+  var
+    j: Integer;
+  begin
+    Result := False;
+    if (f >= 0) and (st.View.Filter[f].Op in [foOneOf, foIs]) then
+      for j := 0 to High(st.View.Filter[f].Values) do
+        if (st.View.Filter[f].Values[j].State = value.State) and (st.View.Filter[f].Values[j].Text = value.Text) then exit(True);
+  end;
+
+  procedure Choice(const text: string; cmd: Integer; const r: TColRef);
+  var
+    j: Integer;
+  begin
+    if p.X + p.WidthOf(ikButton, text) > p.Width - S_(12) then p.NewLine(26);
+    j := p.Add(ikButton, text, cmd);
+    p.ArgRef(j, r);
+    p.Gap(4);
+  end;
+
+begin
+  field := Rect(0, 0, 0, 0);
+  p.Clear;
+  p.OnPanel := True;
+  case st.Pane of
+    pnText:
+      begin
+        s := st.PaneText;
+        while s <> '' do
+        begin
+          k := Length(s);
+          while (k > 1) and (p.Measure(Copy(s, 1, k)) > p.Width - S_(30)) do Dec(k);
+          if k < Length(s) then
+          begin
+            x := k;
+            while (x > 1) and (s[x] <> ' ') do Dec(x);
+            if x > 1 then k := x;
+          end;
+          p.Add(ikText, Copy(s, 1, k), 0);
+          Delete(s, 1, k);
+          p.NewLine(22);
+        end;
+        p.Add(ikButton, 'Close', cmPaneClose);
+      end;
+    pnPickColumn:
+      begin
+        p.Add(ikText, 'Filter by which column?', 0);
+        p.NewLine(26);
+        t := st.Source.Info(st.View.Table);
+        for c in t.Columns do Choice(c.Name, cmPickColumn, ColRef(c.Name));
+        for ref in st.View.Columns do
+          if Length(ref.Path) > 0 then Choice(ColTitle(st.Source, ref), cmPickColumn, ref);
+        Choice('Close', cmPaneClose, ColRef(''));
+      end;
+    pnColumnMenu:
+      begin
+        p.Add(ikText, ColTitle(st.Source, st.PaneRef), 0, [isHeading]);
+        p.Gap(16);
+        Choice('Sort upwards', cmSortUp, st.PaneRef);
+        Choice('Sort downwards', cmSortDown, st.PaneRef);
+        Choice('Filter by this column', cmFilterColumn, st.PaneRef);
+        Choice('Hide this column', cmToggleRef, st.PaneRef);
+        Choice('Close', cmPaneClose, st.PaneRef);
+      end;
+    pnFilter:
+      begin
+        kind := RefKind(st.Source, st.View.Table, st.PaneRef);
+        f := st.FilterOn(st.PaneRef);
+        p.Add(ikText, ColTitle(st.Source, st.PaneRef), 0, [isHeading]);
+        p.Gap(12);
+        for op := Low(TFilterOp) to High(TFilterOp) do
+        begin
+          if (op in [foContains, foNotContains, foStarts]) and (kind <> dkText) then continue;
+          if (op in [foLess, foAtMost, foMore, foAtLeast, foBetween]) and (kind in [dkText, dkBool]) then continue;
+          if p.X + p.WidthOf(ikButton, OpWords[op], [isSmall]) > p.Width - S_(12) then p.NewLine(22);
+          if op = st.PaneOp then k := p.Add(ikButton, OpWords[op], cmOp, [isSmall, isOn])
+          else k := p.Add(ikButton, OpWords[op], cmOp, [isSmall]);
+          p.Arg(k, Ord(op));
+          p.Gap(3);
+        end;
+        p.NewLine(26);
+        if kind = dkDate then
+        begin
+          for s in TStringArray.Create('today', 'this week', 'this month', 'this year') do
+          begin
+            k := p.Add(ikButton, s, cmDateWords);
+            p.Arg(k, 0, s);
+            p.Gap(4);
+          end;
+          p.NewLine(28);
+        end;
+        if st.PaneOp = foOneOf then
+        begin
+          { the values among the rows the other filters leave }
+          w := CopyView(st.View);
+          if f >= 0 then Delete(w.Filter, f, 1);
+          rows := st.Source.Rows(w);
+          try
+            values := rows.Values(st.PaneRef, 50, more);
+          finally
+            rows.Free;
+          end;
+          x := 0;
+          for v in values do
+          begin
+            s := Cut(ShowValue(kind, v.Value), 24) + '  ' + Thousands(v.Count);
+            if p.X + S_(190) > p.Width then p.NewLine(23);
+            x := p.X;
+            if Ticked(v.Value) then k := p.Add(ikCheck, s, cmTickValue, [isOn]) else k := p.Add(ikCheck, s, cmTickValue);
+            p.Arg(k, Ord(v.Value.State = dsNull), v.Value.Text);
+            p.X := Max(p.X + S_(12), x + S_(190));
+          end;
+          if more then
+          begin
+            p.NewLine(23);
+            p.Add(ikText, 'the first 50 values; for others choose "is" and type one', 0, [isMuted]);
+          end;
+          p.NewLine(28);
+        end
+        else if not (st.PaneOp in [foEmpty, foNotEmpty]) then
+        begin
+          field := Bounds(p.X, p.Y, S_(240), S_(28));
+          p.X := p.X + S_(250);
+          if st.PaneOp = foBetween then s := 'type two values, a space between, and press Enter'
+          else s := 'type a value and press Enter';
+          p.Add(ikText, s, 0, [isMuted]);
+          p.NewLine(36);
+        end;
+        if st.Why <> '' then
+        begin
+          p.Add(ikText, st.Why, 0, [isAccent]);
+          p.NewLine(24);
+        end;
+        p.Add(ikButton, 'Close', cmPaneClose);
+      end;
+  end;
+  p.Done;
+end;
+
+procedure BuildValue(p: TPage; st: TAppState);
+var
+  ref: TColRef;
+  v: TDbValue;
+  kind: TDbKind;
+  l, l1: TLink;
+  s, shown, key, name, what: string;
+  i: Integer;
+
+  { on to the next line when it does not fit this one }
+  procedure Room(w: Integer);
+  begin
+    if (p.X > p.Left_) and (p.X + w > p.Width - S_(6)) then p.NewLine(24);
+  end;
+
+  procedure Note(const text: string);
+  begin
+    Room(p.Measure(text));
+    p.Add(ikText, text, 0, [isMuted]);
+  end;
+
+  procedure Put(const text: string; cmd, n: Integer; const str: string);
+  var
+    j: Integer;
+  begin
+    Room(p.WidthOf(ikButton, text));
+    j := p.Add(ikButton, text, cmd);
+    p.Arg(j, n, str);
+    p.ArgRef(j, ref);
+    p.Gap(6);
+  end;
+
+begin
+  p.Clear;
+  if not st.HasTable or (st.Face <> faTable) or (st.Rows.Count = 0) or (Length(st.View.Columns) = 0) then
+  begin
+    if st.Why <> '' then p.Add(ikText, st.Why, 0, [isAccent])
+    else if st.HasTable and (st.Face = faTable) then p.Add(ikText, 'No rows match. Take a filter away with its ×.', 0);
+    p.Done;
+    exit;
+  end;
+  ref := st.View.Columns[st.Col];
+  v := st.Rows.Value(st.Row, st.Col);
+  kind := RefKind(st.Source, st.View.Table, ref);
+  shown := ShowValue(kind, v);
+  what := ColTitle(st.Source, ref);
+  if st.Why <> '' then p.Add(ikText, st.Why, 0, [isAccent])
+  else
+  begin
+    if v.State = dsNull then s := what + ' is NULL (no value)' else s := what + ' = ' + Cut(shown, 70);
+    p.Add(ikText, s, 0);
+    p.Gap(20);
+    if st.LinkAt(ref, l) then
+    begin
+      if l.Origin = loDeclared then s := 'foreign key: points to ' else s := 'a link you accepted, not declared: points to ';
+      Note(s + l.ToTable + '.' + l.ToCol);
+    end
+    else if (Length(ref.Path) > 0) and st.Source.FindLink(ref.Path[0].Link, l1) then
+      Note('from ' + PathTable(st.Source, st.View.Table, ref.Path) + ', through ' + l1.FromTable + '.' + l1.FromCol);
+  end;
+  p.NewLine(24);
+  if (ref.Summary = suCount) and (v.Text <> '0') then
+    Put('Open the ' + Rows_(StrToIntDef(v.Text, 0)) + ' ›', cmOpenRows, 0, '');
+  if v.State = dsNull then
+  begin
+    Put('Only rows with NULL', cmOnly, 1, '');
+    Put('Not NULL', cmNot, 1, '');
+  end
+  else
+  begin
+    Put('Only rows with ' + Cut(shown, 24), cmOnly, 0, v.Text);
+    Put('Not ' + Cut(shown, 24), cmNot, 0, v.Text);
+  end;
+  if st.LinkAt(ref, l) and (v.State <> dsNull) and st.FindTarget(l, st.Row, key, name) then
+    Put('Open ' + l.ToTable + ' ' + Cut(name, 30) + ' ›', cmOpenLink, 0, '')
+  else if (Length(ref.Path) > 0) and (ref.Summary = suNone) and PathIsOne(st.Source, ref.Path) and
+    (Length(ref.Path) = 1) and ref.Path[0].Forward and st.Source.FindLink(ref.Path[0].Link, l) and st.FindTarget(l, st.Row, key, name) then
+  begin
+    Room(p.WidthOf(ikButton, 'Open ' + l.ToTable + ' ' + Cut(name, 30) + ' ›'));
+    i := p.Add(ikButton, 'Open ' + l.ToTable + ' ' + Cut(name, 30) + ' ›', cmOpenLink);
+    p.ArgRef(i, ColRef(l.FromCol));
+    p.Gap(6);
+  end;
+  if v.State <> dsNull then
+  begin
+    Put('Copy', cmCopy, 0, v.Text);
+    if Length(shown) > 40 then Put('Show all', cmShowAll, 0, v.Text);
+  end;
+  p.Done;
+end;
+
+procedure BuildSql(p: TPage; st: TAppState);
+var
+  sql: string;
+  line: string;
+  i: Integer;
+begin
+  p.Clear;
+  p.OnPanel := True;
+  p.Add(ikText, 'SQL', 0, [isSmall, isHeading]);
+  p.Gap;
+  p.Left_ := p.X;
+  sql := '';
+  if st.HasTable then sql := st.Source.SqlText(st.View);
+  if sql = '' then
+  begin
+    p.Add(ikText, 'The SQL for what you see stands here.', 0, [isSmall, isMuted]);
+    p.NewLine(17);
+    p.Add(ikText, 'The made-up data of this version has none: no database is behind it.', 0, [isSmall, isMuted]);
+  end
+  else
+  begin
+    i := 0;
+    for line in sql.Split(#10) do
+    begin
+      if i > 0 then p.NewLine(17);
+      p.Add(ikText, line, 0, [isSmall, isMuted, isMono]);
+      Inc(i);
+    end;
+  end;
+  p.X := p.Width - p.WidthOf(ikButton, 'More', [isSmall]) - S_(10);
+  p.Y := S_(4);
+  if st.SqlTall then p.Add(ikButton, 'Less', cmSqlMore, [isSmall]) else p.Add(ikButton, 'More', cmSqlMore, [isSmall]);
+  p.Done;
+end;
+
+function StatusText(st: TAppState): string;
+begin
+  if st.Source = nil then exit('Click a database to see its tables');
+  if not st.HasTable then exit('Choose a table to see its rows');
+  if st.Rows.Count = 0 then Result := 'No rows in ' + st.View.Table
+  else Result := 'Row ' + Thousands(st.Row + 1) + ' of ' + Thousands(st.Rows.Count) + ' in ' + st.View.Table;
+  if st.Rows.Count < st.Rows.TotalCount then Result := Result + ' (' + Thousands(st.Rows.TotalCount) + ' without the filter)';
+  Result := Result + '     READ-ONLY · ' + st.WhyReadOnly;
+end;
+
+end.

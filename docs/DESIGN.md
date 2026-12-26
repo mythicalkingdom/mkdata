@@ -130,7 +130,7 @@ database windows use are avoided: they stand out.
 
 One difference: mkcalc's tool rows are mostly pictures with hints. mkdata's tools have words, as there are few of them.
 
-mkgui needs four additions, only additions, as its rules ask: a grey state for `TFlatTool` (it draws none today), a list with ticks and rows that open (`TFlatTree`: for the side panel), a small ▾ in a column title that reports a click with its place, and a line of removable items (`TFlatChips`: "paid = no ×"), which moves what does not fit behind "+3 more".
+Everything around the grid (buttons, grey ones, ticks, rows that open, removable items such as "paid = no ×") is drawn by one widget of mkdata's own, `TPage` (`gui/uPage.pas`). The column titles with their ▾ are a frozen first row of `TFlatGrid`. So M1 needed nothing new in mkgui.
 
 ### Start
 
@@ -546,11 +546,9 @@ handled in a descendant or in a capability flag, never by `if postgres` in the w
 | uDbConnList | the list of connections in an ini file, and the account name a password belongs to | uDbConn, without mkcalc's trusted queries |
 | uKeyring | passwords in the desktop's keyring | uKeyring, with the schema name as a setting |
 
-`mkdata/src`: `uDataSource` (interface), `uDataOpen` (factory, as `MKIdxOpn`), `uSqlSource`, `uSqlBrowse` (makes the SQL of a view), `uLinks` (declared, own and suggested links, their check and their names), `uDataView` (a view, to and from JSON), `uSqlWrite`,
-`uDataFilter`, `uRowCache`, `uDataWorker`, `uDataUndo`, `uDataText` (value to screen text and back), `uStore` (`mkdata.sqlite`: views, links, remembered columns).
+`mkdata/src`, no LCL. There since M1: `uDataSource` (interface, and what a view is), `uMemSource`, `uViews` (the view a table opens with, names, suggested links by name), `uState` (what is on the screen, going there and back). To come: `uDataOpen` (factory, as `MKIdxOpn`), `uSqlSource`, `uSqlBrowse` (makes the SQL of a view), `uLinks` (own links, kept), `uSqlWrite`, `uDataFilter`, `uRowCache`, `uDataWorker`, `uDataUndo`, `uDataText`, `uStore` (`mkdata.sqlite`: views, links, remembered columns).
 
-`mkdata/gui`: `mkdata.lpr`, `uDataMain`, `uStartPane`, `uTablePane` (one open view: grid, record, the lines above and below), `uRowModel` (`TGridModel` over the row cache), `uFormView`, `uColumnPanel` (columns and related tables), `uFilterPane`, `uDefPane` (a table's definition), `uSqlStrip`, `uLinksPane` (all links; linking by hand), `uActions` (every action once: its words, term, place, and why it is not possible now),
-`uValueDlg` (long text, binary), `uConnDlg`, `uConflictDlg`, `uVersion`.
+`mkdata/gui`. There since M1: `mkdata.lpr`, `uDataMain` (the window), `uPage`, `uScreens` (start, tables, tools, the lines above and below), `uFaces` (column panel, record, definition), `uRowModel` (`TGridModel` over the rows), `uSelfTest`, `uVersion`. To come: `uLinksPane`, `uValueDlg` (binary), `uConnDlg`, `uConflictDlg`.
 
 `uSqlWrite` lives in mkdata and not in mkdb, so mkcalc cannot link it by accident. Submodules of mkdata: mkdb and mkgui, each with a make variable for a sibling checkout (`MKDB=../mkdb`), as in mkcalc.
 

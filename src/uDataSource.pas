@@ -1,0 +1,197 @@
+unit uDataSource;
+{$mode objfpc}{$H+}
+{ What a source of tables looks like to the program (DESIGN section 7), and what a view of a table is (section 4).
+  Nothing here knows SQL or the window.  The value types move to mkdb in M2. }
+
+interface
+
+uses
+  Classes, SysUtils;
+
+type
+  TDbKind = (dkText, dkInteger, dkDecimal, dkBool, dkDate);
+  TDbState = (dsNull, dsFull);
+
+  TDbValue = record
+    State: TDbState;
+    Text: string;                { the database's own notation }
+  end;
+
+  TDbColumn = record
+    Name, TypeName: string;
+    Kind: TDbKind;
+    NotNull, AutoNumber, Unique: Boolean;
+    DefaultText, Comment: string;
+  end;
+
+  TTableKind = (tkTable, tkView);
+
+  TTableInfo = record
+    Name, Comment: string;
+    Kind: TTableKind;
+    Columns: array of TDbColumn;
+    Key: array of Integer;       { columns of the primary key; empty: none }
+    Indexed: array of string;    { other indexed columns }
+    NameColumn: Integer;         { "the name" of a record; -1 none }
+    RowCount: Integer;
+  end;
+
+  TTableDetails = record
+    Checks, Triggers: array of string;
+    ViewText: string;
+  end;
+
+  TLinkOrigin = (loDeclared, loUser, loSuggested);
+  TLink = record
+    FromTable, FromCol, ToTable, ToCol: string;   { orders.customer_id -> customers.id; compound keys come in M4 }
+    ToUnique, FromUnique: Boolean;
+    Origin: TLinkOrigin;
+  end;
+  TLinks = array of TLink;
+
+  TLinkStep = record
+    Link: string;                { LinkKey }
+    Forward: Boolean;            { from FromTable to ToTable }
+  end;
+  TLinkPath = array of TLinkStep;
+
+  TSummary = (suNone, suCount, suSum, suAverage, suSmallest, suLargest);
+
+  { a column as a view sees it: the way there, the column, and how "several" are summed up }
+  TColRef = record
+    Path: TLinkPath;             { empty: a column of the table itself }
+    Column: string;              { '' with suCount }
+    Summary: TSummary;
+  end;
+  TColRefs = array of TColRef;
+
+  TFilterOp = (foIs, foIsNot, foLess, foAtMost, foMore, foAtLeast, foBetween, foOneOf,
+    foContains, foNotContains, foStarts, foEmpty, foNotEmpty);
+  TFilterItem = record
+    Ref: TColRef;
+    Op: TFilterOp;
+    Values: array of TDbValue;
+    Words: string;               { 'this month': said in place of the values }
+  end;
+
+  TOrderItem = record
+    Ref: TColRef;
+    Desc: Boolean;
+  end;
+
+  TView = record
+    Table: string;               { what a line is about }
+    Columns: TColRefs;
+    Order: array of TOrderItem;
+    Filter: array of TFilterItem;
+    AnyText: string;             { the find box }
+    { set by the program when going there: only the rows reached from one record }
+    FromTable, FromKey: string;
+    FromPath: TLinkPath;
+  end;
+
+  TValueCount = record
+    Value: TDbValue;
+    Count: Integer;
+  end;
+  TValueCounts = array of TValueCount;
+
+  TDataSource = class;
+
+  { the rows of a view, in order }
+  TRowset = class
+  public
+    function Count: Integer; virtual; abstract;
+    function TotalCount: Integer; virtual; abstract;            { without the filters and the find box }
+    function Value(row, col: Integer): TDbValue; virtual; abstract;              { col: of the view's columns }
+    function ValueOf(row: Integer; const ref: TColRef): TDbValue; virtual; abstract;
+    function RowKey(row: Integer): string; virtual; abstract;
+    function FindRow(const key: string): Integer; virtual; abstract;             { -1 not among them }
+    { how many relatives the line has along a path that ends in "several" }
+    function RelatedCount(row: Integer; const path: TLinkPath): Integer; virtual; abstract;
+    { the values of a column among the rows all other filters leave, with their numbers, NULL last }
+    function Values(const ref: TColRef; limit: Integer; out more: Boolean): TValueCounts; virtual; abstract;
+  end;
+
+  TDataSource = class
+  public
+    function Title: string; virtual; abstract;
+    function Tables: TStringArray; virtual; abstract;
+    function Info(const table: string): TTableInfo; virtual; abstract;
+    function Details(const table: string): TTableDetails; virtual; abstract;
+    function Links: TLinks; virtual; abstract;                  { declared, and those the user has taken into use }
+    procedure UseLink(const link: TLink); virtual; abstract;
+    function Rows(const view: TView): TRowset; virtual; abstract;
+    { of up to limit different values of the link's column: how many have their row on the other side }
+    procedure CheckLink(const link: TLink; limit: Integer; out found, tried: Integer); virtual; abstract;
+    { the SQL for what a view shows; '' when the source has none }
+    function SqlText(const view: TView): string; virtual;
+
+    function ColumnIndex(const table, column: string): Integer;
+    function FindLink(const key: string; out link: TLink): Boolean;
+    function HasTable(const table: string): Boolean;
+  end;
+
+function LinkKey(const l: TLink): string;
+function DbValue(const s: string): TDbValue;
+function DbNull: TDbValue;
+
+implementation
+
+function LinkKey(const l: TLink): string;
+begin
+  Result := l.FromTable + '.' + l.FromCol + '>' + l.ToTable + '.' + l.ToCol;
+end;
+
+function DbValue(const s: string): TDbValue;
+begin
+  Result.State := dsFull;
+  Result.Text := s;
+end;
+
+function DbNull: TDbValue;
+begin
+  Result.State := dsNull;
+  Result.Text := '';
+end;
+
+function TDataSource.SqlText(const view: TView): string;
+begin
+  Result := '';
+end;
+
+function TDataSource.ColumnIndex(const table, column: string): Integer;
+var
+  t: TTableInfo;
+  i: Integer;
+begin
+  t := Info(table);
+  for i := 0 to High(t.Columns) do
+    if t.Columns[i].Name = column then exit(i);
+  Result := -1;
+end;
+
+function TDataSource.FindLink(const key: string; out link: TLink): Boolean;
+var
+  l: TLink;
+begin
+  for l in Links do
+    if LinkKey(l) = key then
+    begin
+      link := l;
+      exit(True);
+    end;
+  link := Default(TLink);
+  Result := False;
+end;
+
+function TDataSource.HasTable(const table: string): Boolean;
+var
+  s: string;
+begin
+  for s in Tables do
+    if s = table then exit(True);
+  Result := False;
+end;
+
+end.

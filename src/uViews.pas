@@ -1,0 +1,377 @@
+unit uViews;
+{$mode objfpc}{$H+}
+{ What can be done with a view without a window: the view a table opens with, the names of columns, links and
+  filters, taking columns in and out, and the links that names can give (DESIGN section 4). }
+
+interface
+
+uses
+  Classes, SysUtils, uDataSource;
+
+const
+  { an operator in words, with the sign where it is well known }
+  OpWords: array[TFilterOp] of string = ('is', 'is not', 'less than (<)', 'at most (<=)', 'more than (>)',
+    'at least (>=)', 'between', 'is one of', 'contains', 'does not contain', 'starts with', 'is NULL or empty', 'has a value');
+  SummaryWords: array[TSummary] of string = ('', 'how many', 'total', 'average', 'smallest', 'largest');
+  SummaryTerms: array[TSummary] of string = ('', 'COUNT', 'SUM', 'AVG', 'MIN', 'MAX');
+
+function CopyView(const v: TView): TView;
+function DefaultView(src: TDataSource; const table: string): TView;
+function ColRef(const column: string): TColRef;
+function PathRef(const path: TLinkPath; const column: string; summary: TSummary = suNone): TColRef;
+function AddStep(const path: TLinkPath; const link: TLink; forward: Boolean): TLinkPath;
+function SamePath(const a, b: TLinkPath): Boolean;
+function SameRef(const a, b: TColRef): Boolean;
+function FindColumn(const v: TView; const ref: TColRef): Integer;
+{ in if it is out, out if it is in; a related column goes beside the foreign key it comes through }
+procedure ToggleColumn(src: TDataSource; var v: TView; const ref: TColRef);
+
+function StepTable(src: TDataSource; const step: TLinkStep): string;       { where the step ends }
+function PathTable(src: TDataSource; const table: string; const path: TLinkPath): string;
+function StepIsOne(src: TDataSource; const step: TLinkStep): Boolean;
+function PathIsOne(src: TDataSource; const path: TLinkPath): Boolean;
+function LinkRole(const link: TLink): string;                             { billing_address_id -> billing_address }
+function ColTitle(src: TDataSource; const ref: TColRef): string;
+function RefKind(src: TDataSource; const table: string; const ref: TColRef): TDbKind;
+function ShowValue(kind: TDbKind; const v: TDbValue): string;
+function FilterText(src: TDataSource; const table: string; const f: TFilterItem): string;
+
+{ links the database does not declare, judged by the names alone; nothing is checked or used here }
+function SuggestLinks(src: TDataSource): TLinks;
+
+implementation
+
+function CopyView(const v: TView): TView;
+begin
+  Result := v;
+  SetLength(Result.Columns, Length(Result.Columns));      { each gets arrays of its own }
+  SetLength(Result.Order, Length(Result.Order));
+  SetLength(Result.Filter, Length(Result.Filter));
+end;
+
+function ColRef(const column: string): TColRef;
+begin
+  Result := Default(TColRef);
+  Result.Column := column;
+end;
+
+function PathRef(const path: TLinkPath; const column: string; summary: TSummary): TColRef;
+begin
+  Result := Default(TColRef);
+  Result.Path := path;
+  Result.Column := column;
+  Result.Summary := summary;
+end;
+
+function AddStep(const path: TLinkPath; const link: TLink; forward: Boolean): TLinkPath;
+var
+  i: Integer;
+begin
+  SetLength(Result, Length(path) + 1);
+  for i := 0 to High(path) do Result[i] := path[i];
+  Result[High(Result)].Link := LinkKey(link);
+  Result[High(Result)].Forward := forward;
+end;
+
+function SamePath(const a, b: TLinkPath): Boolean;
+var
+  i: Integer;
+begin
+  Result := Length(a) = Length(b);
+  if Result then
+    for i := 0 to High(a) do
+      if (a[i].Link <> b[i].Link) or (a[i].Forward <> b[i].Forward) then exit(False);
+end;
+
+function SameRef(const a, b: TColRef): Boolean;
+begin
+  Result := (a.Column = b.Column) and (a.Summary = b.Summary) and SamePath(a.Path, b.Path);
+end;
+
+function FindColumn(const v: TView; const ref: TColRef): Integer;
+var
+  i: Integer;
+begin
+  for i := 0 to High(v.Columns) do
+    if SameRef(v.Columns[i], ref) then exit(i);
+  Result := -1;
+end;
+
+procedure ToggleColumn(src: TDataSource; var v: TView; const ref: TColRef);
+var
+  i, at, j: Integer;
+  link: TLink;
+begin
+  i := FindColumn(v, ref);
+  if i >= 0 then
+  begin
+    Delete(v.Columns, i, 1);
+    exit;
+  end;
+  at := Length(v.Columns);
+  if (Length(ref.Path) > 0) and ref.Path[0].Forward and src.FindLink(ref.Path[0].Link, link) then
+  begin
+    j := FindColumn(v, ColRef(link.FromCol));
+    if j >= 0 then
+    begin
+      at := j + 1;       { after the others that already came the same way }
+      while (at < Length(v.Columns)) and (Length(v.Columns[at].Path) > 0) and
+        (v.Columns[at].Path[0].Link = ref.Path[0].Link) and v.Columns[at].Path[0].Forward do Inc(at);
+    end;
+  end;
+  Insert(ref, v.Columns, at);
+end;
+
+function DefaultView(src: TDataSource; const table: string): TView;
+var
+  t, other: TTableInfo;
+  c: TDbColumn;
+  l: TLink;
+  added: Integer;
+  links: TLinks;
+begin
+  Result := Default(TView);
+  Result.Table := table;
+  t := src.Info(table);
+  links := src.Links;
+  added := 0;
+  for c in t.Columns do
+  begin
+    Insert(ColRef(c.Name), Result.Columns, Length(Result.Columns));
+    for l in links do
+      if (added < 3) and (l.Origin = loDeclared) and (l.FromTable = table) and (l.FromCol = c.Name) and l.ToUnique then
+      begin
+        other := src.Info(l.ToTable);
+        if other.NameColumn < 0 then continue;
+        Insert(PathRef(AddStep(nil, l, True), other.Columns[other.NameColumn].Name), Result.Columns, Length(Result.Columns));
+        Inc(added);
+      end;
+  end;
+end;
+
+function StepTable(src: TDataSource; const step: TLinkStep): string;
+var
+  l: TLink;
+begin
+  Result := '';
+  if src.FindLink(step.Link, l) then
+    if step.Forward then Result := l.ToTable else Result := l.FromTable;
+end;
+
+function PathTable(src: TDataSource; const table: string; const path: TLinkPath): string;
+begin
+  if Length(path) = 0 then Result := table else Result := StepTable(src, path[High(path)]);
+end;
+
+function StepIsOne(src: TDataSource; const step: TLinkStep): Boolean;
+var
+  l: TLink;
+begin
+  Result := src.FindLink(step.Link, l) and ((step.Forward and l.ToUnique) or ((not step.Forward) and l.FromUnique));
+end;
+
+function PathIsOne(src: TDataSource; const path: TLinkPath): Boolean;
+var
+  s: TLinkStep;
+begin
+  for s in path do
+    if not StepIsOne(src, s) then exit(False);
+  Result := True;
+end;
+
+function LinkRole(const link: TLink): string;
+const
+  Ends: array[0..5] of string = ('id', 'no', 'nr', 'num', 'code', 'key');
+var
+  e: string;
+  n: Integer;
+begin
+  Result := link.FromCol;
+  for e in Ends do
+  begin
+    n := Length(Result) - Length(e) - 1;
+    if (n > 0) and SameText(Copy(Result, n + 1, MaxInt), '_' + e) then exit(Copy(Result, 1, n));
+  end;
+  { a column named like the key it points to says nothing: the table does }
+  Result := link.ToTable;
+end;
+
+function ColTitle(src: TDataSource; const ref: TColRef): string;
+var
+  s: TLinkStep;
+  l: TLink;
+  way: string;
+begin
+  way := '';
+  for s in ref.Path do
+  begin
+    if not src.FindLink(s.Link, l) then continue;
+    if way <> '' then way := way + ' › ';
+    if s.Forward then way := way + LinkRole(l) else way := way + l.FromTable;
+  end;
+  if ref.Summary = suCount then Result := way + ': how many'
+  else if ref.Summary <> suNone then Result := way + ': ' + SummaryWords[ref.Summary] + ' of ' + ref.Column
+  else if way = '' then Result := ref.Column
+  else Result := way + ' › ' + ref.Column;
+end;
+
+function RefKind(src: TDataSource; const table: string; const ref: TColRef): TDbKind;
+var
+  t: string;
+  c: Integer;
+begin
+  if ref.Summary = suCount then exit(dkInteger);
+  if ref.Summary in [suSum, suAverage] then exit(dkDecimal);
+  t := PathTable(src, table, ref.Path);
+  c := src.ColumnIndex(t, ref.Column);
+  if c < 0 then Result := dkText else Result := src.Info(t).Columns[c].Kind;
+end;
+
+function ShowValue(kind: TDbKind; const v: TDbValue): string;
+begin
+  if v.State = dsNull then Result := 'NULL'
+  else if kind = dkBool then
+  begin
+    if (v.Text = '1') or SameText(v.Text, 't') or SameText(v.Text, 'true') then Result := 'yes' else Result := 'no';
+  end
+  else Result := v.Text;
+end;
+
+function FilterText(src: TDataSource; const table: string; const f: TFilterItem): string;
+var
+  kind: TDbKind;
+  name, list: string;
+  i: Integer;
+begin
+  name := ColTitle(src, f.Ref);
+  kind := RefKind(src, table, f.Ref);
+  if f.Words <> '' then exit(name + ' ' + f.Words);
+  case f.Op of
+    foEmpty: exit(name + ' is NULL or empty');
+    foNotEmpty: exit(name + ' has a value');
+    foBetween: exit(name + ' between ' + ShowValue(kind, f.Values[0]) + ' and ' + ShowValue(kind, f.Values[1]));
+  end;
+  list := '';
+  for i := 0 to High(f.Values) do
+  begin
+    if i > 0 then list := list + ', ';
+    if i = 3 then
+    begin
+      list := list + '+' + IntToStr(Length(f.Values) - 3) + ' more';
+      break;
+    end;
+    list := list + ShowValue(kind, f.Values[i]);
+  end;
+  case f.Op of
+    foIs: Result := name + ' = ' + list;
+    foIsNot: Result := name + ' is not ' + list;
+    foLess: Result := name + ' < ' + list;
+    foAtMost: Result := name + ' <= ' + list;
+    foMore: Result := name + ' > ' + list;
+    foAtLeast: Result := name + ' >= ' + list;
+    foOneOf:
+      if Length(f.Values) = 1 then Result := name + ' = ' + list else Result := name + ' is one of ' + list;
+  else
+    Result := name + ' ' + OpWords[f.Op] + ' "' + list + '"';
+  end;
+end;
+
+function SuggestLinks(src: TDataSource): TLinks;
+const
+  Ends: array[0..5] of string = ('id', 'no', 'nr', 'num', 'code', 'key');
+
+  { is stem the table's name, singular or plural? }
+  function Names(const stem, table: string): Boolean;
+  var
+    s, t: string;
+  begin
+    s := LowerCase(stem);
+    t := LowerCase(table);
+    Result := (s = t) or (s + 's' = t) or (s + 'es' = t) or (s = t + 's')
+      or ((s <> '') and (s[Length(s)] = 'y') and (Copy(s, 1, Length(s) - 1) + 'ies' = t));
+  end;
+
+  function Declared(const table, column: string): Boolean;
+  var
+    l: TLink;
+  begin
+    for l in src.Links do
+      if (l.Origin = loDeclared) and (l.FromTable = table) and (l.FromCol = column) then exit(True);
+    Result := False;
+  end;
+
+  procedure Offer(const ft, fc, tt, tc: string);
+  var
+    l, x: TLink;
+  begin
+    for x in Result do
+      if (x.FromTable = ft) and (x.FromCol = fc) and (x.ToTable = tt) then exit;
+    l := Default(TLink);
+    l.FromTable := ft;
+    l.FromCol := fc;
+    l.ToTable := tt;
+    l.ToCol := tc;
+    l.ToUnique := True;
+    l.Origin := loSuggested;
+    Insert(l, Result, Length(Result));
+  end;
+
+var
+  tn, other, e, stem, low: string;
+  t, o: TTableInfo;
+  c, d: TDbColumn;
+  j, n, code: Integer;
+  unique: Boolean;
+begin
+  Result := nil;
+  for tn in src.Tables do
+  begin
+    t := src.Info(tn);
+    if t.Kind <> tkTable then continue;
+    for j := 0 to High(t.Columns) do
+    begin
+      c := t.Columns[j];
+      low := LowerCase(c.Name);
+      if Declared(tn, c.Name) or ((Length(t.Key) = 1) and (t.Key[0] = j)) or (low = 'id') or (low = 'name') then continue;
+      { a table's name, or the name with id, no, nr, num, code or key }
+      for other in src.Tables do
+      begin
+        o := src.Info(other);
+        if (o.Kind <> tkTable) or (Length(o.Key) <> 1) then continue;
+        stem := '';
+        if Names(low, other) then stem := low;
+        for e in Ends do
+        begin
+          n := Length(low) - Length(e);
+          if (stem = '') and (n > 0) and (Copy(low, n + 1, MaxInt) = e) then
+          begin
+            stem := Copy(low, 1, n);
+            if stem[Length(stem)] = '_' then SetLength(stem, Length(stem) - 1);
+            if not Names(stem, other) then stem := '';
+          end;
+        end;
+        if stem = '' then continue;
+        code := src.ColumnIndex(other, 'code');
+        if (Copy(low, Length(low) - 3, 4) = 'code') and (code >= 0) and o.Columns[code].Unique then
+        begin
+          if o.Columns[code].Kind = c.Kind then Offer(tn, c.Name, other, 'code');
+        end
+        else if o.Columns[o.Key[0]].Kind = c.Kind then
+          Offer(tn, c.Name, other, o.Columns[o.Key[0]].Name);
+      end;
+      { named just like another table's unique column }
+      for other in src.Tables do
+      begin
+        if other = tn then continue;
+        o := src.Info(other);
+        for d in o.Columns do
+        begin
+          unique := d.Unique and (o.Kind = tkTable);
+          if unique and SameText(d.Name, c.Name) and (d.Kind = c.Kind) then Offer(tn, c.Name, other, d.Name);
+        end;
+      end;
+    end;
+  end;
+end;
+
+end.

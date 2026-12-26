@@ -104,6 +104,12 @@ What made it easy to approach (choices listed on the screen, menus in plain word
 | M1 is not held to tasks A2, A9 and A12; A12 passes at M3, A2 and A9 at M4 | Named views come in M4, and the source in memory has no SQL |
 | The SQL is always on screen, small and muted, at most three lines unless made taller; it cannot be closed | The owner's wish. V8 still has to hold with it, to be measured at M1 |
 | A table's definition is a third face beside table and record, read only | The owner's wish; helps to find columns in databases that are not documented |
+| One drawn widget (`TPage`) for everything around the grid; nothing added to mkgui | One thing to test: every item has words and a place, so the self test can find it, see that it is in view and click it. Can move to mkgui if a sibling wants it |
+| A click on the words of a removable item opens it (filter: change it; sort: turn it round); only the × takes it away | "the × on it" (A10), and a click on a filter comes to its editor (DESIGN section 3) |
+| A click on the `›` of a cell opens what it leads to, a click elsewhere in the cell only selects it | One step (A7) without making every click on a number jump away |
+| The line under the grid is taller in a narrow window | With the panel open its buttons did not fit two lines. The height depends on the width only, so the grid does not jump |
+| One filter for each column | Enough for step 1's window; a second one on the same column replaces the first. `between` covers ranges |
+| No table of actions (`uActions`) yet; V5 holds because the menus have only Quit and Dark | To be made when menus get more |
 | `tools/slowline` is in Python, and `tools/testdb.sh` in shell | Test tools only; nothing of them is in the program. Its delay is a round trip, half each way |
 | The definition shows each column's value from one row | The other way the owner finds columns is by looking at data sideways; this shows it downwards. A suggestion of the planner, not asked for |
 
@@ -189,6 +195,13 @@ To be tried when the milestone needs it:
 * SQLite files in WAL mode in a folder that cannot be written (M3).
 * What is said about Adminer.
 * For DBF, later: the language byte in the header; which code page unit; whether dBase and FoxPro accept index files after our edits.
+
+## Measured and left out at M1
+
+* The rows' share of the window's height (V8), with two filters and the SQL strip: 68 % at 1200 × 800, 56 % at 1000 × 700. V8 asks 65 % at the larger size only.
+* The window is checked in light at both sizes; dark only for its colours and by one picture.
+* In DESIGN and not built: dragging a column to another place, dragging the SQL strip's edge, tabs for several open tables, remembered columns and widths, the values list's "too many rows" after 2 seconds (M3), linking by hand and the list of all links (M4).
+* Accepted links are kept in `mkdata.ini`; they move to `mkdata.sqlite` with `uStore` (M4).
 
 ## Database fixes in mksheet since mkdb began
 

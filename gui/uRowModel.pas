@@ -1,0 +1,167 @@
+unit uRowModel;
+{$mode objfpc}{$H+}
+{ The rows of the view as mkgui's grid wants them.  Row 0, frozen, holds the column titles with their ▾. }
+
+interface
+
+uses
+  Classes, SysUtils, Graphics, Math, uGrid, uTheme, uDataSource, uViews, uState;
+
+type
+  TRowModel = class(TGridModel)
+  private
+    FState: TAppState;
+    FWidths: array of Integer;          { 96 dpi pixels }
+  public
+    constructor Create(state: TAppState);
+    procedure Reload;                    { the view or its rows changed }
+    function RowCount: Integer; override;
+    function ColCount: Integer; override;
+    function CellText(r, c: Integer): string; override;
+    function CellIsFigure(r, c: Integer): Boolean; override;
+    function CellButton(r, c: Integer): Integer; override;
+    function ColWidth(c: Integer): Integer; override;
+    function RowHeight(r: Integer): Integer; override;
+    function FrozenRows: Integer; override;
+    function CanEdit(r, c: Integer): Boolean; override;
+    procedure CellStyle(r, c: Integer; var st: TGridCellStyle); override;
+  end;
+
+{ a column's title with the arrow of its sort }
+function TitleText(state: TAppState; c: Integer): string;
+{ a value as a cell shows it: with › where it leads somewhere }
+function CellShow(state: TAppState; r, c: Integer): string;
+
+implementation
+
+function TitleText(state: TAppState; c: Integer): string;
+var
+  i: Integer;
+begin
+  Result := ColTitle(state.Source, state.View.Columns[c]);
+  for i := 0 to High(state.View.Order) do
+    if SameRef(state.View.Order[i].Ref, state.View.Columns[c]) then
+      if state.View.Order[i].Desc then Result := Result + ' ↓' else Result := Result + ' ↑';
+end;
+
+function CellShow(state: TAppState; r, c: Integer): string;
+var
+  ref: TColRef;
+  v: TDbValue;
+  l: TLink;
+  key, name: string;
+begin
+  ref := state.View.Columns[c];
+  v := state.Rows.Value(r, c);
+  Result := ShowValue(RefKind(state.Source, state.View.Table, ref), v);
+  if v.State = dsNull then exit;
+  if (ref.Summary = suCount) and (v.Text <> '0') then Result := Result + ' ›'
+  else if state.LinkAt(ref, l) then
+  begin
+    { nothing guarantees the other row of a link the database does not declare }
+    if (l.Origin = loSuggested) and not state.FindTarget(l, r, key, name) then Result := Result + ' (not in ' + l.ToTable + ')'
+    else Result := Result + ' ›';
+  end;
+end;
+
+function Rgb24(c: TColor): Integer;
+var
+  v: LongInt;
+begin
+  v := ColorToRGB(c);
+  Result := (Red(v) shl 16) or (Green(v) shl 8) or Blue(v);
+end;
+
+constructor TRowModel.Create(state: TAppState);
+begin
+  inherited Create;
+  FState := state;
+end;
+
+procedure TRowModel.Reload;
+var
+  c, r, w, n: Integer;
+begin
+  n := 0;
+  if FState.HasTable then n := Length(FState.View.Columns);
+  SetLength(FWidths, n);
+  for c := 0 to n - 1 do
+  begin
+    w := Length(UTF8Decode(TitleText(FState, c))) * 8 + 34;
+    for r := 0 to Min(FState.Rows.Count, 40) - 1 do
+      w := Max(w, Length(UTF8Decode(CellShow(FState, r, c))) * 8 + 18);
+    FWidths[c] := EnsureRange(w, 56, 260);
+  end;
+  Changed;
+end;
+
+function TRowModel.RowCount: Integer;
+begin
+  if FState.HasTable then Result := FState.Rows.Count + 1 else Result := 0;
+end;
+
+function TRowModel.ColCount: Integer;
+begin
+  Result := Length(FWidths);
+end;
+
+function TRowModel.CellText(r, c: Integer): string;
+begin
+  if (c >= Length(FWidths)) or (r >= RowCount) then exit('');
+  if r = 0 then Result := TitleText(FState, c) else Result := CellShow(FState, r - 1, c);
+end;
+
+function TRowModel.CellIsFigure(r, c: Integer): Boolean;
+begin
+  Result := (r > 0) and (c < Length(FWidths)) and (RefKind(FState.Source, FState.View.Table, FState.View.Columns[c]) in [dkInteger, dkDecimal, dkDate]);
+end;
+
+function TRowModel.CellButton(r, c: Integer): Integer;
+var
+  i: Integer;
+begin
+  if r <> 0 then exit(0);
+  Result := 1;
+  if FState.FilterOn(FState.View.Columns[c]) >= 0 then exit(2);
+  for i := 0 to High(FState.View.Order) do
+    if SameRef(FState.View.Order[i].Ref, FState.View.Columns[c]) then exit(2);
+end;
+
+function TRowModel.ColWidth(c: Integer): Integer;
+begin
+  if c < Length(FWidths) then Result := FWidths[c] else Result := 80;
+end;
+
+function TRowModel.RowHeight(r: Integer): Integer;
+begin
+  if r = 0 then Result := 28 else Result := 24;
+end;
+
+function TRowModel.FrozenRows: Integer;
+begin
+  Result := 1;
+end;
+
+function TRowModel.CanEdit(r, c: Integer): Boolean;
+begin
+  Result := False;
+end;
+
+procedure TRowModel.CellStyle(r, c: Integer; var st: TGridCellStyle);
+var
+  ref: TColRef;
+begin
+  if c >= Length(FWidths) then exit;
+  ref := FState.View.Columns[c];
+  if r = 0 then
+  begin
+    st.BackColor := Rgb24(Theme.Panel);
+    st.HAlign := ghLeft;
+    exit;
+  end;
+  if RefKind(FState.Source, FState.View.Table, ref) in [dkInteger, dkDecimal] then st.HAlign := ghRight;
+  if Length(ref.Path) > 0 then st.BackColor := Rgb24(Theme.Hover);       { from elsewhere: a slightly different ground }
+  if FState.Rows.Value(r - 1, c).State = dsNull then st.FontColor := Rgb24(Theme.Muted);
+end;
+
+end.

@@ -1,0 +1,733 @@
+unit uMemSource;
+{$mode objfpc}{$H+}
+{ A source held in memory, without SQL and without a server: a small part of the sample shop (tools/mkshop.py).
+  It keeps the interface honest and makes the window's checks quick and repeatable. }
+
+interface
+
+uses
+  Classes, SysUtils, Math, DateUtils, contnrs, uDataSource;
+
+type
+  TMemRow = array of TDbValue;
+
+  TMemTable = class
+  public
+    Info: TTableInfo;
+    Details: TTableDetails;
+    Rows: array of TMemRow;
+  end;
+
+  TMemSource = class(TDataSource)
+  private
+    FTables: TFPObjectList;
+    FLinks: TLinks;
+    FIndexes: TFPHashObjectList;      { 'table.column' -> the rows of each value }
+    function Tbl(const name: string): TMemTable;
+    function IndexOf(const table, column: string): TFPHashObjectList;
+    procedure Load;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    function Title: string; override;
+    function Tables: TStringArray; override;
+    function Info(const table: string): TTableInfo; override;
+    function Details(const table: string): TTableDetails; override;
+    function Links: TLinks; override;
+    procedure UseLink(const link: TLink); override;
+    function Rows(const view: TView): TRowset; override;
+    procedure CheckLink(const link: TLink; limit: Integer; out found, tried: Integer); override;
+  end;
+
+implementation
+
+{$I shopdata.inc}
+
+type
+  TIntList = class
+    N: Integer;
+    Items: array of Integer;
+    procedure Add(v: Integer);
+  end;
+
+  TIntArray = array of Integer;
+
+  TMemRowset = class(TRowset)
+  private
+    FSource: TMemSource;
+    FView: TView;
+    FBase: TMemTable;
+    FAll, FRows: TIntArray;          { row numbers of the base table: before the filters, and shown }
+    { the rows of the last table of the path that the base row leads to }
+    function Reach(baseRow: Integer; const path: TLinkPath; const from: TMemTable; out last: TMemTable): TIntArray;
+    function Eval(baseRow: Integer; const ref: TColRef): TDbValue;
+    function KindOf(const ref: TColRef): TDbKind;
+    function Passes(baseRow: Integer; const f: TFilterItem): Boolean;
+    function PassesText(baseRow: Integer): Boolean;
+    function KeyOf(baseRow: Integer): string;
+    procedure Sort;
+  public
+    constructor Create(source: TMemSource; const view: TView);
+    function Count: Integer; override;
+    function TotalCount: Integer; override;
+    function Value(row, col: Integer): TDbValue; override;
+    function ValueOf(row: Integer; const ref: TColRef): TDbValue; override;
+    function RowKey(row: Integer): string; override;
+    function FindRow(const key: string): Integer; override;
+    function RelatedCount(row: Integer; const path: TLinkPath): Integer; override;
+    function Values(const ref: TColRef; limit: Integer; out more: Boolean): TValueCounts; override;
+  end;
+
+procedure TIntList.Add(v: Integer);
+begin
+  if N = Length(Items) then SetLength(Items, N * 2 + 2);
+  Items[N] := v;
+  Inc(N);
+end;
+
+function CompareValues(const a, b: TDbValue; kind: TDbKind): Integer;
+var
+  x, y: Double;
+  fs: TFormatSettings;
+begin
+  { NULL counts as larger than everything, as in PostgreSQL }
+  if (a.State = dsNull) or (b.State = dsNull) then
+    exit(Ord(a.State = dsNull) - Ord(b.State = dsNull));
+  if kind in [dkInteger, dkDecimal, dkBool] then
+  begin
+    fs := DefaultFormatSettings;
+    fs.DecimalSeparator := '.';
+    x := StrToFloatDef(a.Text, 0, fs);
+    y := StrToFloatDef(b.Text, 0, fs);
+    Result := CompareValue(x, y);
+  end
+  else
+    Result := CompareText(a.Text, b.Text);
+end;
+
+{ ---- the source ---- }
+
+constructor TMemSource.Create;
+begin
+  FTables := TFPObjectList.Create(True);
+  FIndexes := TFPHashObjectList.Create(True);
+  Load;
+end;
+
+destructor TMemSource.Destroy;
+begin
+  FIndexes.Free;
+  FTables.Free;
+  inherited Destroy;
+end;
+
+procedure TMemSource.Load;
+const
+  TypeNames: array[TDbKind] of string = ('text', 'integer', 'numeric(12,2)', 'boolean', 'date');
+var
+  line, flags, ref: string;
+  p: TStringArray;
+  t: TMemTable;
+  c: TDbColumn;
+  i, n, nrows: Integer;
+  l: TLink;
+
+  procedure Finish;
+  var
+    j: Integer;
+    names: array[0..4] of string = ('name', 'title', 'label', 'description', 'code');
+    s: string;
+  begin
+    if t = nil then exit;
+    SetLength(t.Rows, nrows);
+    t.Info.RowCount := nrows;
+    t.Info.NameColumn := -1;
+    for s in names do
+      for j := 0 to High(t.Info.Columns) do
+        if (t.Info.NameColumn < 0) and (t.Info.Columns[j].Name = s) then t.Info.NameColumn := j;
+    for j := 0 to High(t.Info.Columns) do
+      if (t.Info.NameColumn < 0) and (t.Info.Columns[j].Kind = dkText) then t.Info.NameColumn := j;
+  end;
+
+  procedure NewTable(const name: string; kind: TTableKind);
+  begin
+    Finish;
+    t := TMemTable.Create;
+    t.Info.Name := name;
+    t.Info.Kind := kind;
+    FTables.Add(t);
+    nrows := 0;
+  end;
+
+begin
+  t := nil;
+  nrows := 0;
+  for line in ShopLines do
+  begin
+    p := line.Split(#9);
+    case p[0] of
+      'T':
+        begin
+          NewTable(p[1], tkTable);
+          t.Info.Comment := p[2];
+        end;
+      'V':
+        begin
+          NewTable(p[1], tkView);
+          t.Details.ViewText := p[2];
+        end;
+      'C':
+        begin
+          c := Default(TDbColumn);
+          c.Name := p[1];
+          case p[2] of
+            'i': c.Kind := dkInteger;
+            'm': c.Kind := dkDecimal;
+            'b': c.Kind := dkBool;
+            'd': c.Kind := dkDate;
+          else
+            c.Kind := dkText;
+          end;
+          c.TypeName := TypeNames[c.Kind];
+          flags := p[3];
+          ref := '';
+          i := Pos('>', flags);
+          if i > 0 then
+          begin
+            ref := Copy(flags, i + 1, MaxInt);
+            flags := Copy(flags, 1, i - 1);
+          end;
+          c.NotNull := Pos('n', flags) > 0;
+          c.Unique := Pos('u', flags) > 0;
+          c.Comment := p[4];
+          n := Length(t.Info.Columns);
+          if Pos('k', flags) > 0 then
+          begin
+            c.AutoNumber := True;
+            SetLength(t.Info.Key, 1);
+            t.Info.Key[0] := n;
+          end;
+          SetLength(t.Info.Columns, n + 1);
+          t.Info.Columns[n] := c;
+          if ref <> '' then
+          begin
+            l := Default(TLink);
+            l.FromTable := t.Info.Name;
+            l.FromCol := c.Name;
+            l.ToTable := Copy(ref, 1, Pos('.', ref) - 1);
+            l.ToCol := Copy(ref, Pos('.', ref) + 1, MaxInt);
+            l.ToUnique := True;           { the sample's foreign keys point at primary keys }
+            l.FromUnique := c.Unique;
+            l.Origin := loDeclared;
+            Insert(l, FLinks, Length(FLinks));
+          end;
+        end;
+      'I': Insert(p[1], t.Info.Indexed, Length(t.Info.Indexed));
+      'K': Insert(p[1], t.Details.Checks, Length(t.Details.Checks));
+      'G': Insert(p[1], t.Details.Triggers, Length(t.Details.Triggers));
+      'R':
+        begin
+          if nrows = Length(t.Rows) then SetLength(t.Rows, nrows * 2 + 16);
+          SetLength(t.Rows[nrows], Length(t.Info.Columns));
+          for i := 0 to High(t.Info.Columns) do
+            if p[i + 1] = '\N' then t.Rows[nrows][i] := DbNull
+            else t.Rows[nrows][i] := DbValue(p[i + 1]);
+          Inc(nrows);
+        end;
+    end;
+  end;
+  Finish;
+end;
+
+function TMemSource.Tbl(const name: string): TMemTable;
+var
+  i: Integer;
+begin
+  for i := 0 to FTables.Count - 1 do
+    if TMemTable(FTables[i]).Info.Name = name then exit(TMemTable(FTables[i]));
+  raise Exception.Create('no table ' + name);
+end;
+
+function TMemSource.IndexOf(const table, column: string): TFPHashObjectList;
+var
+  t: TMemTable;
+  i, c: Integer;
+  list: TIntList;
+begin
+  Result := TFPHashObjectList(FIndexes.Find(table + '.' + column));
+  if Result <> nil then exit;
+  Result := TFPHashObjectList.Create(True);
+  FIndexes.Add(table + '.' + column, Result);
+  t := Tbl(table);
+  c := ColumnIndex(table, column);
+  for i := 0 to High(t.Rows) do
+    if t.Rows[i][c].State <> dsNull then
+    begin
+      list := TIntList(Result.Find(t.Rows[i][c].Text));
+      if list = nil then
+      begin
+        list := TIntList.Create;
+        Result.Add(t.Rows[i][c].Text, list);
+      end;
+      list.Add(i);
+    end;
+end;
+
+function TMemSource.Title: string;
+begin
+  Result := 'Sample shop';
+end;
+
+function TMemSource.Tables: TStringArray;
+var
+  i: Integer;
+begin
+  SetLength(Result, FTables.Count);
+  for i := 0 to FTables.Count - 1 do Result[i] := TMemTable(FTables[i]).Info.Name;
+end;
+
+function TMemSource.Info(const table: string): TTableInfo;
+begin
+  Result := Tbl(table).Info;
+end;
+
+function TMemSource.Details(const table: string): TTableDetails;
+begin
+  Result := Tbl(table).Details;
+end;
+
+function TMemSource.Links: TLinks;
+begin
+  Result := FLinks;
+end;
+
+procedure TMemSource.UseLink(const link: TLink);
+var
+  l: TLink;
+begin
+  if FindLink(LinkKey(link), l) then exit;
+  Insert(link, FLinks, Length(FLinks));
+end;
+
+function TMemSource.Rows(const view: TView): TRowset;
+begin
+  Result := TMemRowset.Create(Self, view);
+end;
+
+procedure TMemSource.CheckLink(const link: TLink; limit: Integer; out found, tried: Integer);
+var
+  from, target: TFPHashObjectList;
+  i: Integer;
+begin
+  from := IndexOf(link.FromTable, link.FromCol);
+  target := IndexOf(link.ToTable, link.ToCol);
+  tried := Min(limit, from.Count);
+  found := 0;
+  for i := 0 to tried - 1 do
+    if target.Find(from.NameOfIndex(i)) <> nil then Inc(found);
+end;
+
+{ ---- the rows of a view ---- }
+
+constructor TMemRowset.Create(source: TMemSource; const view: TView);
+var
+  i, j, n, origin: Integer;
+  from, last: TMemTable;
+  ok: Boolean;
+  f: TFilterItem;
+begin
+  FSource := source;
+  FView := view;
+  FBase := source.Tbl(view.Table);
+  if view.FromTable <> '' then
+  begin
+    from := source.Tbl(view.FromTable);
+    origin := -1;
+    for i := 0 to High(from.Rows) do
+      if from.Rows[i][from.Info.Key[0]].Text = view.FromKey then origin := i;
+    if origin >= 0 then FAll := Reach(origin, view.FromPath, from, last);
+  end
+  else
+  begin
+    SetLength(FAll, Length(FBase.Rows));
+    for i := 0 to High(FAll) do FAll[i] := i;
+  end;
+  SetLength(FRows, Length(FAll));
+  n := 0;
+  for i := 0 to High(FAll) do
+  begin
+    ok := True;
+    for j := 0 to High(view.Filter) do
+    begin
+      f := view.Filter[j];
+      if ok and not Passes(FAll[i], f) then ok := False;
+    end;
+    if ok and (view.AnyText <> '') then ok := PassesText(FAll[i]);
+    if ok then
+    begin
+      FRows[n] := FAll[i];
+      Inc(n);
+    end;
+  end;
+  SetLength(FRows, n);
+  Sort;
+end;
+
+function TMemRowset.Reach(baseRow: Integer; const path: TLinkPath; const from: TMemTable; out last: TMemTable): TIntArray;
+var
+  cur, next: TIntList;
+  step: TLinkStep;
+  link: TLink;
+  i, j, c: Integer;
+  here, there: string;
+  hits: TIntList;
+  target: TMemTable;
+  index: TFPHashObjectList;
+begin
+  last := from;
+  cur := TIntList.Create;
+  next := TIntList.Create;
+  try
+    cur.Add(baseRow);
+    for step in path do
+    begin
+      if not FSource.FindLink(step.Link, link) then
+      begin
+        cur.N := 0;
+        break;
+      end;
+      if step.Forward then
+      begin
+        here := link.FromCol;
+        there := link.ToCol;
+        target := FSource.Tbl(link.ToTable);
+      end
+      else
+      begin
+        here := link.ToCol;
+        there := link.FromCol;
+        target := FSource.Tbl(link.FromTable);
+      end;
+      c := FSource.ColumnIndex(last.Info.Name, here);
+      index := FSource.IndexOf(target.Info.Name, there);
+      next.N := 0;
+      for i := 0 to cur.N - 1 do
+        if last.Rows[cur.Items[i]][c].State <> dsNull then
+        begin
+          hits := TIntList(index.Find(last.Rows[cur.Items[i]][c].Text));
+          if hits <> nil then
+            for j := 0 to hits.N - 1 do next.Add(hits.Items[j]);
+        end;
+      cur.N := 0;
+      for i := 0 to next.N - 1 do cur.Add(next.Items[i]);
+      last := target;
+    end;
+    SetLength(Result, cur.N);
+    for i := 0 to cur.N - 1 do Result[i] := cur.Items[i];
+  finally
+    cur.Free;
+    next.Free;
+  end;
+end;
+
+function TMemRowset.Eval(baseRow: Integer; const ref: TColRef): TDbValue;
+var
+  rows: TIntArray;
+  last: TMemTable;
+  c, i, n: Integer;
+  v, best: TDbValue;
+  sum: Double;
+  fs: TFormatSettings;
+  kind: TDbKind;
+begin
+  if Length(ref.Path) = 0 then
+  begin
+    c := FSource.ColumnIndex(FBase.Info.Name, ref.Column);
+    if c < 0 then exit(DbNull);
+    exit(FBase.Rows[baseRow][c]);
+  end;
+  rows := Reach(baseRow, ref.Path, FBase, last);
+  if ref.Summary = suCount then exit(DbValue(IntToStr(Length(rows))));
+  c := FSource.ColumnIndex(last.Info.Name, ref.Column);
+  if (c < 0) or (Length(rows) = 0) then exit(DbNull);
+  if ref.Summary = suNone then exit(last.Rows[rows[0]][c]);
+  fs := DefaultFormatSettings;
+  fs.DecimalSeparator := '.';
+  kind := last.Info.Columns[c].Kind;
+  sum := 0;
+  n := 0;
+  best := DbNull;
+  for i := 0 to High(rows) do
+  begin
+    v := last.Rows[rows[i]][c];
+    if v.State = dsNull then continue;
+    Inc(n);
+    if ref.Summary in [suSum, suAverage] then sum := sum + StrToFloatDef(v.Text, 0, fs)
+    else if (best.State = dsNull) or ((ref.Summary = suSmallest) and (CompareValues(v, best, kind) < 0))
+      or ((ref.Summary = suLargest) and (CompareValues(v, best, kind) > 0)) then best := v;
+  end;
+  if n = 0 then exit(DbNull);
+  case ref.Summary of
+    suSum:
+      if kind = dkInteger then Result := DbValue(IntToStr(Round(sum)))
+      else Result := DbValue(FormatFloat('0.00', sum, fs));
+    suAverage: Result := DbValue(FormatFloat('0.00', sum / n, fs));
+  else
+    Result := best;
+  end;
+end;
+
+function TMemRowset.KindOf(const ref: TColRef): TDbKind;
+var
+  table: string;
+  step: TLinkStep;
+  link: TLink;
+  c: Integer;
+begin
+  if ref.Summary = suCount then exit(dkInteger);
+  if ref.Summary in [suSum, suAverage] then exit(dkDecimal);
+  table := FBase.Info.Name;
+  for step in ref.Path do
+    if FSource.FindLink(step.Link, link) then
+      if step.Forward then table := link.ToTable else table := link.FromTable;
+  c := FSource.ColumnIndex(table, ref.Column);
+  if c < 0 then Result := dkText else Result := FSource.Info(table).Columns[c].Kind;
+end;
+
+function TMemRowset.Passes(baseRow: Integer; const f: TFilterItem): Boolean;
+var
+  v, w: TDbValue;
+  kind: TDbKind;
+  s, t: string;
+
+  function Cmp(i: Integer): Integer;
+  begin
+    Result := CompareValues(v, f.Values[i], kind);
+  end;
+
+begin
+  v := Eval(baseRow, f.Ref);
+  kind := KindOf(f.Ref);
+  case f.Op of
+    foEmpty: exit((v.State = dsNull) or (v.Text = ''));
+    foNotEmpty: exit((v.State <> dsNull) and (v.Text <> ''));
+    foOneOf:
+      begin
+        for w in f.Values do
+          if (w.State = v.State) and ((v.State = dsNull) or (CompareValues(v, w, kind) = 0)) then exit(True);
+        exit(False);
+      end;
+    foIsNot:                                   { NULL is "not it" too: people mean that }
+      exit((v.State = dsNull) or (Cmp(0) <> 0));
+  end;
+  if v.State = dsNull then exit(False);
+  case f.Op of
+    foIs: Result := Cmp(0) = 0;
+    foLess: Result := Cmp(0) < 0;
+    foAtMost: Result := Cmp(0) <= 0;
+    foMore: Result := Cmp(0) > 0;
+    foAtLeast: Result := Cmp(0) >= 0;
+    foBetween: Result := (Cmp(0) >= 0) and (Cmp(1) <= 0);
+  else
+    s := LowerCase(v.Text);
+    t := LowerCase(f.Values[0].Text);
+    case f.Op of
+      foContains: Result := Pos(t, s) > 0;
+      foNotContains: Result := Pos(t, s) = 0;
+    else
+      Result := Copy(s, 1, Length(t)) = t;
+    end;
+  end;
+end;
+
+function TMemRowset.PassesText(baseRow: Integer): Boolean;
+var
+  ref: TColRef;
+  v: TDbValue;
+begin
+  for ref in FView.Columns do
+    if KindOf(ref) = dkText then
+    begin
+      v := Eval(baseRow, ref);
+      if (v.State <> dsNull) and (Pos(LowerCase(FView.AnyText), LowerCase(v.Text)) > 0) then exit(True);
+    end;
+  Result := False;
+end;
+
+function TMemRowset.KeyOf(baseRow: Integer): string;
+begin
+  if Length(FBase.Info.Key) > 0 then Result := FBase.Rows[baseRow][FBase.Info.Key[0]].Text
+  else Result := '#' + IntToStr(baseRow);
+end;
+
+procedure TMemRowset.Sort;
+var
+  keys: array of array of TDbValue;       { per shown row, per sort column }
+  kinds: array of TDbKind;
+  order, temp: TIntArray;
+  i, k: Integer;
+
+  function Before(a, b: Integer): Boolean;
+  var
+    j, c: Integer;
+  begin
+    for j := 0 to High(kinds) do
+    begin
+      c := CompareValues(keys[a][j], keys[b][j], kinds[j]);
+      if FView.Order[j].Desc then c := -c;
+      if c <> 0 then exit(c < 0);
+    end;
+    Result := a < b;           { the rows come in the order of their key: that settles ties }
+  end;
+
+  procedure Merge(lo, hi: Integer);
+  var
+    mid, x, y, z: Integer;
+  begin
+    if hi - lo < 2 then exit;
+    mid := (lo + hi) div 2;
+    Merge(lo, mid);
+    Merge(mid, hi);
+    x := lo;
+    y := mid;
+    for z := lo to hi - 1 do
+      if (x < mid) and ((y >= hi) or Before(order[x], order[y])) then
+      begin
+        temp[z] := order[x];
+        Inc(x);
+      end
+      else
+      begin
+        temp[z] := order[y];
+        Inc(y);
+      end;
+    for z := lo to hi - 1 do order[z] := temp[z];
+  end;
+
+var
+  sorted: TIntArray;
+begin
+  if Length(FView.Order) = 0 then exit;
+  SetLength(kinds, Length(FView.Order));
+  for k := 0 to High(kinds) do kinds[k] := KindOf(FView.Order[k].Ref);
+  SetLength(keys, Length(FRows), Length(kinds));
+  SetLength(order, Length(FRows));
+  SetLength(temp, Length(FRows));
+  for i := 0 to High(FRows) do
+  begin
+    order[i] := i;
+    for k := 0 to High(kinds) do keys[i][k] := Eval(FRows[i], FView.Order[k].Ref);
+  end;
+  Merge(0, Length(order));
+  SetLength(sorted, Length(FRows));
+  for i := 0 to High(order) do sorted[i] := FRows[order[i]];
+  FRows := sorted;
+end;
+
+function TMemRowset.Count: Integer;
+begin
+  Result := Length(FRows);
+end;
+
+function TMemRowset.TotalCount: Integer;
+begin
+  Result := Length(FAll);
+end;
+
+function TMemRowset.Value(row, col: Integer): TDbValue;
+begin
+  Result := Eval(FRows[row], FView.Columns[col]);
+end;
+
+function TMemRowset.ValueOf(row: Integer; const ref: TColRef): TDbValue;
+begin
+  Result := Eval(FRows[row], ref);
+end;
+
+function TMemRowset.RowKey(row: Integer): string;
+begin
+  Result := KeyOf(FRows[row]);
+end;
+
+function TMemRowset.FindRow(const key: string): Integer;
+var
+  i: Integer;
+begin
+  for i := 0 to High(FRows) do
+    if KeyOf(FRows[i]) = key then exit(i);
+  Result := -1;
+end;
+
+function TMemRowset.RelatedCount(row: Integer; const path: TLinkPath): Integer;
+var
+  last: TMemTable;
+begin
+  Result := Length(Reach(FRows[row], path, FBase, last));
+end;
+
+function TMemRowset.Values(const ref: TColRef; limit: Integer; out more: Boolean): TValueCounts;
+var
+  seen: TFPHashList;
+  list: array of TValueCount;
+  i, n, nulls, j: Integer;
+  v: TDbValue;
+  kind: TDbKind;
+  x: TValueCount;
+begin
+  seen := TFPHashList.Create;
+  try
+    list := nil;
+    n := 0;
+    nulls := 0;
+    more := False;
+    for i := 0 to High(FRows) do
+    begin
+      v := Eval(FRows[i], ref);
+      if v.State = dsNull then
+      begin
+        Inc(nulls);
+        continue;
+      end;
+      j := PtrInt(seen.Find(v.Text)) - 1;       { stored one up, so that 0 means absent }
+      if j < 0 then
+      begin
+        if n >= limit then
+        begin
+          more := True;
+          continue;
+        end;
+        if n = Length(list) then SetLength(list, n * 2 + 8);
+        list[n].Value := v;
+        list[n].Count := 0;
+        seen.Add(v.Text, Pointer(PtrInt(n + 1)));
+        j := n;
+        Inc(n);
+      end;
+      Inc(list[j].Count);
+    end;
+    SetLength(list, n);
+    kind := KindOf(ref);
+    for i := 1 to n - 1 do
+    begin
+      x := list[i];
+      j := i - 1;
+      while (j >= 0) and (CompareValues(list[j].Value, x.Value, kind) > 0) do
+      begin
+        list[j + 1] := list[j];
+        Dec(j);
+      end;
+      list[j + 1] := x;
+    end;
+    if nulls > 0 then
+    begin
+      x.Value := DbNull;
+      x.Count := nulls;
+      Insert(x, list, Length(list));
+    end;
+    Result := list;
+  finally
+    seen.Free;
+  end;
+end;
+
+end.

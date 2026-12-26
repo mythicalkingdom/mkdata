@@ -2,7 +2,7 @@
 
 A desktop database browser and editor, mainly for PostgreSQL, then MariaDB, also SQLite. Free Pascal, Lazarus / LCL, with the look of mkwrite and mkcalc.
 
-**State (2026-12-25): M0 done (skeleton, empty window, test tools). M1 is next.** Read [docs/HANDOFF.md](docs/HANDOFF.md) first.
+**State (2026-12-25): M1 built (the window on made-up data); round 1 with people is still to do. M2 is next.** Read [docs/HANDOFF.md](docs/HANDOFF.md) first.
 
 `make test` runs everything; `make gui` builds `build/mkdata`.
 
@@ -14,6 +14,7 @@ A desktop database browser and editor, mainly for PostgreSQL, then MariaDB, also
 - [docs/PLAN.md](docs/PLAN.md): milestones M0 to M9, tests, risks
 - [docs/NOTES.md](docs/NOTES.md): decisions and reasons, the owner's answers, findings in sibling code, what is not verified
 - [docs/DBF.md](docs/DBF.md): DBF, a minor later feature
+- [docs/ROUND1.md](docs/ROUND1.md): the sheet for trying it with people
 
 ## Rules for the work
 

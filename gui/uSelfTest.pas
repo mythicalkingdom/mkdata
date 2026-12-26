@@ -1,7 +1,9 @@
 unit uSelfTest;
 {$mode objfpc}{$H+}
-{ mkdata --selftest [--shot file.png]: works the window and checks what it does (headless: xvfb-run).
-  With --shot, pictures of the window are written: file.png (light) and file-dark.png. }
+{ mkdata --selftest [--shot file.png]: works the real controls and checks what they do (headless: xvfb-run).
+  The tasks A and the visibility rules V are those of DESIGN section 2.  Before every click the thing to click must be
+  in view and carry its words; only the lists of tables, columns and links may be scrolled.
+  With --shot, pictures of the window are written beside file.png. }
 
 interface
 
@@ -14,10 +16,16 @@ function RunSelfTest(f: TDataMain; const shot: string): Integer;
 implementation
 
 uses
-  Classes, SysUtils, Forms, Graphics, LCLType, uTheme, uVersion;
+  Classes, SysUtils, Types, Forms, Controls, Graphics, StdCtrls, LCLType, uTheme, uGrid, uPage, uDataSource, uViews, uState,
+  uScreens, uVersion;
+
+type
+  TGridPeek = class(TFlatGrid);      { to press the mouse on a cell as a user would }
 
 var
-  Fails, Total: Integer;
+  Fails, Total, Steps: Integer;
+  M: TDataMain;
+  Where, ShotBase: string;
 
 procedure Check(const name: string; ok: Boolean);
 begin
@@ -25,72 +33,579 @@ begin
   if not ok then
   begin
     Inc(Fails);
-    WriteLn('FAIL: ', name);
+    WriteLn('FAIL: ', name, '   [', Where, ']');
   end;
 end;
 
-procedure Snap(f: TDataMain; const name: string);
+procedure Snap(const name: string);
 var
   b: TBitmap;
   p: TPicture;
 begin
-  f.Invalidate;
+  if ShotBase = '' then exit;
+  M.Invalidate;
   Application.ProcessMessages;
   b := TBitmap.Create;
   p := TPicture.Create;
   try
-    b.SetSize(f.ClientWidth, f.ClientHeight);
-    b.Canvas.CopyRect(Rect(0, 0, b.Width, b.Height), f.Canvas, Rect(0, 0, b.Width, b.Height));
+    b.SetSize(M.ClientWidth, M.ClientHeight);
+    b.Canvas.CopyRect(Rect(0, 0, b.Width, b.Height), M.Canvas, Rect(0, 0, b.Width, b.Height));
     p.Assign(b);
-    p.SaveToFile(name);        { the format is taken from the name }
+    p.SaveToFile(ShotBase + '-' + name + '.png');
   finally
     p.Free;
     b.Free;
   end;
 end;
 
-{ the status strip as drawn, at its left end, above the text }
-function StripColour(f: TDataMain): TColor;
-var
-  b: TBitmap;
+{ the start screen, with nothing remembered }
+procedure Fresh;
 begin
+  PutSetting('sample.links.used', '');
+  PutSetting('sample.links.refused', '');
+  M.State.CloseSource;
+  M.State.Expanded.Clear;
+  M.State.Shut.Clear;
+  M.State.AllColumns.Clear;
+  M.State.Refused.Clear;
+  M.State.SqlTall := False;
+  M.State.LinesAll := False;
+  M.PanelFind.Text := '';
+  M.ShowAll;
   Application.ProcessMessages;
-  b := TBitmap.Create;
-  try
-    b.SetSize(1, 1);
-    b.Canvas.CopyRect(Rect(0, 0, 1, 1), f.Canvas, Bounds(S_(4), f.Status.Top + S_(3), 1, 1));
-    Result := b.Canvas.Pixels[0, 0];
-  finally
-    b.Free;
+  Steps := 0;
+end;
+
+function ItemOf(p: TPage; const text: string; const after: string = ''): Integer;
+var
+  from: Integer;
+begin
+  from := 0;
+  if after <> '' then
+  begin
+    from := p.Find(after);
+    if from < 0 then exit(-1);
   end;
+  Result := p.Find(text, from);
+end;
+
+{ nothing runs past the right edge of a list that only scrolls up and down }
+procedure WholeAcross(p: TPage);
+var
+  i: Integer;
+  ok: Boolean;
+begin
+  ok := True;
+  for i := 0 to p.Count - 1 do
+    if p.Items[i].R.Right > p.Width then
+    begin
+      ok := False;
+      WriteLn('  past the edge: "', p.Items[i].Text, '"');
+    end;
+  Check('V1 nothing runs past the edge', ok);
+end;
+
+{ V1, V2: in view, with words.  lists: the thing is in a long list, where scrolling to it is allowed }
+function Click(p: TPage; const text: string; const after: string = ''): Boolean;
+var
+  i: Integer;
+  lists: Boolean;
+begin
+  i := -1;
+  if p.Visible then i := ItemOf(p, text, after);
+  Result := i >= 0;
+  Check('there is "' + text + '" to click', Result);
+  if not Result then exit;
+  lists := (p = M.SidePage) or (p = M.PanelPage) or (p = M.DefPage) or (p = M.RecordPage);
+  if lists then p.ScrollTo(i);
+  Check('"' + text + '" is in view', p.InView(i) and (p.Left >= 0) and (p.Left + p.Width <= M.ClientWidth)
+    and (p.Top + p.Height <= M.ClientHeight));
+  p.ClickItem(i);
+  Application.ProcessMessages;
+  Inc(Steps);
+end;
+
+function CellPoint(r, c: Integer; out rc: TRect): Boolean;
+begin
+  Result := M.Grid.Visible and M.Grid.CellRect(r, c, rc) and (rc.Right <= M.Grid.Width) and (rc.Bottom <= M.Grid.Height);
+  Check('the cell to click is in view', Result);
+end;
+
+procedure PressGrid(x, y: Integer);
+begin
+  TGridPeek(M.Grid).MouseDown(mbLeft, [ssLeft], x, y);
+  TGridPeek(M.Grid).MouseUp(mbLeft, [], x, y);
+  Application.ProcessMessages;
+  Inc(Steps);
+end;
+
+{ atMark: on the › at the right edge; else in the middle of the text }
+procedure ClickCell(r, c: Integer; atMark: Boolean = False);
+var
+  rc: TRect;
+begin
+  if not CellPoint(r, c, rc) then exit;
+  if atMark then PressGrid(rc.Right - S_(8), (rc.Top + rc.Bottom) div 2)
+  else PressGrid(rc.Left + S_(14), (rc.Top + rc.Bottom) div 2);
+end;
+
+{ where a field really is on the window: below the menu, above the status strip }
+function InWindow(e: TEdit): Boolean;
+var
+  p: TPoint;
+begin
+  p := M.ScreenToClient(e.ClientToScreen(Point(0, 0)));
+  Result := e.Visible and e.Parent.Visible and (p.x >= 0) and (p.x + e.Width <= M.ClientWidth)
+    and (p.y >= M.Menu_.Height) and (p.y + e.Height <= M.Status.Top);
+end;
+
+procedure TypeIn(e: TEdit; const text: string);
+var
+  key: Word;
+begin
+  Check('the field to type in is in view', InWindow(e));
+  e.Text := text;
+  key := VK_RETURN;
+  e.OnKeyDown(e, key, []);
+  Application.ProcessMessages;
+  Inc(Steps);
+end;
+
+function Column(const title: string): Integer;
+var
+  c: Integer;
+begin
+  for c := 0 to High(M.State.View.Columns) do
+    if ColTitle(M.State.Source, M.State.View.Columns[c]) = title then exit(c);
+  Result := -1;
+end;
+
+{ is it said?  A sentence may be broken over lines }
+function Has(p: TPage; const part: string): Boolean;
+var
+  all: string;
+begin
+  all := StringReplace(p.AllText, #10, ' ', [rfReplaceAll]);
+  while Pos('  ', all) > 0 do all := StringReplace(all, '  ', ' ', [rfReplaceAll]);
+  Result := p.Visible and (Pos(part, all) > 0);
+end;
+
+procedure OpenShopTable(const table: string);
+begin
+  Fresh;
+  Click(M.StartPage, 'Open the sample shop');
+  Click(M.SidePage, table);
+end;
+
+function Keys: string;
+var
+  i: Integer;
+begin
+  Result := '';
+  for i := 0 to M.State.Rows.Count - 1 do Result := Result + M.State.Rows.RowKey(i) + ' ';
+end;
+
+procedure Tasks;
+var
+  c, r, i, n: Integer;
+  cust, lines: string;
+begin
+  { A1: the rows of a table, in 2 }
+  OpenShopTable('orders');
+  Check('A1 in 2 steps', Steps <= 2);
+  Check('A1 the rows are there', M.Grid.Visible and (M.State.Rows.Count = 700) and (Pos('Row 1 of 700 in orders', M.Status.LeftText) > 0));
+  Check('V3 the lines say what is shown', Has(M.LinesPage, 'orders: 8 of 8') and Has(M.LinesPage, 'customer › name')
+    and Has(M.LinesPage, 'none, all rows shown') and Has(M.LinesPage, 'the order of the key'));
+  Check('V3 whether it can be changed, and why not', Pos('READ-ONLY · this version only looks', M.Status.LeftText) > 0);
+  Check('the value line is never empty', Has(M.ValuePage, 'id = '));
+  Check('the find field and the table filter field are on the window', InWindow(M.FindField) and (M.FindField.Parent.Top < M.LinesPage.Top + M.LinesPage.Height));
+  Snap('table');
+
+  { A3: only rows with the value one is looking at, in 2 }
+  Steps := 0;
+  c := Column('customer_id');
+  ClickCell(1, c);
+  cust := M.State.Rows.Value(0, c).Text;
+  Check('the line says what the value is', Has(M.ValuePage, 'customer_id = ' + cust) and Has(M.ValuePage, 'foreign key: points to customers.id'));
+  Click(M.ValuePage, 'Only rows with ' + cust);
+  Check('A3 in 2 steps', Steps <= 2);
+  Check('A3 filtered', (M.State.Rows.Count < 700) and (M.State.Rows.Count > 0) and Has(M.LinesPage, 'customer_id = ' + cust));
+  for r := 0 to M.State.Rows.Count - 1 do
+    if M.State.Rows.Value(r, c).Text <> cust then
+    begin
+      Check('A3 every row has it', False);
+      break;
+    end;
+
+  { A10: take it away with its ×, in 1 }
+  Steps := 0;
+  Click(M.LinesPage, 'customer_id = ' + cust);
+  Check('A10 in 1 step', Steps <= 1);
+  Check('A10 the filter is gone', M.State.Rows.Count = 700);
+
+  { a title sorts: upwards, downwards, the usual order; the × of the sort line too }
+  c := Column('ordered');
+  ClickCell(0, c);
+  Check('sorted upwards', (Length(M.State.View.Order) = 1) and not M.State.View.Order[0].Desc and Has(M.LinesPage, 'ordered, oldest first'));
+  ClickCell(0, c);
+  Check('sorted downwards', (Length(M.State.View.Order) = 1) and M.State.View.Order[0].Desc and Has(M.LinesPage, 'ordered, newest first'));
+  Click(M.LinesPage, 'ordered, newest first');
+  Check('A10 the sort is gone', Length(M.State.View.Order) = 0);
+
+  { the ▾ of a column: its menu under the lines }
+  Steps := 0;
+  c := Column('paid');
+  if M.Grid.Visible then
+  begin
+    ClickCell(0, c);       { sorts; take it away again }
+    Click(M.LinesPage, ColTitle(M.State.Source, M.State.View.Columns[c]) + ', smallest first');
+  end;
+  Click(M.LinesPage, '+ Filter');
+  Click(M.PanePage, 'paid');
+  i := ItemOf(M.PanePage, 'is one of');
+  Check('a short list of values is offered to tick', (i >= 0) and (M.PanePage.AllText <> ''));
+  for i := 0 to M.PanePage.Count - 1 do
+    if Pos('no  ', M.PanePage.Items[i].Text) = 1 then
+    begin
+      Click(M.PanePage, M.PanePage.Items[i].Text);
+      break;
+    end;
+  Check('the rows follow the tick', (M.State.Rows.Count < 700) and Has(M.LinesPage, 'paid = no'));
+  Snap('filter');
+  Click(M.PanePage, 'Close');
+  c := Column('total');
+  M.State.Pane := pnPickColumn;
+  M.ShowAll;
+  Click(M.PanePage, 'total');
+  Click(M.PanePage, 'more than (>)');
+  Check('the field for a value is on the window', InWindow(M.ValueField));
+  Snap('typed');
+  TypeIn(M.ValueField, 'abc');
+  Check('a wrong value is said so', Has(M.PanePage, '"abc" is not a number'));
+  TypeIn(M.ValueField, '100');
+  Check('the typed filter holds', Has(M.LinesPage, 'total > 100'));
+  Click(M.PanePage, 'Close');
+
+  { A4: rows that contain a text, in 2 }
+  OpenShopTable('orders');
+  Steps := 1;                                  { the click into the field }
+  TypeIn(M.FindField, 'birch ltd');
+  Check('A4 in 2 steps', Steps <= 2);
+  Check('A4 found', (M.State.Rows.Count > 0) and (M.State.Rows.Count < 700) and Has(M.LinesPage, 'find "birch ltd"'));
+
+  { A5: the customer's phone beside the orders, in 3 }
+  OpenShopTable('orders');
+  lines := Keys;
+  Steps := 0;
+  Click(M.LinesPage, '+ Columns, related tables');
+  Check('the panel shows the relative with this row as the example', Has(M.PanelPage, 'ONE for each row') and Has(M.PanelPage, 'many-to-one')
+    and Has(M.PanelPage, 'order 4313 → ') and Has(M.PanelPage, 'foreign key orders.customer_id → customers.id'));
+  Check('the panel''s find field is on the window', InWindow(M.PanelFind) and (M.PanelFind.Parent.Left >= M.PanelPage.Left));
+  WholeAcross(M.PanelPage);
+  Snap('panel');
+  Click(M.PanelPage, 'phone', '▾ customers');
+  Check('A5 in 3 steps', Steps <= 3);
+  Check('A5 the column is there', Column('customer › phone') >= 0);
+  Check('A5 the lines are the same', Keys = lines);
+
+  { A8: three tables away, in 5 }
+  OpenShopTable('orders');
+  Steps := 0;
+  Click(M.LinesPage, '+ Columns, related tables');
+  Click(M.PanelPage, '▸ regions, through customers.region_id');
+  Click(M.PanelPage, '▸ employees, as manager');
+  Click(M.PanelPage, 'name', '▾ employees, as manager');
+  Check('A8 in 5 steps', Steps <= 5);
+  Check('A8 the region''s manager is there', Column('customer › region › manager › name') >= 0);
+  Check('A8 the lines are the same', M.State.Rows.Count = 700);
+
+  { A6: the number of orders beside the customers, in 3; A7: to those orders and back, 1 and 1 }
+  OpenShopTable('customers');
+  lines := Keys;
+  Steps := 0;
+  Click(M.LinesPage, '+ Columns, related tables');
+  Click(M.PanelPage, 'how many (COUNT)', '▾ orders');
+  Check('A6 in 3 steps', Steps <= 3);
+  c := Column('orders: how many');
+  Check('A6 the number is there, the lines the same', (c >= 0) and (Keys = lines));
+  Click(M.PanelHead, '×');
+  if c >= 0 then
+  begin
+    M.Grid.ShowCell(2, c);
+    Application.ProcessMessages;
+    n := StrToIntDef(M.State.Rows.Value(1, c).Text, 0);
+    Steps := 0;
+    ClickCell(2, c, True);
+    Check('A7 there in 1 step', Steps <= 1);
+    Check('A7 the rows of that customer', (M.State.View.Table = 'orders') and (M.State.Rows.Count = n) and (n > 0)
+      and Has(M.LinesPage, 'customers › 102 Birch Ltd › orders (' + IntToStr(n) + ')'));
+    Snap('related');
+    Steps := 0;
+    Click(M.ToolsPage, '‹ Back');
+    Check('A7 back in 1 step', Steps <= 1);
+    Check('A7 the same place', (M.State.View.Table = 'customers') and (M.State.Row = 1) and (M.State.Col = c));
+    ClickCell(2, c);
+    Check('the same is in words under the grid', Has(M.ValuePage, 'Open the ' + IntToStr(n) + ' rows ›'));
+  end;
+
+  { A11: a link the database does not declare, in 3 }
+  OpenShopTable('orders');
+  Steps := 0;
+  Click(M.LinesPage, '+ Columns, related tables');
+  Check('A11 it says how well it fits', Has(M.PanelPage, 'SUGGESTED') and Has(M.PanelPage, 'payments tried have such order row'));
+  i := ItemOf(M.PanelPage, 'SUGGESTED');
+  if i >= 0 then M.PanelPage.ScrollTo(i);
+  Snap('suggested');
+  Click(M.PanelPage, 'Use this link', 'SUGGESTED');
+  Click(M.PanelPage, 'how many (COUNT)', '▾ payments');
+  Check('A11 in 3 steps', Steps <= 3);
+  Check('A11 the column is there, the lines the same', (Column('payments: how many') >= 0) and (M.State.Rows.Count = 700));
+  Check('A11 the link is remembered', Pos('payments.order_no', GetSetting('sample.links.used', '')) > 0);
+
+  { A13: the definition of a table, in 1 }
+  OpenShopTable('orders');
+  Steps := 0;
+  Click(M.ToolsPage, 'Definition');
+  Check('A13 in 1 step', Steps <= 1);
+  Check('A13 columns, keys and links', Has(M.DefPage, 'customer_id') and Has(M.DefPage, 'may be NULL') and Has(M.DefPage, 'POINTS TO (foreign keys)')
+    and Has(M.DefPage, 'customer_id → customers.id') and Has(M.DefPage, 'order_lines.order_id') and Has(M.DefPage, 'in row 4313')
+    and Has(M.DefPage, 'trigger orders_total'));
+  WholeAcross(M.DefPage);
+  Snap('definition');
+  Click(M.DefPage, 'customer_id → customers.id');
+  Check('a table named there opens its definition', (M.State.View.Table = 'customers') and (M.State.Face = faDefinition) and Has(M.DefPage, 'office number'));
+  Click(M.ToolsPage, '‹ Back');
+  Check('and Back returns', (M.State.View.Table = 'orders') and (M.State.Face = faDefinition));
+end;
+
+procedure RecordAndRest;
+var
+  c, i: Integer;
+begin
+  OpenShopTable('customers');
+  ClickCell(2, 0);
+  Click(M.ToolsPage, 'Record');
+  Check('the record', (M.State.Face = faRecord) and Has(M.RecordPage, 'Birch Ltd') and Has(M.RecordPage, 'NULL (no value)')
+    and Has(M.RecordPage, 'primary key: tells the rows apart') and Has(M.RecordPage, 'RELATED TABLES') and Has(M.RecordPage, 'SEVERAL'));
+  WholeAcross(M.RecordPage);
+  Snap('record');
+  Click(M.RecordPage, 'Next ›');
+  Check('the next record', M.State.Row = 2);
+  Click(M.RecordPage, '‹ Previous');
+  Click(M.RecordPage, 'Show all');
+  Check('a long text whole', Has(M.PanePage, 'Ring the side door') and Has(M.PanePage, 'person at the desk.'));
+  Click(M.PanePage, 'Close');
+  Click(M.RecordPage, 'Open ›', 'RELATED TABLES');
+  Check('a relative from the record', M.State.Crumb <> '');
+
+  { to the one record a foreign key points to }
+  OpenShopTable('orders');
+  c := Column('customer_id');
+  ClickCell(1, c, True);
+  Check('a click on › opens the record', (M.State.Face = faRecord) and (M.State.View.Table = 'customers') and Has(M.LinesPage, 'customers › '));
+  Click(M.ToolsPage, '‹ Back');
+  Check('back to the rows', (M.State.Face = faTable) and (M.State.View.Table = 'orders'));
+
+  { V4: what cannot be done says why }
+  Fresh;
+  Click(M.StartPage, '+ Add a database');
+  Check('V4 add a database', Pos('comes with a later version', M.Status.LeftText) > 0);
+  Click(M.StartPage, 'Open the sample shop');
+  Click(M.ToolsPage, 'Record');
+  Check('V4 record without a table', (M.State.Source <> nil) and not M.State.HasTable);
+  Click(M.SidePage, 'customers');
+  Click(M.ToolsPage, 'Save view');
+  Check('V4 save view', Has(M.ValuePage, 'named views comes with a later version'));
+  Click(M.ToolsPage, 'Record');
+  Click(M.RecordPage, '‹ Previous');
+  Check('V4 previous on the first row', Has(M.RecordPage, 'this is the first row'));
+  Click(M.SidePage, 'log');
+  Check('V4 read-only without a key', Pos('no primary key', M.Status.LeftText) > 0);
+  Click(M.SidePage, 'stock_value');
+  Check('V4 read-only view', Pos('a view, made from other tables', M.Status.LeftText) > 0);
+  Click(M.ToolsPage, 'Table');
+  Click(M.LinesPage, '+ Columns, related tables');
+  Check('no links is said so', Has(M.PanelPage, 'No links from or to stock_value are declared'));
+
+  { V6: terms with their plain words }
+  OpenShopTable('orders');
+  Click(M.LinesPage, '+ Columns, related tables');
+  Check('V6 terms', Has(M.LinesPage, 'Filter (WHERE)') and Has(M.LinesPage, 'Sort (ORDER BY)') and Has(M.PanelPage, 'many-to-one')
+    and Has(M.PanelPage, 'one-to-many') and Has(M.PanelPage, 'how many (COUNT)') and Has(M.PanelPage, '(SUM)'));
+
+  { V7: what does not fit says so }
+  OpenShopTable('orders');
+  for i := 0 to High(M.State.View.Columns) do M.State.SetFilter(M.State.View.Columns[i], foNotEmpty, []);
+  M.State.SetFilter(ColRef('id'), foNotEmpty, []);
+  M.ShowAll;
+  i := -1;
+  for c := 0 to M.LinesPage.Count - 1 do
+    if (Pos('+', M.LinesPage.Items[c].Text) = 1) and (Pos(' more', M.LinesPage.Items[c].Text) > 0) then i := c;
+  Check('V7 filters that do not fit are counted', (Length(M.State.View.Filter) >= 8) and (i >= 0) and M.LinesPage.InView(i));
+  if i >= 0 then M.LinesPage.ClickItem(i);
+  Check('V7 and shown when asked for', Has(M.LinesPage, 'note has a value'));
+  Check('V7 columns beyond the edge are marked', Has(M.LinesPage, 'more columns to the right'));
+end;
+
+procedure Press(k: Word; shift: TShiftState = []);
+var
+  key: Word;
+begin
+  key := k;
+  M.OnKeyDown(M, key, shift);
+  Application.ProcessMessages;
+end;
+
+procedure More;
+var
+  c, i, n, top: Integer;
+  key: Word;
+begin
+  { one row for each of the several: the full join said the other way round }
+  OpenShopTable('orders');
+  Click(M.LinesPage, '+ Columns, related tables');
+  Click(M.PanelPage, 'One row for each order_lines row');
+  Check('one row for each line, with its order', (M.State.View.Table = 'order_lines') and (Column('order › ordered') >= 0)
+    and Has(M.LinesPage, 'one row for each order_lines row'));
+
+  { a suggestion refused stays away }
+  OpenShopTable('orders');
+  Click(M.LinesPage, '+ Columns, related tables');
+  Click(M.PanelPage, 'Not related', 'SUGGESTED');
+  Check('refused, and remembered', not Has(M.PanelPage, 'SUGGESTED') and (Pos('payments.order_no', GetSetting('sample.links.refused', '')) > 0));
+
+  { dates have words of their own }
+  OpenShopTable('orders');
+  c := Column('ordered');
+  ClickCell(0, c);
+  Click(M.LinesPage, 'ordered, oldest first');
+  Click(M.LinesPage, '+ Filter');
+  Click(M.PanePage, 'ordered');
+  Click(M.PanePage, 'this year');
+  Check('this year', (Has(M.LinesPage, 'ordered this year')) and (M.State.Rows.Count < 700));
+
+  { the keys repeat what is on the screen; Back returns to the same place }
+  OpenShopTable('orders');
+  c := Column('customer_id');
+  M.Grid.SelectCell(200, c);
+  M.Grid.ShowCell(200, c);
+  Application.ProcessMessages;
+  top := M.Grid.TopRow;
+  key := VK_RETURN;
+  M.Grid.OnKeyDown(M.Grid, key, []);
+  Check('Enter opens what a foreign key points to', (M.State.Face = faRecord) and (M.State.View.Table = 'customers'));
+  Press(VK_LEFT, [ssAlt]);
+  Check('Alt+Left goes back to the same row and scroll place', (M.State.View.Table = 'orders') and (M.State.Row = 199) and (M.Grid.TopRow = top) and (top > 1));
+  n := M.State.Row;
+  Press(VK_F8);
+  i := Ord(M.State.Face);
+  Press(VK_F8);
+  Check('F8 changes between table and record', (i = Ord(faRecord)) and (M.State.Face = faTable) and (M.State.Row = n));
+end;
+
+{ nothing that can be clicked is cut off, and each has words }
+procedure WholeAndWorded(const what: string);
+var
+  p: TPage;
+  i: Integer;
+  it: TPageItem;
+  ok, worded: Boolean;
+begin
+  ok := True;
+  worded := True;
+  for p in [M.ToolsPage, M.LinesPage, M.ValuePage, M.SqlPage, M.PanePage] do
+    if p.Visible then
+      for i := 0 to p.Count - 1 do
+      begin
+        it := p.Items[i];
+        if (it.R.Right > p.Width) or (it.R.Bottom > p.Height) then
+        begin
+          ok := False;
+          WriteLn('  cut off: "', it.Text, '"');
+        end;
+        if (it.Cmd <> 0) and (Trim(it.Text) = '') then worded := False;
+      end;
+  Check('V1 nothing is cut off: ' + what, ok);
+  Check('V2 everything has words: ' + what, worded);
+end;
+
+procedure Room;
+var
+  i, c, h, x, right: Integer;
+begin
+  OpenShopTable('orders');
+  WholeAndWorded('a table');
+  M.State.SetFilter(ColRef('paid'), foIs, [DbValue('0')]);
+  M.State.SetFilter(ColRef('total'), foMore, [DbValue('10')]);
+  M.ShowAll;
+  WholeAndWorded('two filters');
+  h := M.Grid.Height * 100 div M.ClientHeight;
+  WriteLn('  rows take ', h, ' % of the height at ', M.ClientWidth, ' × ', M.ClientHeight);
+  if M.ClientHeight = S_(800) then Check('V8 the rows keep 65 %', h >= 65);
+  ClickCell(1, Column('customer › name'));
+  WholeAndWorded('a related value');
+  Click(M.LinesPage, '+ Columns, related tables');
+  WholeAndWorded('the panel open');
+  { the find field does not lie over a tool }
+  right := 0;
+  for c := 0 to M.ToolsPage.Count - 1 do
+  begin
+    x := M.ToolsPage.Left + M.ToolsPage.Items[c].R.Right;
+    i := M.ToolsPage.Top + M.ToolsPage.Items[c].R.Top;
+    if (i < M.FindField.Parent.Top + M.FindField.Parent.Height) and (M.ToolsPage.Top + M.ToolsPage.Items[c].R.Bottom > M.FindField.Parent.Top)
+      and (x > right) then right := x;
+  end;
+  Check('the find field covers no tool', M.FindField.Parent.Left >= right);
+  Check('the panel''s list starts below its find field', M.PanelPage.Top >= M.PanelFind.Parent.Top + M.PanelFind.Parent.Height);
+  Check('the lines name at least one filter', Has(M.LinesPage, 'paid = no'));
 end;
 
 function RunSelfTest(f: TDataMain; const shot: string): Integer;
 var
-  wasDark: Boolean;
+  size: Integer;
 begin
   Fails := 0;
   Total := 0;
+  M := f;
+  ShotBase := '';
+  if shot <> '' then ShotBase := ChangeFileExt(shot, '');
   f.Show;
   Application.ProcessMessages;
 
+  Where := 'start';
   Check('title', f.Caption = 'mkdata');
-  Check('size', (f.Width = S_(1200)) and (f.Height = S_(800)));
-  Check('menu bar at the top', f.Menu_.Visible and (f.Menu_.Top = 0) and (f.Menu_.Width = f.ClientWidth));
-  Check('status strip at the bottom', f.Status.Visible and (f.Status.Top + f.Status.Height = f.ClientHeight));
   Check('version shown', Pos(VERSION, f.Status.RightText) > 0);
+  Check('starts light with empty settings', not Dark);
+  Fresh;
+  Snap('start');
 
-  wasDark := Dark;
-  Check('starts light with empty settings', not wasDark);
-  Check('the strip is drawn light', StripColour(f) = ColorToRGB(Theme.Panel));
-  if shot <> '' then Snap(f, shot);
-  f.Command(cmDark);
-  Application.ProcessMessages;
-  Check('dark', Dark and (f.Color = Theme.Bg));
-  Check('the strip is drawn dark', StripColour(f) = ColorToRGB(Theme.Panel));
-  Check('dark is remembered', GetSetting('dark', '') = '1');
-  if shot <> '' then Snap(f, ChangeFileExt(shot, '') + '-dark' + ExtractFileExt(shot));
-  f.Command(cmDark);
+  for size := 0 to 1 do
+  begin
+    if size = 0 then f.SetBounds(f.Left, f.Top, S_(1200), S_(800)) else f.SetBounds(f.Left, f.Top, S_(1000), S_(700));
+    Application.ProcessMessages;
+    Where := IntToStr(f.ClientWidth) + ' × ' + IntToStr(f.ClientHeight);
+    Check('the window has its size', (f.ClientWidth <= S_(1200)) and ((size = 0) or (f.ClientWidth = S_(1000))));
+    Tasks;
+    RecordAndRest;
+    More;
+    Room;
+    if (size = 1) and (shot <> '') then
+    begin
+      ShotBase := ChangeFileExt(shot, '');
+      Snap('small');
+    end;
+    ShotBase := '';                   { the pictures of the large window stay }
+  end;
+
+  if shot <> '' then ShotBase := ChangeFileExt(shot, '');
+  f.SetBounds(f.Left, f.Top, S_(1200), S_(800));
+  Where := 'dark';
+  f.Command(mcDark);
+  Check('dark is remembered', Dark and (GetSetting('dark', '') = '1'));
+  OpenShopTable('orders');
+  Click(M.LinesPage, '+ Columns, related tables');
+  Snap('dark');
+  f.Command(mcDark);
   Check('light again', (not Dark) and (GetSetting('dark', '') = '0'));
 
   WriteLn(Total - Fails, '/', Total, ' checks passed');

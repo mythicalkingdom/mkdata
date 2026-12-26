@@ -10,11 +10,11 @@ MKGUI ?= mkgui
 
 gui:
 	mkdir -p build
-	lazbuild --ws=gtk2 --opt="-Fu$(abspath $(MKGUI))/src -Fi$(abspath $(MKGUI))/src" gui/mkdata.lpi
+	lazbuild --ws=gtk2 --opt="-Fu$(abspath $(MKGUI))/src -Fi$(abspath $(MKGUI))/src -Fu$(abspath src) -Fi$(abspath src)" gui/mkdata.lpi
 
 test: gui
 	@set -e; for t in $(wildcard tests/*_test.pas); do n=$$(basename $$t .pas); mkdir -p build/tests; \
-	  fpc -v0 -l- -FEbuild/tests -FUbuild/tests -Fusrc $$t; build/tests/$$n; done
+	  fpc -v0 -l- -gl -FEbuild/tests -FUbuild/tests -Fusrc -Fisrc $$t; build/tests/$$n; done
 	python3 -I tests/slowline_test.py
 	tests/testdb_test.sh
 	xvfb-run -a -s "-screen 0 1400x900x24" ./build/mkdata --selftest

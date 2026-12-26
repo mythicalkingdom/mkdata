@@ -1,0 +1,579 @@
+unit uState;
+{$mode objfpc}{$H+}
+{ What is on the screen, and every step from there: the view, going to a record and to relatives, filters, sort, columns,
+  and Back.  No LCL: the window only draws this and reports clicks. }
+
+interface
+
+uses
+  Classes, SysUtils, Math, DateUtils, uDataSource, uViews;
+
+type
+  TFace = (faTable, faRecord, faDefinition);
+  TPaneKind = (pnNone, pnPickColumn, pnColumnMenu, pnFilter, pnText);
+
+  { what Back returns to }
+  TPlace = record
+    Face: TFace;
+    View: TView;
+    Crumb: string;
+    Row, Col: Integer;
+    TopRow, LeftCol: Integer;
+  end;
+
+  TAppState = class
+  private
+    FHistory: array of TPlace;
+    procedure Refresh_;
+    function Here: TPlace;
+  public
+    Source: TDataSource;                 { nil: the start screen }
+    HasTable: Boolean;
+    Face: TFace;
+    View: TView;
+    Rows: TRowset;
+    Crumb: string;                       { the way here: "customers › 102 Birch Ltd › orders (12)" }
+    Row, Col: Integer;                   { the cell or record one is on; Row from 0 }
+    PanelOpen, LinesAll, SqlTall: Boolean;
+    TopRow, LeftCol: Integer;            { how far the grid is scrolled: the window keeps them up to date }
+    MoreRight: Boolean;                  { columns lie beyond the window's edge }
+    Pane: TPaneKind;
+    PaneRef: TColRef;                    { the column the pane is about }
+    PaneOp: TFilterOp;
+    PaneText: string;                    { a long value shown whole }
+    Why: string;                         { why the last thing asked for is not possible }
+    Expanded, Shut, AllColumns: TStringList;   { nodes of the column panel, by path }
+    Suggested: TLinks;                   { offered, not yet used or refused }
+    Refused: TStringList;
+    constructor Create;
+    destructor Destroy; override;
+    procedure Open(src: TDataSource);    { takes it over }
+    procedure CloseSource;
+    function CanBack: Boolean;
+    procedure Push;                      { before anything that changes what is looked at }
+    procedure Back;
+    procedure OpenTable(const table: string);
+    procedure ShowFace(f: TFace);
+    procedure ShowDefinition(const table: string);
+    procedure SetRow(r: Integer);
+
+    function RowName(const table: string; const source_: TRowset; r: Integer): string;   { "102 Birch Ltd" }
+    function LinkAt(const ref: TColRef; out link: TLink): Boolean;    { the link a column of the table itself is the start of }
+    { the one record a foreign key in row r points to }
+    function FindTarget(const link: TLink; r: Integer; out key, name: string): Boolean;
+    procedure OpenRecordAt(const link: TLink; r: Integer);
+    procedure OpenRelated(r: Integer; const path: TLinkPath);
+    procedure OneRowFor(const path: TLinkPath);
+
+    procedure ToggleRef(const ref: TColRef);
+    procedure CycleSort(const ref: TColRef);
+    procedure SortBy(const ref: TColRef; desc: Boolean);
+    procedure RemoveSort(i: Integer);
+    procedure RemoveFilter(i: Integer);
+    function FilterOn(const ref: TColRef): Integer;
+    { one filter for each column; values empty (where values are needed) takes it away }
+    procedure SetFilter(const ref: TColRef; op: TFilterOp; const values: array of TDbValue; const words: string = '');
+    procedure ToggleValue(const ref: TColRef; const v: TDbValue);
+    function CheckText(const ref: TColRef; const text: string; out v: TDbValue): Boolean;    { False: Why says what is wrong }
+    procedure DateWords(const ref: TColRef; const words: string);
+    procedure FindText(const text: string);
+
+    procedure UseSuggestion(i: Integer);
+    procedure RefuseSuggestion(i: Integer);
+    procedure LoadLinkChoices(const used, notRelated: string);
+    function UsedLinkKeys: string;
+    function WhyReadOnly: string;
+  end;
+
+implementation
+
+constructor TAppState.Create;
+begin
+  Expanded := TStringList.Create;
+  Shut := TStringList.Create;
+  AllColumns := TStringList.Create;
+  Refused := TStringList.Create;
+end;
+
+destructor TAppState.Destroy;
+begin
+  CloseSource;
+  Expanded.Free;
+  Shut.Free;
+  AllColumns.Free;
+  Refused.Free;
+  inherited Destroy;
+end;
+
+procedure TAppState.CloseSource;
+begin
+  FreeAndNil(Rows);
+  FreeAndNil(Source);
+  HasTable := False;
+  FHistory := nil;
+  Suggested := nil;
+  Crumb := '';
+  Face := faTable;
+  PanelOpen := False;
+  Pane := pnNone;
+end;
+
+procedure TAppState.Open(src: TDataSource);
+begin
+  CloseSource;
+  Source := src;
+  Suggested := SuggestLinks(src);
+end;
+
+procedure TAppState.Refresh_;
+begin
+  FreeAndNil(Rows);
+  if not HasTable then exit;
+  Rows := Source.Rows(View);
+  Row := EnsureRange(Row, 0, Max(0, Rows.Count - 1));
+  Col := EnsureRange(Col, 0, Max(0, High(View.Columns)));
+end;
+
+function TAppState.Here: TPlace;
+begin
+  Result.Face := Face;
+  Result.View := CopyView(View);
+  Result.Crumb := Crumb;
+  Result.Row := Row;
+  Result.Col := Col;
+  Result.TopRow := TopRow;
+  Result.LeftCol := LeftCol;
+end;
+
+function TAppState.CanBack: Boolean;
+begin
+  Result := Length(FHistory) > 0;
+end;
+
+procedure TAppState.Push;
+begin
+  Why := '';
+  if not HasTable then exit;
+  if Length(FHistory) >= 100 then Delete(FHistory, 0, 1);
+  Insert(Here, FHistory, Length(FHistory));
+end;
+
+procedure TAppState.Back;
+var
+  p: TPlace;
+begin
+  Why := '';
+  if not CanBack then
+  begin
+    Why := 'Back: this is where you started';
+    exit;
+  end;
+  p := FHistory[High(FHistory)];
+  SetLength(FHistory, High(FHistory));
+  Face := p.Face;
+  View := p.View;
+  Crumb := p.Crumb;
+  Row := p.Row;
+  Col := p.Col;
+  TopRow := p.TopRow;
+  LeftCol := p.LeftCol;
+  Pane := pnNone;
+  Refresh_;
+end;
+
+procedure TAppState.OpenTable(const table: string);
+begin
+  Push;
+  HasTable := True;
+  if Face = faRecord then Face := faTable;
+  View := DefaultView(Source, table);
+  Crumb := '';
+  Row := 0;
+  Col := 0;
+  TopRow := 0;
+  LeftCol := 0;
+  Pane := pnNone;
+  Refresh_;
+end;
+
+procedure TAppState.ShowFace(f: TFace);
+begin
+  if (f = Face) or not HasTable then exit;
+  if (f = faRecord) and (Rows.Count = 0) then
+  begin
+    Why := 'Record: there is no row to show';
+    exit;
+  end;
+  Push;
+  Face := f;
+  Pane := pnNone;
+end;
+
+procedure TAppState.ShowDefinition(const table: string);
+begin
+  if table <> View.Table then OpenTable(table) else Push;
+  Face := faDefinition;
+end;
+
+procedure TAppState.SetRow(r: Integer);
+begin
+  Why := '';
+  if r < 0 then Why := 'Previous: this is the first row'
+  else if r >= Rows.Count then Why := 'Next: this is the last row'
+  else Row := r;
+end;
+
+function TAppState.RowName(const table: string; const source_: TRowset; r: Integer): string;
+var
+  t: TTableInfo;
+  v: TDbValue;
+begin
+  t := Source.Info(table);
+  Result := '';
+  if Length(t.Key) > 0 then Result := source_.ValueOf(r, ColRef(t.Columns[t.Key[0]].Name)).Text;
+  if (t.NameColumn >= 0) and ((Length(t.Key) = 0) or (t.NameColumn <> t.Key[0])) then
+  begin
+    v := source_.ValueOf(r, ColRef(t.Columns[t.NameColumn].Name));
+    if v.State <> dsNull then Result := Trim(Result + ' ' + v.Text);
+  end;
+end;
+
+function TAppState.LinkAt(const ref: TColRef; out link: TLink): Boolean;
+var
+  l: TLink;
+begin
+  if Length(ref.Path) = 0 then
+    for l in Source.Links do
+      if (l.FromTable = View.Table) and (l.FromCol = ref.Column) and l.ToUnique then
+      begin
+        link := l;
+        exit(True);
+      end;
+  link := Default(TLink);
+  Result := False;
+end;
+
+function TAppState.FindTarget(const link: TLink; r: Integer; out key, name: string): Boolean;
+var
+  v: TDbValue;
+  w: TView;
+  target: TRowset;
+  f: TFilterItem;
+begin
+  key := '';
+  name := '';
+  v := Rows.ValueOf(r, ColRef(link.FromCol));
+  if v.State = dsNull then exit(False);
+  w := Default(TView);
+  w.Table := link.ToTable;
+  f := Default(TFilterItem);
+  f.Ref := ColRef(link.ToCol);
+  f.Op := foIs;
+  f.Values := [v];
+  w.Filter := [f];
+  target := Source.Rows(w);
+  try
+    Result := target.Count > 0;
+    if Result then
+    begin
+      key := target.RowKey(0);
+      name := RowName(link.ToTable, target, 0);
+    end;
+  finally
+    target.Free;
+  end;
+end;
+
+procedure TAppState.OpenRecordAt(const link: TLink; r: Integer);
+var
+  key, name: string;
+begin
+  if not FindTarget(link, r, key, name) then
+  begin
+    Why := 'There is no such row in ' + link.ToTable;
+    exit;
+  end;
+  Push;
+  View := DefaultView(Source, link.ToTable);
+  Crumb := link.ToTable + ' › ' + name;
+  Face := faRecord;
+  Pane := pnNone;
+  Col := 0;
+  Row := 0;
+  Refresh_;
+  Row := Max(0, Rows.FindRow(key));
+end;
+
+procedure TAppState.OpenRelated(r: Integer; const path: TLinkPath);
+var
+  from, name, key, table: string;
+begin
+  from := View.Table;
+  name := RowName(from, Rows, r);
+  key := Rows.RowKey(r);
+  table := PathTable(Source, from, path);
+  Push;
+  View := DefaultView(Source, table);
+  View.FromTable := from;
+  View.FromKey := key;
+  View.FromPath := path;
+  Face := faTable;
+  Pane := pnNone;
+  PanelOpen := False;
+  Row := 0;
+  Col := 0;
+  Refresh_;
+  Crumb := from + ' › ' + name + ' › ' + table + ' (' + IntToStr(Rows.TotalCount) + ')';
+end;
+
+procedure TAppState.OneRowFor(const path: TLinkPath);
+var
+  table, parent: string;
+  l: TLink;
+  up: TLinkPath;
+  t: TTableInfo;
+  i, n: Integer;
+  ref: TColRef;
+begin
+  if (Length(path) <> 1) or not Source.FindLink(path[0].Link, l) then exit;
+  parent := View.Table;
+  table := PathTable(Source, parent, path);
+  Push;
+  View := DefaultView(Source, table);
+  { the line's parent comes along: its first columns }
+  up := AddStep(nil, l, True);
+  t := Source.Info(parent);
+  n := 0;
+  for i := 0 to High(t.Columns) do
+  begin
+    ref := PathRef(up, t.Columns[i].Name);
+    if (n < 3) and (FindColumn(View, ref) < 0) and ((Length(t.Key) = 0) or (t.Key[0] <> i)) then
+    begin
+      ToggleColumn(Source, View, ref);
+      Inc(n);
+    end;
+  end;
+  Crumb := 'one row for each ' + table + ' row';
+  Face := faTable;
+  PanelOpen := False;
+  Row := 0;
+  Col := 0;
+  Refresh_;
+end;
+
+procedure TAppState.ToggleRef(const ref: TColRef);
+begin
+  if (FindColumn(View, ref) >= 0) and (Length(View.Columns) = 1) then
+  begin
+    Why := 'The last column stays: a table without columns shows nothing';
+    exit;
+  end;
+  Push;
+  ToggleColumn(Source, View, ref);
+  Refresh_;
+end;
+
+procedure TAppState.SortBy(const ref: TColRef; desc: Boolean);
+begin
+  Push;
+  SetLength(View.Order, 1);
+  View.Order[0].Ref := ref;
+  View.Order[0].Desc := desc;
+  Refresh_;
+end;
+
+procedure TAppState.CycleSort(const ref: TColRef);
+begin
+  if (Length(View.Order) = 1) and SameRef(View.Order[0].Ref, ref) then
+  begin
+    if not View.Order[0].Desc then SortBy(ref, True) else RemoveSort(0);
+  end
+  else SortBy(ref, False);
+end;
+
+procedure TAppState.RemoveSort(i: Integer);
+begin
+  Push;
+  Delete(View.Order, i, 1);
+  Refresh_;
+end;
+
+procedure TAppState.RemoveFilter(i: Integer);
+begin
+  Push;
+  if i < 0 then View.AnyText := '' else Delete(View.Filter, i, 1);
+  Pane := pnNone;
+  Refresh_;
+end;
+
+function TAppState.FilterOn(const ref: TColRef): Integer;
+var
+  i: Integer;
+begin
+  for i := 0 to High(View.Filter) do
+    if SameRef(View.Filter[i].Ref, ref) then exit(i);
+  Result := -1;
+end;
+
+procedure TAppState.SetFilter(const ref: TColRef; op: TFilterOp; const values: array of TDbValue; const words: string);
+var
+  f: TFilterItem;
+  i, k: Integer;
+  drop: Boolean;
+begin
+  drop := (Length(values) = 0) and not (op in [foEmpty, foNotEmpty]);
+  i := FilterOn(ref);
+  if drop and (i < 0) then exit;
+  Push;
+  if drop then Delete(View.Filter, i, 1)
+  else
+  begin
+    f := Default(TFilterItem);
+    f.Ref := ref;
+    f.Op := op;
+    f.Words := words;
+    SetLength(f.Values, Length(values));
+    for k := 0 to High(values) do f.Values[k] := values[k];
+    if i < 0 then Insert(f, View.Filter, Length(View.Filter)) else View.Filter[i] := f;
+  end;
+  Row := 0;
+  Refresh_;
+end;
+
+procedure TAppState.ToggleValue(const ref: TColRef; const v: TDbValue);
+var
+  list: array of TDbValue;
+  i, k: Integer;
+  found: Boolean;
+begin
+  list := nil;
+  found := False;
+  i := FilterOn(ref);
+  if (i >= 0) and (View.Filter[i].Op in [foOneOf, foIs]) then
+    for k := 0 to High(View.Filter[i].Values) do
+      if (View.Filter[i].Values[k].State = v.State) and (View.Filter[i].Values[k].Text = v.Text) then found := True
+      else Insert(View.Filter[i].Values[k], list, Length(list));
+  if not found then Insert(v, list, Length(list));
+  SetFilter(ref, foOneOf, list);
+end;
+
+function TAppState.CheckText(const ref: TColRef; const text: string; out v: TDbValue): Boolean;
+var
+  s: string;
+  x: Double;
+  d: TDateTime;
+  fs: TFormatSettings;
+begin
+  s := Trim(text);
+  v := DbValue(s);
+  fs := DefaultFormatSettings;
+  fs.DecimalSeparator := '.';
+  Why := '';
+  case RefKind(Source, View.Table, ref) of
+    dkInteger, dkDecimal:
+      if not TryStrToFloat(s, x, fs) then Why := '"' + s + '" is not a number';
+    dkDate:
+      if (Length(s) <> 10) or not TryISOStrToDate(s, d) then Why := '"' + s + '" is not a date; write it as 2026-12-31';
+    dkBool:
+      if SameText(s, 'yes') or (s = '1') then v := DbValue('1')
+      else if SameText(s, 'no') or (s = '0') then v := DbValue('0')
+      else Why := 'Write yes or no';
+  else
+    v := DbValue(text);
+  end;
+  Result := Why = '';
+end;
+
+procedure TAppState.DateWords(const ref: TColRef; const words: string);
+var
+  a, b: TDateTime;
+
+  function D(x: TDateTime): TDbValue;
+  begin
+    Result := DbValue(FormatDateTime('yyyy"-"mm"-"dd', x));
+  end;
+
+begin
+  case words of
+    'today': begin a := Date; b := Date; end;
+    'this week': begin a := StartOfTheWeek(Date); b := a + 6; end;
+    'this month': begin a := StartOfTheMonth(Date); b := EndOfTheMonth(Date); end;
+  else
+    a := StartOfTheYear(Date);
+    b := EndOfTheYear(Date);
+  end;
+  SetFilter(ref, foBetween, [D(a), D(b)], words);
+end;
+
+procedure TAppState.FindText(const text: string);
+begin
+  if text = View.AnyText then exit;
+  Push;
+  View.AnyText := text;
+  Row := 0;
+  Refresh_;
+end;
+
+procedure TAppState.UseSuggestion(i: Integer);
+var
+  l: TLink;
+begin
+  l := Suggested[i];
+  Source.UseLink(l);
+  Delete(Suggested, i, 1);
+  Why := '';
+end;
+
+procedure TAppState.RefuseSuggestion(i: Integer);
+begin
+  Refused.Add(LinkKey(Suggested[i]));
+  Delete(Suggested, i, 1);
+  Why := '';
+end;
+
+procedure TAppState.LoadLinkChoices(const used, notRelated: string);
+var
+  i: Integer;
+  u: TStringList;
+begin
+  u := TStringList.Create;
+  try
+    u.Delimiter := ';';
+    u.StrictDelimiter := True;
+    u.DelimitedText := used;
+    Refused.Delimiter := ';';
+    Refused.StrictDelimiter := True;
+    Refused.DelimitedText := notRelated;
+    for i := High(Suggested) downto 0 do
+      if u.IndexOf(LinkKey(Suggested[i])) >= 0 then UseSuggestion(i)
+      else if Refused.IndexOf(LinkKey(Suggested[i])) >= 0 then Delete(Suggested, i, 1);
+  finally
+    u.Free;
+  end;
+end;
+
+function TAppState.UsedLinkKeys: string;
+var
+  l: TLink;
+begin
+  Result := '';
+  for l in Source.Links do
+    if l.Origin = loSuggested then
+    begin
+      if Result <> '' then Result := Result + ';';
+      Result := Result + LinkKey(l);
+    end;
+end;
+
+function TAppState.WhyReadOnly: string;
+var
+  t: TTableInfo;
+begin
+  Result := 'this version only looks';
+  if not HasTable then exit;
+  t := Source.Info(View.Table);
+  if t.Kind = tkView then Result := 'a view, made from other tables'
+  else if Length(t.Key) = 0 then Result := 'no primary key: nothing tells two equal rows apart';
+end;
+
+end.
