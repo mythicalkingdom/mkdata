@@ -229,7 +229,8 @@ end;
 
 function ShowValue(kind: TDbKind; const v: TDbValue): string;
 begin
-  if v.State = dsNull then Result := 'NULL'
+  if v.State = dsPending then Result := '…'
+  else if v.State = dsNull then Result := 'NULL'
   else if kind = dkBool then
   begin
     if (v.Text = '1') or SameText(v.Text, 't') or SameText(v.Text, 'true') then Result := 'yes' else Result := 'no';

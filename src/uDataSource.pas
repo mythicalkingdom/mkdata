@@ -10,7 +10,7 @@ uses
 
 type
   TDbKind = (dkText, dkInteger, dkDecimal, dkBool, dkDate);
-  TDbState = (dsNull, dsFull);
+  TDbState = (dsNull, dsFull, dsPending);      { dsPending: asked for, not here yet }
 
   TDbValue = record
     State: TDbState;
@@ -33,12 +33,15 @@ type
     Key: array of Integer;       { columns of the primary key; empty: none }
     Indexed: array of string;    { other indexed columns }
     NameColumn: Integer;         { "the name" of a record; -1 none }
-    RowCount: Integer;
+    RowCount: Integer;           { -1 unknown }
+    RowsAbout: Boolean;          { RowCount is the server's estimate }
   end;
 
   TTableDetails = record
     Checks, Triggers: array of string;
     ViewText: string;
+    ForeignKeys: array of string;    { in the database's words, where Links does not show them }
+    ReferencedBy, Indexes: array of string;
   end;
 
   TLinkOrigin = (loDeclared, loUser, loSuggested);
@@ -102,6 +105,9 @@ type
   TRowset = class
   public
     function Count: Integer; virtual; abstract;
+    function Loading: Boolean; virtual;                  { nothing has arrived yet: Count says nothing }
+    function CountExact: Boolean; virtual;
+    function Problem: string; virtual;                   { why rows are missing; '' }
     function TotalCount: Integer; virtual; abstract;            { without the filters and the find box }
     function Value(row, col: Integer): TDbValue; virtual; abstract;              { col: of the view's columns }
     function ValueOf(row: Integer; const ref: TColRef): TDbValue; virtual; abstract;
@@ -126,6 +132,12 @@ type
     procedure CheckLink(const link: TLink; limit: Integer; out found, tried: Integer); virtual; abstract;
     { the SQL for what a view shows; '' when the source has none }
     function SqlText(const view: TView): string; virtual;
+    { links, related columns and suggestions work on this source }
+    function Related: Boolean; virtual;
+    { the values for a filter's list.  pending: asked for, not here yet }
+    function ValueList(const view: TView; const ref: TColRef; limit: Integer; out more, pending: Boolean): TValueCounts; virtual;
+    procedure Forget; virtual;                           { what was remembered may have changed }
+    function Notice: string; virtual;                    { '' or what is wrong with the connection }
 
     function ColumnIndex(const table, column: string): Integer;
     function FindLink(const key: string; out link: TLink): Boolean;
@@ -135,6 +147,8 @@ type
 function LinkKey(const l: TLink): string;
 function DbValue(const s: string): TDbValue;
 function DbNull: TDbValue;
+{ which column is "the name" of a record; -1 none }
+function NameColumnOf(const t: TTableInfo): Integer;
 
 implementation
 
@@ -155,7 +169,62 @@ begin
   Result.Text := '';
 end;
 
+function NameColumnOf(const t: TTableInfo): Integer;
+var
+  s: string;
+  j: Integer;
+begin
+  for s in TStringArray.Create('name', 'title', 'label', 'description', 'code') do
+    for j := 0 to High(t.Columns) do
+      if t.Columns[j].Name = s then exit(j);
+  for j := 0 to High(t.Columns) do
+    if t.Columns[j].Kind = dkText then exit(j);
+  Result := -1;
+end;
+
+function TRowset.Loading: Boolean;
+begin
+  Result := False;
+end;
+
+function TRowset.CountExact: Boolean;
+begin
+  Result := True;
+end;
+
+function TRowset.Problem: string;
+begin
+  Result := '';
+end;
+
 function TDataSource.SqlText(const view: TView): string;
+begin
+  Result := '';
+end;
+
+function TDataSource.Related: Boolean;
+begin
+  Result := True;
+end;
+
+function TDataSource.ValueList(const view: TView; const ref: TColRef; limit: Integer; out more, pending: Boolean): TValueCounts;
+var
+  r: TRowset;
+begin
+  pending := False;
+  r := Self.Rows(view);
+  try
+    Result := r.Values(ref, limit, more);
+  finally
+    r.Free;
+  end;
+end;
+
+procedure TDataSource.Forget;
+begin
+end;
+
+function TDataSource.Notice: string;
 begin
   Result := '';
 end;

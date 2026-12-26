@@ -437,6 +437,15 @@ begin
       p.NewLine(30);
     end;
   end;
+  if not st.Source.Related then
+  begin
+    p.NewLine(12);
+    Muted(p, 'Columns from related tables come');
+    Muted(p, 'in a later version. The Definition');
+    Muted(p, 'shows the foreign keys.');
+    p.Done;
+    exit;
+  end;
   if (Length(all) = 0) and (Length(order) = 0) then
   begin
     Muted(p, 'No links from or to ' + root + ' are declared,');
@@ -672,7 +681,8 @@ begin
     if c.NotNull then cell[2] := 'not NULL' else cell[2] := 'may be NULL';
     if c.AutoNumber then cell[3] := 'automatic' else cell[3] := c.DefaultText;
     s := c.Comment;
-    if (Length(t.Key) > 0) and (t.Key[0] = col) then s := Trim('primary key  ' + s);
+    for k := 0 to High(t.Key) do
+      if t.Key[k] = col then s := Trim('primary key  ' + s);
     for l in st.Source.Links do
       if (l.Origin = loDeclared) and (l.FromTable = t.Name) and (l.FromCol = c.Name) then
         s := Trim('→ ' + l.ToTable + '.' + l.ToCol + '  ' + s);
@@ -691,13 +701,29 @@ begin
 
   Head('KEYS AND INDEXES');
   s := '';
-  if Length(t.Key) > 0 then s := 'primary key (' + t.Columns[t.Key[0]].Name + ')';
-  for c in t.Columns do
-    if c.Unique then s := s + '      unique (' + c.Name + ')';
-  for i := 0 to High(t.Indexed) do s := s + '      index (' + t.Indexed[i] + ')';
-  if s = '' then s := 'none';
-  p.Add(ikText, Trim(s), 0);
-  p.NewLine(22);
+  for k := 0 to High(t.Key) do
+  begin
+    if k > 0 then s := s + ', ';
+    s := s + t.Columns[t.Key[k]].Name;
+  end;
+  if s <> '' then s := 'primary key (' + s + ')';
+  if st.Source.Related then
+  begin
+    for c in t.Columns do
+      if c.Unique then s := s + '      unique (' + c.Name + ')';
+    for i := 0 to High(t.Indexed) do s := s + '      index (' + t.Indexed[i] + ')';
+  end;
+  if (s = '') and (Length(d.Indexes) = 0) then s := 'none';
+  if s <> '' then
+  begin
+    p.Add(ikText, Trim(s), 0);
+    p.NewLine(22);
+  end;
+  for s in d.Indexes do
+  begin
+    p.Add(ikText, s, 0);
+    p.NewLine(22);
+  end;
   Head('POINTS TO (foreign keys)');
   k := 0;
   for l in st.Source.Links do
@@ -706,8 +732,15 @@ begin
       Other(l.ToTable, l.FromCol + ' → ' + l.ToTable + '.' + l.ToCol);
       Inc(k);
     end;
+  for s in d.ForeignKeys do
+  begin
+    p.Add(ikText, s, 0);
+    p.NewLine(22);
+    Inc(k);
+  end;
   if k = 0 then p.Add(ikText, 'none', 0);
-  p.NewLine(22);
+  { a sentence has ended its line already; links share one }
+  if (k = 0) or (Length(d.ForeignKeys) = 0) then p.NewLine(22);
   Head('POINTED TO BY');
   k := 0;
   for l in st.Source.Links do
@@ -716,6 +749,11 @@ begin
       Other(l.FromTable, l.FromTable + '.' + l.FromCol);
       Inc(k);
     end;
+  for s in d.ReferencedBy do
+  begin
+    Other(s.Split(#9)[0], s.Split(#9)[0] + ': ' + s.Split(#9)[1]);
+    Inc(k);
+  end;
   if k = 0 then p.Add(ikText, 'none', 0);
   p.NewLine(22);
   Head('CHECKS AND TRIGGERS');

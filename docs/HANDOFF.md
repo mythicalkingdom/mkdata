@@ -1,18 +1,16 @@
-# Handoff, 2026-12-25
+# Handoff, 2026-12-26
 
 ## Where things stand
 
-* **M0 is done.** **M1 is built**: start, table, filters, related columns, suggested links, record, definition, going there and back, on `TMemSource`. A1, A3 to A8, A10, A11, A13 and the V rules are checked by `mkdata --selftest`; `--shot` writes pictures.
-* **M1 is not finished**: round 1 with people ([ROUND1.md](ROUND1.md)) has not been held, and what stands in their way is still to be changed.
-* **M2 is done**, in a new repository next to this one, `../mkdb`: `uDbTypes`, `uSqlText`, `uDbSession`, `uDbPg`, `uDbLite`. `make test` there. Nothing in mkdata uses it yet.
-* mkdb is public at https://github.com/mythicalkingdom/mkdb, with a local bare copy at the remote `local`. mkdata is local only. M3 adds mkdb as a submodule, with `MKDB=../mkdb` for the checkout next door.
+* **M0, M2 and M3 are done. M1 is built** but round 1 with people ([ROUND1.md](ROUND1.md)) has not been held.
+* **M3:** PostgreSQL databases and SQLite files are browsed, read-only. `make test` runs the window on both, on throwaway servers, and the 1,000,000-row source test.
+* The database library is `../mkdb`, found by `MKDB` in the Makefile and by a relative path in `gui/mkdata.lpi`. It is **not yet a submodule**: its M3 commits are not pushed to GitHub. Push them first, then add the submodule.
+* mkdata is local only.
 * The owner asked for Claude Opus to write the design plan, and it did.
 
 ## Next
 
-Round 1 ([ROUND1.md](ROUND1.md)). Then M3, browsing real tables; see [PLAN.md](PLAN.md). What M1 left out is listed in [NOTES.md](NOTES.md).
-
-M3 also needs the SQLite file of the sample shop: `tools/mkshop.py --sql` writes the SQL for it.
+Round 1 ([ROUND1.md](ROUND1.md)). Then M4, related information; see [PLAN.md](PLAN.md). `TSqlSource.Related` is False and `Links` empty until then. What was left out is listed in [NOTES.md](NOTES.md).
 
 ## To check before building on the sibling projects
 

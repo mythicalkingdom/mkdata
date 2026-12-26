@@ -6,18 +6,20 @@
 #   make clean
 # mkgui (widgets) is a git submodule (MKGUI=../mkgui for a sibling checkout).
 MKGUI ?= mkgui
+# mkdb (databases) is the checkout next door until it becomes a submodule
+MKDB ?= ../mkdb
 .DEFAULT_GOAL := test
 
 gui:
 	mkdir -p build
-	lazbuild --ws=gtk2 --opt="-Fu$(abspath $(MKGUI))/src -Fi$(abspath $(MKGUI))/src -Fu$(abspath src) -Fi$(abspath src)" gui/mkdata.lpi
+	lazbuild --ws=gtk2 --opt="-Fu$(abspath $(MKGUI))/src -Fi$(abspath $(MKGUI))/src -Fu$(abspath src) -Fi$(abspath src) -Fu$(abspath $(MKDB))/src" gui/mkdata.lpi
 
 test: gui
 	@set -e; for t in $(wildcard tests/*_test.pas); do n=$$(basename $$t .pas); mkdir -p build/tests; \
-	  fpc -v0 -l- -gl -FEbuild/tests -FUbuild/tests -Fusrc -Fisrc $$t; build/tests/$$n; done
+	  fpc -v0 -l- -gl -O2 -FEbuild/tests -FUbuild/tests -Fusrc -Fisrc -Fu$(MKDB)/src $$t; tools/testdb.sh run build/tests/$$n; done
 	python3 -I tests/slowline_test.py
 	tests/testdb_test.sh
-	xvfb-run -a -s "-screen 0 1400x900x24" ./build/mkdata --selftest
+	tools/testdb.sh run xvfb-run -a -s "-screen 0 1400x900x24" ./build/mkdata --selftest
 
 clean:          # the packages stay (tools/mkdeb.sh keeps the last 3)
 	if [ -d build ]; then find build -mindepth 1 -maxdepth 1 ! -name '*.deb' -exec rm -rf {} +; fi

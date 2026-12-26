@@ -52,6 +52,14 @@ const
   cmAddSort = 41;
   cmSortColumn = 42;        { Ref }
   cmSortWay = 43;           { Ref, N = 1: downwards }
+  cmOpenConn = 44;          { N }
+  cmAddConn = 45;
+  cmEditConn = 46;          { N }
+  cmRemoveConn = 47;        { N }
+  cmOpenFile = 48;
+  cmStopConnect = 49;
+  cmStop = 50;
+  cmRetry = 51;
 
   NotYet = 'comes with a later version';
 
@@ -61,7 +69,15 @@ function Cut(const s: string; n: Integer): string;
 function Thousands(n: Integer): string;
 function Rows_(n: Integer): string;          { "1 row", "12 rows" }
 
-procedure BuildStart(p: TPage);
+type
+  { what the start screen offers }
+  TStartList = record
+    Names, Kinds: array of string;
+    Error: string;               { why the last one did not open }
+    Connecting: string;          { the one being opened; '' none }
+  end;
+
+procedure BuildStart(p: TPage; const list: TStartList);
 procedure BuildSideHead(p: TPage; st: TAppState);
 procedure BuildSide(p: TPage; st: TAppState; const find: string);
 procedure BuildTools(p: TPage; st: TAppState);
@@ -114,22 +130,54 @@ begin
   p.NewLine(28);
 end;
 
-procedure BuildStart(p: TPage);
+procedure BuildStart(p: TPage; const list: TStartList);
 var
-  i: Integer;
+  i, k: Integer;
 begin
   p.Clear;
   p.Left_ := S_(60);
   p.X := p.Left_;
   p.Y := S_(50);
+  if list.Connecting <> '' then
+  begin
+    Heading(p, 'CONNECTING');
+    p.Add(ikText, 'Connecting to ' + list.Connecting + '…', 0);
+    p.Gap(16);
+    p.Add(ikButton, 'Stop', cmStopConnect);
+    p.NewLine(56);
+  end;
+  if list.Error <> '' then
+  begin
+    for k := 0 to High(list.Error.Split(#10)) do
+    begin
+      p.Add(ikText, Cut(list.Error.Split(#10)[k], 110), 0, [isAccent]);
+      p.NewLine(22);
+    end;
+    p.NewLine(20);
+  end;
   Heading(p, 'YOUR DATABASES');
-  p.Add(ikText, 'none yet', 0, [isMuted]);
-  p.NewLine(34);
-  i := p.Add(ikButton, '+ Add a database', 0);
-  p.Refuse(i, 'Adding a database ' + NotYet + '.');
+  if Length(list.Names) = 0 then
+  begin
+    p.Add(ikText, 'none yet', 0, [isMuted]);
+    p.NewLine(34);
+  end;
+  for i := 0 to High(list.Names) do
+  begin
+    k := p.Add(ikButton, list.Names[i], cmOpenConn);
+    p.Arg(k, i);
+    p.Gap(10);
+    p.Add(ikText, list.Kinds[i], 0, [isMuted]);
+    p.Gap(16);
+    k := p.Add(ikButton, 'Change', cmEditConn, [isSmall]);
+    p.Arg(k, i);
+    p.Gap(4);
+    k := p.Add(ikButton, 'Forget', cmRemoveConn, [isSmall]);
+    p.Arg(k, i);
+    p.NewLine(32);
+  end;
+  p.Add(ikButton, '+ Add a database', cmAddConn);
   p.Gap;
-  i := p.Add(ikButton, 'Open an SQLite file...', 0);
-  p.Refuse(i, 'Opening a file ' + NotYet + '.');
+  p.Add(ikButton, 'Open an SQLite file...', cmOpenFile);
   p.NewLine(56);
   Heading(p, 'NEW HERE?');
   p.Add(ikButton, 'Open the sample shop', cmOpenShop, [isOn]);
@@ -225,6 +273,16 @@ begin
   if i > 0 then Result := 'then ' + Result;
 end;
 
+function ColumnsWords(st: TAppState): string;
+begin
+  if st.Source.Related then Result := '+ Columns, related tables' else Result := '+ Columns';
+end;
+
+function About(st: TAppState): string;
+begin
+  if st.Rows.CountExact then Result := '' else Result := 'about ';
+end;
+
 procedure BuildLines(p: TPage; st: TAppState);
 var
   i, k, own, limit, hidden, shown: Integer;
@@ -271,6 +329,18 @@ begin
     p.Done;
     exit;
   end;
+  if st.Source.Notice <> '' then
+  begin
+    p.Add(ikText, st.Source.Notice, 0, [isAccent]);
+    p.Gap(12);
+    p.Add(ikButton, 'Try now', cmRetry);
+    p.NewLine(26);
+  end;
+  if (st.Rows <> nil) and (st.Rows.Problem <> '') then
+  begin
+    p.Add(ikText, Cut(StringReplace(st.Rows.Problem, #10, ' ', [rfReplaceAll]), 140), 0, [isAccent]);
+    p.NewLine(24);
+  end;
   if st.Crumb <> '' then
   begin
     p.Add(ikText, st.Crumb, 0, [isAccent]);
@@ -285,7 +355,10 @@ begin
   if st.Face = faDefinition then
   begin
     if t.Kind = tkView then text := 'view' else text := 'table';
-    p.Add(ikText, st.View.Table + '    ' + text + '    ' + Thousands(t.RowCount) + ' rows    ' + t.Comment, 0);
+    text := st.View.Table + '    ' + text;
+    if t.RowsAbout then text := text + '    about ' + Thousands(t.RowCount) + ' rows'
+    else if t.RowCount >= 0 then text := text + '    ' + Thousands(t.RowCount) + ' rows';
+    p.Add(ikText, text + '    ' + t.Comment, 0);
     if st.Why <> '' then
     begin
       p.NewLine(24);
@@ -304,7 +377,7 @@ begin
     p.Gap;
     p.Add(ikText, st.View.Table + ': ' + IntToStr(own) + ' of ' + IntToStr(Length(t.Columns)), cmPanel);
     p.Gap(12);
-    limit := p.WidthOf(ikButton, '+ Columns, related tables') + p.WidthOf(ikButton, '+99 more') + S_(24);
+    limit := p.WidthOf(ikButton, ColumnsWords(st)) + p.WidthOf(ikButton, '+99 more') + S_(24);
     hidden := 0;
     shown := 0;
     for i := 0 to High(st.View.Columns) do
@@ -319,8 +392,8 @@ begin
       end;
     end;
     More(hidden);
-    if p.X + p.WidthOf(ikButton, '+ Columns, related tables') > p.Width then p.NewLine(24);
-    p.Add(ikButton, '+ Columns, related tables', cmPanel);
+    if p.X + p.WidthOf(ikButton, ColumnsWords(st)) > p.Width then p.NewLine(24);
+    p.Add(ikButton, ColumnsWords(st), cmPanel);
     p.NewLine(26);
   end;
 
@@ -349,7 +422,8 @@ begin
   if (Length(st.View.Filter) > 0) or (st.View.AnyText <> '') then
   begin
     p.Gap;
-    p.Add(ikText, Thousands(st.Rows.Count) + ' of ' + Thousands(st.Rows.TotalCount) + ' rows', 0, [isMuted]);
+    if st.Rows.Loading then p.Add(ikText, 'counting…', 0, [isMuted])
+    else p.Add(ikText, About(st) + Thousands(st.Rows.Count) + ' of ' + Thousands(st.Rows.TotalCount) + ' rows', 0, [isMuted]);
   end;
 
   { the sort shares the line when there is room }
@@ -400,7 +474,7 @@ var
   v: TValueCount;
   s: string;
   w: TView;
-  rows: TRowset;
+  pending: Boolean;
 
   function Ticked(const value: TDbValue): Boolean;
   var
@@ -526,12 +600,8 @@ begin
           { the values among the rows the other filters leave }
           w := CopyView(st.View);
           if f >= 0 then Delete(w.Filter, f, 1);
-          rows := st.Source.Rows(w);
-          try
-            values := rows.Values(st.PaneRef, 50, more);
-          finally
-            rows.Free;
-          end;
+          values := st.Source.ValueList(w, st.PaneRef, 50, more, pending);
+          if pending then p.Add(ikText, 'Looking for the values…', 0, [isMuted]);
           x := 0;
           for v in values do
           begin
@@ -601,17 +671,36 @@ var
     p.Gap(6);
   end;
 
+  procedure Waiting;
+  begin
+    p.Add(ikText, 'Loading…', 0, [isMuted]);
+    p.Gap(16);
+    p.Add(ikButton, 'Stop', cmStop);
+  end;
+
 begin
   p.Clear;
   if not st.HasTable or (st.Face <> faTable) or (st.Rows.Count = 0) or (Length(st.View.Columns) = 0) then
   begin
     if st.Why <> '' then p.Add(ikText, st.Why, 0, [isAccent])
-    else if st.HasTable and (st.Face = faTable) then p.Add(ikText, 'No rows match. Take a filter away with its ×.', 0);
+    else if st.HasTable and (st.Face = faTable) then
+    begin
+      if st.Rows.Loading then Waiting
+      else if st.Rows.Problem <> '' then p.Add(ikText, 'No rows: see above.', 0)
+      else if (Length(st.View.Filter) = 0) and (st.View.AnyText = '') then p.Add(ikText, 'There are no rows.', 0)
+      else p.Add(ikText, 'No rows match. Take a filter away with its ×.', 0);
+    end;
     p.Done;
     exit;
   end;
   ref := st.View.Columns[st.Col];
   v := st.Rows.Value(st.Row, st.Col);
+  if v.State = dsPending then
+  begin
+    Waiting;
+    p.Done;
+    exit;
+  end;
   kind := RefKind(st.Source, st.View.Table, ref);
   shown := ShowValue(kind, v);
   what := ColTitle(st.Source, ref);
@@ -632,6 +721,11 @@ begin
   p.NewLine(24);
   if (ref.Summary = suCount) and (v.Text <> '0') then
     Put('Open the ' + Rows_(StrToIntDef(v.Text, 0)) + ' ›', cmOpenRows, 0, '');
+  if Copy(v.Text, 1, 9) = '(binary, ' then
+  begin
+    p.Done;                                   { bytes are not looked for }
+    exit;
+  end;
   if v.State = dsNull then
   begin
     Put('Only rows with NULL', cmOnly, 1, '');
@@ -709,9 +803,13 @@ function StatusText(st: TAppState): string;
 begin
   if st.Source = nil then exit('Click a database to see its tables');
   if not st.HasTable then exit('Choose a table to see its rows');
-  if st.Rows.Count = 0 then Result := 'No rows in ' + st.View.Table
-  else Result := 'Row ' + Thousands(st.Row + 1) + ' of ' + Thousands(st.Rows.Count) + ' in ' + st.View.Table;
-  if st.Rows.Count < st.Rows.TotalCount then Result := Result + ' (' + Thousands(st.Rows.TotalCount) + ' without the filter)';
+  if st.Rows.Loading then Result := 'Waiting for the database… Esc stops'
+  else if st.Rows.Count = 0 then Result := 'No rows in ' + st.View.Table
+  else
+  begin
+    Result := 'Row ' + Thousands(st.Row + 1) + ' of ' + About(st) + Thousands(st.Rows.Count) + ' in ' + st.View.Table;
+    if st.Rows.Count < st.Rows.TotalCount then Result := Result + ' (' + Thousands(st.Rows.TotalCount) + ' without the filter)';
+  end;
   Result := Result + '     READ-ONLY · ' + st.WhyReadOnly;
 end;
 

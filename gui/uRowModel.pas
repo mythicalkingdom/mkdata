@@ -12,6 +12,7 @@ type
   private
     FState: TAppState;
     FWidths: array of Integer;          { 96 dpi pixels }
+    FMeasured: TRowset;                 { the rows the widths were taken from, once they had come }
   public
     constructor Create(state: TAppState);
     procedure Reload;                    { the view or its rows changed }
@@ -54,7 +55,7 @@ begin
   ref := state.View.Columns[c];
   v := state.Rows.Value(r, c);
   Result := ShowValue(RefKind(state.Source, state.View.Table, ref), v);
-  if v.State = dsNull then exit;
+  if v.State <> dsFull then exit;
   if (ref.Summary = suCount) and (v.Text <> '0') then Result := Result + ' ›'
   else if state.LinkAt(ref, l) then
   begin
@@ -84,6 +85,15 @@ var
 begin
   n := 0;
   if FState.HasTable then n := Length(FState.View.Columns);
+  { widths are taken once: they must not move as pages come and go }
+  if (n = Length(FWidths)) and FState.HasTable and (FMeasured = FState.Rows) then
+  begin
+    Changed;
+    exit;
+  end;
+  FMeasured := nil;
+  if FState.HasTable and not FState.Rows.Loading and (FState.Rows.Count > 0)
+    and (FState.Rows.Value(0, 0).State <> dsPending) then FMeasured := FState.Rows;
   SetLength(FWidths, n);
   for c := 0 to n - 1 do
   begin
@@ -161,7 +171,7 @@ begin
   end;
   if RefKind(FState.Source, FState.View.Table, ref) in [dkInteger, dkDecimal] then st.HAlign := ghRight;
   if Length(ref.Path) > 0 then st.BackColor := Rgb24(Theme.Hover);       { from elsewhere: a slightly different ground }
-  if FState.Rows.Value(r - 1, c).State = dsNull then st.FontColor := Rgb24(Theme.Muted);
+  if FState.Rows.Value(r - 1, c).State <> dsFull then st.FontColor := Rgb24(Theme.Muted);
 end;
 
 end.

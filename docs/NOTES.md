@@ -214,6 +214,18 @@ To be tried when the milestone needs it:
 * Added to the session of DESIGN section 5: `Exec`, `Dialect`, `Connected`, `ReadOnly`. `Cancel` of a PostgreSQL statement does not reach one that has not started.
 * The table descriptions (`TDbColumn`) come with `uDbCatalog` at M3. Not tried: PostgreSQL 13, `libpq` missing, Windows.
 
+## Decided and left out at M3
+
+* The whole catalogue is read once, at connecting. Refresh (F5) asks for rows and values again, not for the catalogue: a changed table needs the database opened again.
+* Rows come in pages of 200, at most 100 kept, asked for by a worker thread; a second thread does counts and value lists. The cache is part of `uSqlSource`; there is no `uRowCache` or `uDataOpen`.
+* Paging goes by key (after the last row shown), with `offset` for jumps. A SQLite table without a primary key goes by `rowid`. A view, or a PostgreSQL table without a key, is read in one go, up to 100,000 rows. The 64 MB limit of DESIGN is not built.
+* Counts stop after 10 s and the number is then said as "about".
+* After others add or delete rows, positions may be off until Refresh.
+* Binary values are shown as their length; there are no previews of very large values.
+* Until M4: no related columns, numbers, going there and back, or suggested links on a real database. The definition shows foreign keys both ways, as sentences.
+* A connection is read-only. The password is kept in the keyring only if asked, never in `connections.ini`. A keyring that refuses to store says nothing; the password is asked again next time.
+* Checked: first rows after about 120 ms at 50 ms delay; the window stood still 15 ms at most during a slow query; the strip's SQL gives the same rows in `psql` and `sqlite3`. All on loopback with PostgreSQL 17. Not tried: a real VPN, the real keyring from mkdata's dialog, Windows.
+
 ## Database fixes in mksheet since mkdb began
 
 (None yet. List them here from M2 to M6, so that they are carried over.)

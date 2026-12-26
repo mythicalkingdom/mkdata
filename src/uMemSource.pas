@@ -133,20 +133,11 @@ var
   l: TLink;
 
   procedure Finish;
-  var
-    j: Integer;
-    names: array[0..4] of string = ('name', 'title', 'label', 'description', 'code');
-    s: string;
   begin
     if t = nil then exit;
     SetLength(t.Rows, nrows);
     t.Info.RowCount := nrows;
-    t.Info.NameColumn := -1;
-    for s in names do
-      for j := 0 to High(t.Info.Columns) do
-        if (t.Info.NameColumn < 0) and (t.Info.Columns[j].Name = s) then t.Info.NameColumn := j;
-    for j := 0 to High(t.Info.Columns) do
-      if (t.Info.NameColumn < 0) and (t.Info.Columns[j].Kind = dkText) then t.Info.NameColumn := j;
+    t.Info.NameColumn := NameColumnOf(t.Info);
   end;
 
   procedure NewTable(const name: string; kind: TTableKind);

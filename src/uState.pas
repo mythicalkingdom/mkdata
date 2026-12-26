@@ -49,6 +49,7 @@ type
     destructor Destroy; override;
     procedure Open(src: TDataSource);    { takes it over }
     procedure CloseSource;
+    procedure Clamp;
     function CanBack: Boolean;
     procedure Push;                      { before anything that changes what is looked at }
     procedure Back;
@@ -124,7 +125,13 @@ procedure TAppState.Open(src: TDataSource);
 begin
   CloseSource;
   Source := src;
-  Suggested := SuggestLinks(src);
+  if src.Related then Suggested := SuggestLinks(src);
+end;
+
+{ the row one is on stays within the rows, once it is known how many there are }
+procedure TAppState.Clamp;
+begin
+  if (Rows <> nil) and not Rows.Loading then Row := EnsureRange(Row, 0, Max(0, Rows.Count - 1));
 end;
 
 procedure TAppState.Refresh_;
@@ -132,7 +139,7 @@ begin
   FreeAndNil(Rows);
   if not HasTable then exit;
   Rows := Source.Rows(View);
-  Row := EnsureRange(Row, 0, Max(0, Rows.Count - 1));
+  Clamp;
   Col := EnsureRange(Col, 0, Max(0, High(View.Columns)));
 end;
 

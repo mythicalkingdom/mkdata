@@ -6,11 +6,15 @@ interface
 
 uses
   Classes, SysUtils, Math, Types, Forms, Controls, Graphics, StdCtrls, ExtCtrls, LCLType, Clipbrd,
-  uTheme, uFlat, uGrid, uPage, uDataSource, uMemSource, uViews, uState, uRowModel, uScreens, uFaces, uVersion;
+  Dialogs, uTheme, uFlat, uGrid, uPage, uDataSource, uMemSource, uViews, uState, uRowModel, uScreens, uFaces, uVersion,
+  uSqlSource, uDbSession, uDbConnList, uKeyring, uConnDlg;
 
 const
   mcQuit = 1;
   mcDark = 2;
+  mcAddConn = 3;
+  mcOpenFile = 4;
+  mcClose = 5;
 
 type
   TDataMain = class(TForm)
@@ -24,6 +28,19 @@ type
     FSideFind, FFind, FPanelFind, FDefFind, FField: TEdit;
     FSelecting: Boolean;                 { the grid is being set up: its events mean nothing }
     FDownX: Integer;                     { where the grid was last pressed }
+    FTimer: TTimer;                      { takes what the database has sent }
+    FOpening: TSqlSource;                { a database not yet open }
+    FOpeningSaved: TDbSaved;
+    FOpeningPassword: string;
+    FKeepPassword: Boolean;              { put it in the keyring once it has worked }
+    FStartError: string;
+    FGuessOp: Boolean;                   { the filter's way of choosing waits for the values }
+    FWasBusy: Boolean;
+    FSaved: TDbSavedList;
+    FQuiet: Boolean;
+    procedure Tick(Sender: TObject);
+    function StartList: TStartList;
+    procedure OpenOpened;
     function NewPage: TPage;
     function NewField(const what: string; onKey: TKeyEvent; onChange: TNotifyEvent): TEdit;
     procedure PageItem(Page: TPage; const Item: TPageItem);
@@ -51,7 +68,19 @@ type
     procedure Act(Cmd: Integer; const Item: TPageItem);   { a page's }
     procedure ShowAll;                                    { lay out and draw again from the state }
     procedure ShowSelection;                              { only what follows the cell one is on }
+    { Quiet: never ask and never touch the keyring (tests) }
+    procedure StartOpen(const saved: TDbSaved; const password: string);
+    procedure OpenSaved(i: Integer);
+    procedure OpenFile(const fileName: string);
+    procedure EditConnection(i: Integer);                 { -1 a new one }
+    procedure CloseDatabase;
+    function ConnectionsFile: string;
+    procedure LoadSaved;
     procedure Relayout;
+    property Quiet: Boolean read FQuiet write FQuiet;
+    property Opening: TSqlSource read FOpening;
+    property StartError: string read FStartError;
+    property Saved: TDbSavedList read FSaved;
     property State: TAppState read FState;
     property Menu_: TFlatMenuBar read FMenu;
     property Status: TFlatStatus read FStatus;
@@ -111,6 +140,9 @@ begin
   FMenu.Parent := Self;
   FMenu.OnCommand := @MenuCommand;
   FMenu.AddMenu('File', 'F');
+  FMenu.AddItem('Add a database...', mcAddConn, VK_N, [ssCtrl]);
+  FMenu.AddItem('Open an SQLite file...', mcOpenFile, VK_O, [ssCtrl]);
+  FMenu.AddItem('Close the database', mcClose, VK_W, [ssCtrl]);
   FMenu.AddItem('Quit', mcQuit, VK_Q, [ssCtrl]);
   FMenu.AddMenu('View', 'V');
   FMenu.AddCheck('Dark', mcDark);
@@ -153,16 +185,203 @@ begin
   FFind := NewField('find in table', @FindKey, nil);
   FField := NewField('', @FieldKey, nil);
 
+  KeyringSchema := 'org.mythicalkingdom.mkdata.Database';
+  LoadSaved;
+  FTimer := TTimer.Create(Self);
+  FTimer.Interval := 30;
+  FTimer.OnTimer := @Tick;
   ApplyLook(Dark);
   OnResize := @FormResized;
 end;
 
 destructor TDataMain.Destroy;
 begin
+  FTimer.Enabled := False;
+  FreeAndNil(FOpening);
   FGrid.Model := nil;
   FreeAndNil(FModel);
   FreeAndNil(FState);
   inherited Destroy;
+end;
+
+function TDataMain.ConnectionsFile: string;
+var
+  dir: string;
+begin
+  if SettingsDir <> '' then dir := IncludeTrailingPathDelimiter(SettingsDir) else dir := GetAppConfigDir(False);
+  Result := dir + 'connections.ini';
+end;
+
+procedure TDataMain.LoadSaved;
+begin
+  FSaved := LoadConnections(ConnectionsFile);
+end;
+
+function TDataMain.StartList: TStartList;
+var
+  i: Integer;
+  c: TDbConn;
+begin
+  Result := Default(TStartList);
+  SetLength(Result.Names, Length(FSaved));
+  SetLength(Result.Kinds, Length(FSaved));
+  for i := 0 to High(FSaved) do
+  begin
+    c := FSaved[i].Conn;
+    Result.Names[i] := FSaved[i].Name;
+    if c.Kind = skSqlite then Result.Kinds[i] := 'SQLite file  ' + c.Database
+    else if c.Host = '' then Result.Kinds[i] := 'PostgreSQL  ' + c.Database + ' on this computer'
+    else Result.Kinds[i] := 'PostgreSQL  ' + c.Database + ' on ' + c.Host;
+  end;
+  Result.Error := FStartError;
+  if FOpening <> nil then Result.Connecting := FOpeningSaved.Name;
+end;
+
+procedure TDataMain.CloseDatabase;
+begin
+  FState.CloseSource;
+  Caption := 'mkdata';
+  FSideFind.Text := '';
+  ShowAll;
+end;
+
+procedure TDataMain.StartOpen(const saved: TDbSaved; const password: string);
+begin
+  CloseDatabase;
+  FreeAndNil(FOpening);
+  FStartError := '';
+  FOpeningSaved := saved;
+  FOpeningSaved.Conn.AppName := 'mkdata';
+  FOpeningPassword := password;
+  FOpening := TSqlSource.Create(saved.Name, FOpeningSaved.Conn, password);
+  ShowAll;
+end;
+
+procedure TDataMain.OpenSaved(i: Integer);
+var
+  password: string;
+begin
+  password := '';
+  if not Quiet and not FSaved[i].AskPassword and (FSaved[i].Conn.Kind = skPostgres) then
+    password := KeyringLookup(AccountOf(FSaved[i].Conn));
+  FKeepPassword := False;
+  StartOpen(FSaved[i], password);
+end;
+
+procedure TDataMain.OpenFile(const fileName: string);
+var
+  c: TDbSaved;
+begin
+  c := Default(TDbSaved);
+  c.Name := ExtractFileName(fileName);
+  c.Conn.Kind := skSqlite;
+  c.Conn.Database := ExpandFileName(fileName);
+  FKeepPassword := False;
+  StartOpen(c, '');
+end;
+
+procedure TDataMain.EditConnection(i: Integer);
+var
+  d: TConnDialog;
+  c: TDbSaved;
+begin
+  d := TConnDialog.Create(Self);
+  try
+    if i >= 0 then d.Fill(FSaved[i]);
+    if d.ShowModal <> mrOk then exit;
+    c := d.Read;
+    if i < 0 then
+    begin
+      Insert(c, FSaved, Length(FSaved));
+      i := High(FSaved);
+    end
+    else FSaved[i] := c;
+    SaveConnections(ConnectionsFile, FSaved);
+    if d.Password = '' then OpenSaved(i)
+    else
+    begin
+      FKeepPassword := not c.AskPassword;
+      StartOpen(c, d.Password);
+    end;
+  finally
+    d.Free;
+  end;
+  ShowAll;
+end;
+
+{ the database being opened has said how it went }
+procedure TDataMain.OpenOpened;
+var
+  password, why: string;
+  keep: Boolean;
+  src: TSqlSource;
+begin
+  if FOpening.Ready then
+  begin
+    src := FOpening;
+    FOpening := nil;
+    if FKeepPassword and not Quiet then
+      KeyringStore(AccountOf(FOpeningSaved.Conn), 'mkdata: ' + FOpeningSaved.Name, FOpeningPassword, why);
+    FOpeningPassword := '';
+    FState.Open(src);
+    Caption := 'mkdata — ' + FOpeningSaved.Name;
+    ShowAll;
+  end
+  else if FOpening.Failure <> '' then
+  begin
+    FStartError := FOpening.Failure;
+    if FOpening.NeedPassword and (FOpeningPassword = '') then FStartError := FOpeningSaved.Name + ' needs a password.';
+    keep := FOpening.NeedPassword and (FOpeningSaved.Conn.Kind = skPostgres) and not Quiet;
+    FreeAndNil(FOpening);
+    ShowAll;
+    if keep then
+    begin
+      FTimer.Enabled := False;
+      try
+        why := '';
+        if FOpeningPassword <> '' then why := 'The server did not take the password.';
+        if AskForPassword(FOpeningSaved.Name, why, KeyringAvailable and not FOpeningSaved.AskPassword, password, keep) then
+        begin
+          FKeepPassword := keep;
+          StartOpen(FOpeningSaved, password);
+        end;
+      finally
+        FTimer.Enabled := True;
+      end;
+    end;
+  end;
+end;
+
+procedure TDataMain.Tick(Sender: TObject);
+var
+  what: TPumped;
+  src: TSqlSource;
+  busy: Boolean;
+begin
+  if FOpening <> nil then
+  begin
+    FOpening.Pump;
+    OpenOpened;
+    exit;
+  end;
+  if not (FState.Source is TSqlSource) then exit;
+  src := TSqlSource(FState.Source);
+  what := src.Pump;
+  busy := src.BusyMs > 500;
+  if (what = puNothing) and (busy = FWasBusy) then exit;
+  FWasBusy := busy;
+  if what = puAll then
+  begin
+    KeepScroll;
+    FState.Clamp;
+    if FGuessOp and (FState.Pane = pnFilter) then OpenFilter(FState.PaneRef);
+    ShowAll;
+  end
+  else
+  begin
+    FGrid.DiscardBitmap;
+    if FState.HasTable then ShowSelection;
+  end;
 end;
 
 procedure TDataMain.ApplyLook(ADark: Boolean);
@@ -191,7 +410,8 @@ var
 begin
   table := FState.HasTable;
   if table and (FFind.TextHint <> 'find in ' + FState.View.Table) then FFind.TextHint := 'find in ' + FState.View.Table;
-  if table and (FFind.Text <> FState.View.AnyText) then FFind.Text := FState.View.AnyText;
+  { not while something is being typed there }
+  if table and (FFind.Text <> FState.View.AnyText) and not FFind.Focused then FFind.Text := FState.View.AnyText;
   if FState.Pane <> pnFilter then FField.Text := '';
   FSelecting := True;
   try
@@ -252,7 +472,7 @@ begin
   onTable := has and (FState.Face = faTable);
 
   Place(FStart, 0, y0, w, bottom - y0, not started);
-  if not started then BuildStart(FStart);
+  if not started then BuildStart(FStart, StartList);
 
   sideW := S_(196);
   Place(FSideHead, 0, y0, sideW, S_(62), started);
@@ -456,8 +676,9 @@ end;
 procedure TDataMain.OpenFilter(const ref: TColRef);
 var
   i: Integer;
-  more: Boolean;
+  more, pending: Boolean;
 begin
+  FGuessOp := False;
   FState.Pane := pnFilter;
   FState.PaneRef := ref;
   FState.Why := '';
@@ -470,7 +691,8 @@ begin
   else
   begin
     { a list to tick when there are few values, else a field to type in }
-    FState.Rows.Values(ref, 50, more);
+    FState.Source.ValueList(FState.View, ref, 50, more, pending);
+    FGuessOp := pending;
     if not more then FState.PaneOp := foOneOf
     else if RefKind(FState.Source, FState.View.Table, ref) = dkText then FState.PaneOp := foContains
     else FState.PaneOp := foIs;
@@ -512,7 +734,7 @@ end;
 
 procedure TDataMain.KeepScroll;
 begin
-  if not FGrid.Visible then exit;
+  if not FGrid.Visible or FState.Rows.Loading then exit;
   FState.TopRow := FGrid.TopRow;
   FState.LeftCol := FGrid.LeftCol;
 end;
@@ -563,6 +785,7 @@ begin
     cmFaceDef: FState.ShowFace(faDefinition);
     cmRefresh:
       begin
+        FState.Source.Forget;
         FState.Push;
         FState.Back;
       end;
@@ -598,6 +821,37 @@ begin
         FState.Pane := pnNone;
       end;
     cmPaneClose: FState.Pane := pnNone;
+    cmOpenConn:
+      begin
+        OpenSaved(Item.N);
+        exit;
+      end;
+    cmAddConn:
+      begin
+        EditConnection(-1);
+        exit;
+      end;
+    cmEditConn:
+      begin
+        EditConnection(Item.N);
+        exit;
+      end;
+    cmRemoveConn:
+      if Quiet or (QuestionDlg('mkdata', 'Forget "' + FSaved[Item.N].Name + '"? The database itself is not touched.',
+        mtConfirmation, [mrYes, 'Forget it', mrNo, 'Keep it'], 0) = mrYes) then
+      begin
+        if not Quiet then KeyringForget(AccountOf(FSaved[Item.N].Conn));
+        Delete(FSaved, Item.N, 1);
+        SaveConnections(ConnectionsFile, FSaved);
+      end;
+    cmOpenFile:
+      begin
+        Command(mcOpenFile);
+        exit;
+      end;
+    cmStopConnect: FreeAndNil(FOpening);
+    cmStop: if FState.Source is TSqlSource then TSqlSource(FState.Source).CancelAll;
+    cmRetry: if FState.Source is TSqlSource then TSqlSource(FState.Source).RetryNow;
     cmOp:
       begin
         FState.PaneOp := TFilterOp(Item.N);
@@ -661,15 +915,37 @@ begin
         FDefFind.Text := '';
       end;
   end;
-  if Cmd = cmOpenShop then FSideFind.Text := '';
+  if Cmd = cmOpenShop then
+  begin
+    FSideFind.Text := '';
+    Caption := 'mkdata';
+  end;
   if Cmd = cmTable then FDefFind.Text := '';
   ShowAll;
 end;
 
 procedure TDataMain.Command(Cmd: Integer);
+var
+  d: TOpenDialog;
 begin
   case Cmd of
     mcQuit: Close;
+    mcAddConn: EditConnection(-1);
+    mcClose:
+      begin
+        FreeAndNil(FOpening);
+        CloseDatabase;
+      end;
+    mcOpenFile:
+      begin
+        d := TOpenDialog.Create(Self);
+        try
+          d.Filter := 'SQLite files|*.sqlite;*.sqlite3;*.db;*.db3|All files|*';
+          if d.Execute then OpenFile(d.FileName);
+        finally
+          d.Free;
+        end;
+      end;
     mcDark:
       begin
         ApplyLook(not Dark);
@@ -708,6 +984,8 @@ begin
       FState.Push;
       FState.Back;
     end
+    else if (Key = VK_ESCAPE) and (FState.Source is TSqlSource) and (TSqlSource(FState.Source).BusyMs >= 0) then
+      TSqlSource(FState.Source).CancelAll
     else if (Key = VK_ESCAPE) and (FState.Pane <> pnNone) then FState.Pane := pnNone
     else if (Key = VK_F) and (Shift = [ssCtrl]) and FFind.Parent.Visible then
     begin

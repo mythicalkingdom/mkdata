@@ -1,0 +1,432 @@
+{ The window on real databases: an SQLite file made here, and a PostgreSQL server when MKDATA_PGTEST names one
+  (tools/testdb.sh).  Part of uSelfTest. }
+
+type
+  { a clock of the window's own: the longest time between two of its ticks is how long the window stood still }
+  TClock = class
+    Last, Worst: QWord;
+    procedure Tick(Sender: TObject);
+  end;
+
+procedure TClock.Tick(Sender: TObject);
+var
+  now_: QWord;
+begin
+  now_ := GetTickCount64;
+  if (Last > 0) and (now_ - Last > Worst) then Worst := now_ - Last;
+  Last := now_;
+end;
+
+procedure Idle(ms: Integer);
+var
+  until_: QWord;
+begin
+  until_ := GetTickCount64 + ms;
+  repeat
+    Application.ProcessMessages;
+    Sleep(5);
+  until GetTickCount64 >= until_;
+end;
+
+function Source: TSqlSource;
+begin
+  if M.State.Source is TSqlSource then Result := TSqlSource(M.State.Source) else Result := nil;
+end;
+
+{ until everything asked of the database has come and been drawn }
+procedure Settle;
+var
+  until_: QWord;
+begin
+  until_ := GetTickCount64 + 20000;
+  repeat
+    Idle(60);
+  until ((M.Opening = nil) and ((Source = nil) or Source.Idle)) or (GetTickCount64 > until_);
+  Idle(80);
+end;
+
+function CellAt(r, c: Integer): string;
+begin
+  Result := M.Grid.Model.CellText(r, c);
+end;
+
+procedure MakeShop(s: TDbSession; pg: Boolean);
+var
+  i: Integer;
+begin
+  s.Exec('create table customers(id integer primary key, name text not null unique, phone text)');
+  s.Exec('create table orders(id integer primary key, customer_id integer not null references customers(id), ordered date, ' +
+    'total numeric(10,2) constraint total_not_negative check (total >= 0), paid boolean, note text)');
+  s.Exec('create index orders_customer on orders(customer_id, ordered)');
+  for i := 1 to 40 do s.Exec(Format('insert into customers values (%d, ''Customer %d'', %s)', [i, i, BoolToStr(i mod 9 = 0, 'null', '''555-' + IntToStr(1000 + i) + '''')]));
+  if pg then
+    s.Exec('insert into orders select i, 1 + i % 40, date ''2026-01-01'' + i % 300, (i % 500) + 0.50, i % 3 = 0, null from generate_series(1, 5000) i')
+  else
+    s.Exec('insert into orders with recursive n(i) as (select 1 union all select i + 1 from n where i < 5000) ' +
+      'select i, 1 + i % 40, date(''2026-01-01'', ''+'' || (i % 300) || '' days''), (i % 500) + 0.5, i % 3 = 0, null from n');
+  s.Exec('create view big_orders as select * from orders where total > 400');
+  if pg then s.Exec('create view slow as select pg_sleep(30)::text as waited')
+  else s.Exec('create view slow as with recursive n(i) as (select 1 union all select i + 1 from n where i < 2000000000) select count(*) as waited from n');
+end;
+
+procedure Dialogs_;
+var
+  d: TConnDialog;
+  c: TDbSaved;
+  i: Integer;
+begin
+  d := TConnDialog.Create(M);
+  try
+    Check('an empty description is not tried', d.Wrong <> '');
+    for i := 0 to d.ControlCount - 1 do
+      if (d.Controls[i] is TButton) and (TButton(d.Controls[i]).Caption = '...') then
+        Check('a server has no file to browse for', not d.Controls[i].Visible);
+    c := Default(TDbSaved);
+    c.Name := 'Shop';
+    c.Conn.Host := 'db.invalid';
+    c.Conn.Port := 5433;
+    c.Conn.Database := 'shop';
+    c.Conn.User := 'ann';
+    c.Conn.SslMode := 'require';
+    c.AskPassword := True;
+    d.Fill(c);
+    c := d.Read;
+    Check('a description comes back as filled in', (d.Wrong = '') and (c.Name = 'Shop') and (c.Conn.Port = 5433) and (c.Conn.User = 'ann')
+      and (c.Conn.SslMode = 'require') and c.AskPassword and (c.Conn.Kind = skPostgres));
+  finally
+    d.Free;
+  end;
+end;
+
+{ the database's own program: one line for each row, the fields apart with | }
+function Program_(const conn: TDbConn; const password, statement: string): TStringArray;
+var
+  run: TProcess;
+  text, chunk: string;
+  i, got: Integer;
+begin
+  run := TProcess.Create(nil);
+  try
+    if conn.Kind = skSqlite then
+    begin
+      run.Executable := 'sqlite3';
+      run.Parameters.Add('-readonly');
+      run.Parameters.Add(conn.Database);
+      run.Parameters.Add(statement);
+    end
+    else
+    begin
+      run.Executable := 'psql';
+      run.Parameters.AddStrings(['-X', '-A', '-t', '-h', conn.Host, '-p', IntToStr(conn.Port), '-U', conn.User,
+        '-d', conn.Database, '-c', statement]);
+      for i := 1 to GetEnvironmentVariableCount do run.Environment.Add(GetEnvironmentString(i));
+      run.Environment.Add('PGPASSWORD=' + password);
+    end;
+    run.Options := [poUsePipes];
+    run.Execute;
+    text := '';
+    repeat
+      chunk := '';
+      SetLength(chunk, 65536);
+      got := run.Output.Read(chunk[1], Length(chunk));
+      text := text + Copy(chunk, 1, got);
+    until got <= 0;
+    run.WaitOnExit;
+  finally
+    run.Free;
+  end;
+  Result := Trim(text).Split(#10);
+end;
+
+{ what both databases must do in the window.  The database is open }
+procedure Browse(db: TDbSession; const conn: TDbConn; const password, kind: string);
+var
+  lines: TStringArray;
+  c, n: Integer;
+  sql, shown: string;
+  clock: TClock;
+  timer: TTimer;
+  start: QWord;
+
+  procedure Count_(const row: TDbRow; var stop: Boolean);
+  begin
+  end;
+
+  { what the database itself says of the statement in the strip }
+  function RowsOf(const statement: string): Integer;
+  var
+    cols: TDbResultColumns;
+    s: string;
+  begin
+    s := Trim(statement);
+    Delete(s, Length(s), 1);
+    Result := db.Run(s, nil, nil, cols);
+  end;
+
+begin
+  Check(kind + ': opened', (Source <> nil) and Source.Ready and (M.Caption <> 'mkdata'));
+  if Source = nil then exit;
+  Click(M.SidePage, 'orders');
+  Settle;
+  Check(kind + ': the rows are there', M.Grid.Visible and (M.State.Rows.Count = 5000) and M.State.Rows.CountExact
+    and (CellAt(1, Column('id')) = '1') and (Pos('Row 1 of 5,000 in orders', M.Status.LeftText) > 0));
+  Check(kind + ': only the table''s own columns', Length(M.State.View.Columns) = 6);
+  Check(kind + ': A12 the statement is on the screen', Has(M.SqlPage, 'select * from orders order by id;'));
+
+  { to the far end and back }
+  M.Grid.SelectCell(5000, 0);
+  M.Grid.ShowCell(5000, 0);
+  Settle;
+  Check(kind + ': the last row', CellAt(5000, 0) = '5000');
+  M.Grid.SelectCell(1, 0);
+  M.Grid.ShowCell(1, 0);
+  Settle;
+
+  { only the rows with the value one is looking at; the statement gives the same }
+  c := Column('customer_id');
+  ClickCell(1, c);
+  Click(M.ValuePage, 'Only rows with 2');
+  Settle;
+  Check(kind + ': filtered', (M.State.Rows.Count = 125) and Has(M.LinesPage, '125 of 5,000 rows'));
+  sql := Source.SqlText(M.State.View);
+  Check(kind + ': A12 the statement gives those rows', RowsOf(sql) = 125);
+  Click(M.LinesPage, 'customer_id = 2');
+  Settle;
+
+  Click(M.LinesPage, '+ Filter');
+  Click(M.PanePage, 'paid');
+  Settle;
+  Check(kind + ': the values to tick arrive', Has(M.PanePage, 'no 3,334') and Has(M.PanePage, 'yes 1,666'));
+  Click(M.PanePage, 'yes  1,666');
+  Settle;
+  Check(kind + ': ticked', (M.State.Rows.Count = 1666) and (CellAt(1, Column('paid')) = 'yes'));
+  Click(M.PanePage, 'Close');
+  Click(M.LinesPage, '+ Sort');
+  Click(M.PanePage, 'total');
+  Click(M.PanePage, 'largest first');
+  Settle;
+  Check(kind + ': sorted and filtered', Pos('499', CellAt(1, Column('total'))) = 1);
+  shown := CellAt(1, Column('id'));
+  lines := Program_(conn, password, Source.SqlText(M.State.View));
+  Check(kind + ': A12 psql or sqlite3 gives the same rows', (Length(lines) = 1666) and (lines[0].Split('|')[0] = shown)
+    and (lines[1].Split('|')[0] = CellAt(2, Column('id'))) and (lines[29].Split('|')[0] = CellAt(30, Column('id'))));
+  Click(M.ToolsPage, 'Refresh');
+  Settle;
+  Check(kind + ': the same after asking again', CellAt(1, Column('id')) = shown);
+  Snap('db-' + kind);
+
+  Click(M.LinesPage, '+ Columns');
+  Check(kind + ': the panel says what comes later', Has(M.PanelPage, 'related tables come') and (Pos('suggested', LowerCase(M.PanelPage.AllText)) = 0));
+  Click(M.PanelPage, 'note');
+  Settle;
+  Check(kind + ': a column taken away', Column('note') < 0);
+  Click(M.PanelHead, '×');
+
+  Click(M.ToolsPage, 'Definition');
+  Settle;
+  Check(kind + ': A13 the columns', Has(M.DefPage, 'customer_id') and Has(M.DefPage, 'not NULL') and Has(M.DefPage, 'primary key'));
+  Check(kind + ': A13 the keys and indexes', Has(M.DefPage, 'primary key (id)') and Has(M.DefPage, 'orders_customer') and Has(M.DefPage, '(customer_id, ordered)'));
+  Check(kind + ': A13 the foreign key', Has(M.DefPage, 'FOREIGN KEY (customer_id) REFERENCES customers'));
+  Check(kind + ': A13 the check', Has(M.DefPage, 'total_not_negative'));
+  Snap('def-' + kind);
+  Click(M.SidePage, 'customers');
+  Settle;
+  Click(M.ToolsPage, 'Definition');
+  Settle;
+  Check(kind + ': A13 who points here', Has(M.DefPage, 'orders: FOREIGN KEY (customer_id)'));
+  Click(M.ToolsPage, 'Table');
+  Settle;
+
+  { a record }
+  Click(M.ToolsPage, 'Record');
+  Settle;
+  Check(kind + ': the record', (M.State.Face = faRecord) and Has(M.RecordPage, 'Customer 1'));
+  Click(M.RecordPage, 'Next ›');
+  Settle;
+  Check(kind + ': the next one', Has(M.RecordPage, 'Customer 2'));
+  Click(M.ToolsPage, 'Table');
+
+  { a view: read in one go }
+  Click(M.SidePage, 'big_orders');
+  Settle;
+  n := M.State.Rows.Count;
+  Check(kind + ': a view', (n > 500) and M.State.Rows.CountExact and (Pos('a view', M.Status.LeftText) > 0));
+
+  { a statement that takes long: the window does not stand still, and Esc stops it }
+  clock := TClock.Create;
+  timer := TTimer.Create(nil);
+  timer.Interval := 10;
+  timer.OnTimer := @clock.Tick;
+  Click(M.SidePage, 'slow');
+  clock.Last := 0;
+  clock.Worst := 0;
+  Idle(1500);
+  Check(kind + ': waiting is said, with a way to stop', (Source.BusyMs > 1000) and Has(M.ValuePage, 'Loading') and Has(M.ValuePage, 'Stop'));
+  WriteLn('  ', kind, ': the window stood still for at most ', clock.Worst, ' ms while waiting');
+  Check(kind + ': the window never stops for 100 ms', clock.Worst <= 100);
+  start := GetTickCount64;
+  Press(VK_ESCAPE);
+  while (Source.BusyMs >= 0) and (GetTickCount64 - start < 5000) do Idle(20);
+  Idle(100);
+  Check(kind + ': Esc stops it within a second', (GetTickCount64 - start < 1000) and Has(M.LinesPage, 'Stopped'));
+  timer.Free;
+  clock.Free;
+  Click(M.SidePage, 'orders');
+  Settle;
+  Check(kind + ': and browsing goes on', M.State.Rows.Count = 5000);
+end;
+
+procedure SlowLine(const conn: TDbConn; const password: string);
+var
+  line: TProcess;
+  saved: TDbSaved;
+  port, answer: string;
+  start: QWord;
+  c: Char;
+
+  function Say(const command: string): string;
+  var
+    s: string;
+  begin
+    if command <> '' then
+    begin
+      s := command + #10;
+      line.Input.Write(s[1], Length(s));
+    end;
+    Result := '';
+    while line.Output.Read(c, 1) = 1 do
+      if c = #10 then break else Result := Result + c;
+  end;
+
+begin
+  line := TProcess.Create(nil);
+  try
+    line.Executable := 'python3';
+    line.Parameters.Add('-I');
+    line.Parameters.Add(ExtractFilePath(ParamStr(0)) + '..' + PathDelim + 'tools' + PathDelim + 'slowline');
+    line.Parameters.Add('--to');
+    line.Parameters.Add(conn.Host + ':' + IntToStr(conn.Port));
+    line.Options := [poUsePipes];
+    line.Execute;
+    answer := Say('');
+    port := Copy(answer, Pos(' ', answer) + 1, MaxInt);
+    Check('the slow line is up', StrToIntDef(port, 0) > 0);
+    if StrToIntDef(port, 0) = 0 then exit;
+    Say('delay 50');
+    saved := Default(TDbSaved);
+    saved.Name := 'Far shop';
+    saved.Conn := conn;
+    saved.Conn.Port := StrToInt(port);
+    Fresh;
+    M.StartOpen(saved, password);
+    Settle;
+    Check('over a slow line: opened', Source <> nil);
+    if Source = nil then exit;
+    start := GetTickCount64;
+    Click(M.SidePage, 'orders');
+    while (M.State.Rows.Loading or (CellAt(1, 0) <> '1')) and (GetTickCount64 - start < 5000) do Idle(10);
+    WriteLn('  first rows after ', GetTickCount64 - start, ' ms at 50 ms delay');
+    Check('at 50 ms the first rows show within a second', GetTickCount64 - start < 1000);
+    Settle;
+
+    Say('cut');
+    M.Grid.SelectCell(3000, 0);
+    M.Grid.ShowCell(3000, 0);
+    start := GetTickCount64;
+    while not Has(M.LinesPage, 'No connection to Far shop') and (GetTickCount64 - start < 8000) do Idle(50);
+    Check('the cut is said', Has(M.LinesPage, 'No connection to Far shop') and Has(M.LinesPage, 'Try now'));
+    M.Grid.SelectCell(1, 0);
+    M.Grid.ShowCell(1, 0);
+    Idle(200);
+    Check('what was on the screen is still there', (CellAt(1, 0) = '1') and (CellAt(20, 0) = '20'));
+    Snap('db-lost');
+    Say('restore');
+    Click(M.LinesPage, 'Try now');
+    start := GetTickCount64;
+    while Has(M.LinesPage, 'No connection') and (GetTickCount64 - start < 15000) do Idle(100);
+    Check('the line comes back', not Has(M.LinesPage, 'No connection'));
+    M.Grid.SelectCell(3000, 0);
+    M.Grid.ShowCell(3000, 0);
+    Settle;
+    Check('and the rows come', CellAt(3000, 0) = '3000');
+
+    { a server that says nothing: the window is not held, and one can give up }
+    Say('silent');
+    Fresh;
+    M.StartOpen(saved, password);
+    Idle(400);
+    Check('connecting is said, with a way to stop', Has(M.StartPage, 'Connecting to Far shop'));
+    start := GetTickCount64;
+    Click(M.StartPage, 'Stop');
+    Check('Stop gives up at once', (GetTickCount64 - start < 200) and (M.Opening = nil) and not Has(M.StartPage, 'Connecting'));
+  finally
+    M.CloseDatabase;
+    if line.Running then line.Terminate(0);
+    line.Free;
+  end;
+end;
+
+procedure Databases;
+var
+  dir, fileName: string;
+  conn: TDbConn;
+  p: TStringArray;
+  db: TDbSession;
+  saved: TDbSaved;
+begin
+  Where := 'database';
+  Fresh;
+  M.SetBounds(M.Left, M.Top, S_(1200), S_(800));
+  Application.ProcessMessages;
+  Check('the start screen offers both ways in', (ItemOf(M.StartPage, '+ Add a database') >= 0) and (ItemOf(M.StartPage, 'Open an SQLite file...') >= 0));
+  Dialogs_;
+
+  dir := GetTempDir + 'mkdata-self-' + IntToStr(GetProcessID) + PathDelim;
+  ForceDirectories(dir);
+  fileName := dir + 'shop.sqlite';
+  FileClose(FileCreate(fileName));
+  conn := Default(TDbConn);
+  conn.Kind := skSqlite;
+  conn.Database := fileName;
+  db := TLiteSession.Create;
+  db.Connect(conn, '', False);
+  MakeShop(db, False);
+  M.OpenFile(fileName);
+  Settle;
+  Browse(db, conn, '', 'sqlite');
+  Fresh;
+  M.OpenFile(dir + 'none.sqlite');
+  Settle;
+  Check('a file that is not there is said so', (M.State.Source = nil) and Has(M.StartPage, 'There is no database file'));
+  db.Free;
+  DeleteFile(fileName);
+  RemoveDir(dir);
+
+  p := GetEnvironmentVariable('MKDATA_PGTEST').Split('|');
+  if Length(p) <> 5 then
+  begin
+    WriteLn('  PostgreSQL in the window: skipped (MKDATA_PGTEST is not set)');
+    exit;
+  end;
+  conn := Default(TDbConn);
+  conn.Host := p[0];
+  conn.Database := p[1];
+  conn.User := p[2];
+  conn.Port := StrToInt(p[4]);
+  db := TPgSession.Create;
+  db.Connect(conn, p[3], False);
+  MakeShop(db, True);
+  db.Exec('analyze');
+  saved := Default(TDbSaved);
+  saved.Name := 'Test shop';
+  saved.Conn := conn;
+  Fresh;
+  M.StartOpen(saved, p[3] + 'x');
+  Settle;
+  Check('a wrong password is said so', (M.State.Source = nil) and Has(M.StartPage, 'password'));
+  M.StartOpen(saved, p[3]);
+  Settle;
+  Browse(db, conn, p[3], 'postgres');
+  SlowLine(conn, p[3]);
+  db.Free;
+end;

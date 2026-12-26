@@ -16,8 +16,8 @@ function RunSelfTest(f: TDataMain; const shot: string): Integer;
 implementation
 
 uses
-  Classes, SysUtils, Types, Forms, Controls, Graphics, StdCtrls, LCLType, uTheme, uGrid, uPage, uDataSource, uViews, uState,
-  uScreens, uVersion;
+  Classes, SysUtils, Types, Forms, Controls, Graphics, StdCtrls, LCLType, uTheme, uGrid, Process, ExtCtrls, uPage, uSqlSource, uDbTypes, uDbSession, uDbPg, uDbLite, uDbConnList, uConnDlg,
+  uDataSource, uViews, uState, uScreens, uVersion;
 
 type
   TGridPeek = class(TFlatGrid);      { to press the mouse on a cell as a user would }
@@ -433,8 +433,6 @@ begin
 
   { V4: what cannot be done says why }
   Fresh;
-  Click(M.StartPage, '+ Add a database');
-  Check('V4 add a database', Pos('comes with a later version', M.Status.LeftText) > 0);
   Click(M.StartPage, 'Open the sample shop');
   Click(M.ToolsPage, 'Record');
   Check('V4 record without a table', (M.State.Source <> nil) and not M.State.HasTable);
@@ -585,6 +583,8 @@ begin
   Check('the lines name at least one filter', Has(M.LinesPage, 'paid = no'));
 end;
 
+{$I uSelfTestDb.inc}
+
 function RunSelfTest(f: TDataMain; const shot: string): Integer;
 var
   size: Integer;
@@ -632,6 +632,9 @@ begin
   Snap('dark');
   f.Command(mcDark);
   Check('light again', (not Dark) and (GetSetting('dark', '') = '0'));
+
+  if shot <> '' then ShotBase := ChangeFileExt(shot, '');
+  Databases;
 
   WriteLn(Total - Fails, '/', Total, ' checks passed');
   Result := Fails;
