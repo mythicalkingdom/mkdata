@@ -39,6 +39,9 @@ function FilterText(src: TDataSource; const table: string; const f: TFilterItem)
 { links the database does not declare, judged by the names alone; nothing is checked or used here }
 function SuggestLinks(src: TDataSource): TLinks;
 
+{ a table as the screen names it: without its schema, unless another table has the same name }
+function TableLabel(source: TDataSource; const table: string): string;
+
 implementation
 
 function CopyView(const v: TView): TView;
@@ -373,6 +376,23 @@ begin
       end;
     end;
   end;
+end;
+
+function TableLabel(source: TDataSource; const table: string): string;
+var
+  info, other: TTableInfo;
+  name: string;
+begin
+  Result := table;
+  info := source.Info(table);
+  if info.Schema = '' then exit;
+  for name in source.Tables do
+    if name <> table then
+    begin
+      other := source.Info(name);
+      if (other.Bare = info.Bare) or (name = info.Bare) then exit;
+    end;
+  Result := info.Bare;
 end;
 
 end.

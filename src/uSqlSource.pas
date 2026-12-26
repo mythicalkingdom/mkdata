@@ -274,6 +274,11 @@ begin
     if c.Current then name := c.Name else name := c.Schema + '.' + c.Name;
     t := TSqlTable.Create;
     t.Info.Name := name;
+    if not c.Current then
+    begin
+      t.Info.Schema := c.Schema;
+      t.Info.Bare := c.Name;
+    end;
     t.Info.Comment := c.Comment;
     if c.IsView then t.Info.Kind := tkView else t.Info.Kind := tkTable;
     t.Info.RowCount := Min(c.Estimate, High(Integer));

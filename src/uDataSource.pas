@@ -27,7 +27,8 @@ type
   TTableKind = (tkTable, tkView);
 
   TTableInfo = record
-    Name, Comment: string;
+    Name, Comment: string;       { Name is what the table is asked for by: "schema.table" outside the usual schema }
+    Schema, Bare: string;        { '' and '' in the usual schema; else the two halves of Name }
     Kind: TTableKind;
     Columns: array of TDbColumn;
     Key: array of Integer;       { columns of the primary key; empty: none }

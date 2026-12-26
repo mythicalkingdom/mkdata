@@ -409,7 +409,8 @@ var
   table: Boolean;
 begin
   table := FState.HasTable;
-  if table and (FFind.TextHint <> 'find in ' + FState.View.Table) then FFind.TextHint := 'find in ' + FState.View.Table;
+  if table and (FFind.TextHint <> 'find in ' + TableLabel(FState.Source, FState.View.Table)) then
+    FFind.TextHint := 'find in ' + TableLabel(FState.Source, FState.View.Table);
   { not while something is being typed there }
   if table and (FFind.Text <> FState.View.AnyText) and not FFind.Focused then FFind.Text := FState.View.AnyText;
   if FState.Pane <> pnFilter then FField.Text := '';

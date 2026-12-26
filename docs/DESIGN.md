@@ -194,6 +194,7 @@ The name is filled in from the database. With no connection yet, this form and t
 * A foreign key shows its number with ›. The name behind it is offered as an ordinary column of the related table. When a table is opened for the first time, that one column is added for up to three foreign keys, and stands in the Columns line like any other, with its ×. So the first thing seen of a related table is already an example of it. Which column is "the name" is
   guessed (name, title, label, description, code, else the first text column) and can be changed in the panel.
 * A column from elsewhere is titled with its way, `customer › name`, and has a slightly different ground.
+* The list of tables is grouped by schema: the usual one under TABLES and VIEWS, each other under its name, with plain table names. Elsewhere a table shows its schema only when another has the same name; the SQL always does.
 * A title sorts when clicked, **added after the sorts already there**: upwards, then downwards, then out again, leaving the others. ↓ shows it, numbered when there are several, and the Sort line says it; "Clear sort" there takes all away. With several, each has a grip and is dragged along that line to change which sorts first. ▾ opens sort, filter by this column, hide. Drag to move.
 * No value shows as a faint `NULL`, an empty text as nothing.
 * Schemas are headings in the list; the usual one is just "Tables". Tabs appear above when more than one table is open.

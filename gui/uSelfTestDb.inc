@@ -64,6 +64,14 @@ begin
   else
     s.Exec('insert into orders with recursive n(i) as (select 1 union all select i + 1 from n where i < 5000) ' +
       'select i, 1 + i % 40, date(''2026-01-01'', ''+'' || (i % 300) || '' days''), (i % 500) + 0.5, i % 3 = 0, null from n');
+  if pg then
+  begin
+    { a second schema, with one name of its own and one that the first has too }
+    s.Exec('create schema extra');
+    s.Exec('create table extra.parts(id integer primary key, label text)');
+    s.Exec('create table extra.orders(id integer primary key)');
+    s.Exec('insert into extra.parts values (1, ''bolt'')');
+  end;
   s.Exec('create view big_orders as select * from orders where total > 400');
   if pg then s.Exec('create view slow as select pg_sleep(30)::text as waited')
   else s.Exec('create view slow as with recursive n(i) as (select 1 union all select i + 1 from n where i < 2000000000) select count(*) as waited from n');
@@ -366,6 +374,27 @@ begin
   end;
 end;
 
+{ tables of another schema are under its name, and go without it elsewhere unless that would be unclear }
+procedure Schemas;
+begin
+  Check('the other schema has its heading', Has(M.SidePage, 'extra (schema)') and (ItemOf(M.SidePage, 'extra.parts') < 0));
+  Click(M.SidePage, 'parts', 'extra  (schema)');
+  Settle;
+  Check('a table there goes by its own name', Has(M.LinesPage, 'parts: 2 of 2') and not Has(M.LinesPage, 'extra.parts')
+    and (Pos('Row 1 of 1 in parts', M.Status.LeftText) > 0));
+  Check('the statement keeps the schema', Has(M.SqlPage, 'from extra.parts'));
+  Click(M.ToolsPage, 'Definition');
+  Settle;
+  Check('the definition names the schema', Has(M.LinesPage, 'table in schema extra'));
+  Snap('db-schemas');
+  Click(M.ToolsPage, 'Table');
+  Click(M.SidePage, 'orders', 'extra  (schema)');
+  Settle;
+  Check('a name that two have keeps its schema', Has(M.LinesPage, 'extra.orders: 1 of 1'));
+  Click(M.SidePage, 'orders');
+  Settle;
+end;
+
 procedure Databases;
 var
   dir, fileName: string;
@@ -427,6 +456,7 @@ begin
   M.StartOpen(saved, p[3]);
   Settle;
   Browse(db, conn, p[3], 'postgres');
+  Schemas;
   SlowLine(conn, p[3]);
   db.Free;
 end;

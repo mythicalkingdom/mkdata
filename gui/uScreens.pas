@@ -200,32 +200,88 @@ end;
 
 procedure BuildSide(p: TPage; st: TAppState; const find: string);
 var
-  name, pass: string;
+  name: string;
+  schemas: array of string;
   i: Integer;
   kind: TTableKind;
+  t: TTableInfo;
+  known: Boolean;
+
+  function Wanted(const t: TTableInfo; const schema: string; kind: TTableKind): Boolean;
+  begin
+    Result := (t.Schema = schema) and (t.Kind = kind) and ((find = '') or (Pos(LowerCase(find), LowerCase(t.Name)) > 0));
+  end;
+
+  function Any(const schema: string; kind: TTableKind): Boolean;
+  var
+    name: string;
+  begin
+    for name in st.Source.Tables do
+      if Wanted(st.Source.Info(name), schema, kind) then exit(True);
+    Result := False;
+  end;
+
+  procedure List(const schema: string; kind: TTableKind);
+  var
+    name, shown: string;
+    i: Integer;
+    t: TTableInfo;
+  begin
+    for name in st.Source.Tables do
+    begin
+      t := st.Source.Info(name);
+      if not Wanted(t, schema, kind) then continue;
+      if schema = '' then shown := name else shown := t.Bare;       { the heading says the schema }
+      if st.HasTable and (st.View.Table = name) then i := p.Add(ikRow, shown, cmTable, [isOn])
+      else i := p.Add(ikRow, shown, cmTable);
+      p.Arg(i, 0, name);
+      p.NewLine(23);
+    end;
+  end;
+
+  procedure Head(const text: string; style: TItemStyle);
+  begin
+    p.Add(ikText, text, 0, style);
+    p.NewLine(20);
+  end;
+
 begin
   p.Clear;
   p.Left_ := S_(6);
   p.X := p.Left_;
-  p.Add(ikText, 'SAVED VIEWS', 0, [isHeading, isSmall]);
-  p.NewLine(20);
+  Head('SAVED VIEWS', [isHeading, isSmall]);
   p.Add(ikText, '  none yet', 0, [isMuted, isSmall]);
   p.NewLine(26);
-  for kind := tkTable to tkView do
+  schemas := nil;
+  for name in st.Source.Tables do
   begin
-    if kind = tkTable then pass := 'TABLES' else pass := 'VIEWS';
-    p.Add(ikText, pass, 0, [isHeading, isSmall]);
-    p.NewLine(20);
-    for name in st.Source.Tables do
-      if (st.Source.Info(name).Kind = kind) and ((find = '') or (Pos(LowerCase(find), LowerCase(name)) > 0)) then
-      begin
-        if st.HasTable and (st.View.Table = name) then i := p.Add(ikRow, name, cmTable, [isOn])
-        else i := p.Add(ikRow, name, cmTable);
-        p.Arg(i, 0, name);
-        p.NewLine(23);
-      end;
-    p.NewLine(8);
+    t := st.Source.Info(name);
+    if t.Schema = '' then continue;
+    known := False;
+    for i := 0 to High(schemas) do
+      if schemas[i] = t.Schema then known := True;
+    if not known then Insert(t.Schema, schemas, Length(schemas));
   end;
+  { the usual schema first; its empty headings go when everything is elsewhere }
+  for kind := tkTable to tkView do
+    if (Length(schemas) = 0) or Any('', kind) then
+    begin
+      if kind = tkTable then Head('TABLES', [isHeading, isSmall]) else Head('VIEWS', [isHeading, isSmall]);
+      List('', kind);
+      p.NewLine(8);
+    end;
+  for i := 0 to High(schemas) do
+    if Any(schemas[i], tkTable) or Any(schemas[i], tkView) then
+    begin
+      Head(schemas[i] + '  (schema)', [isHeading, isSmall]);
+      List(schemas[i], tkTable);
+      if Any(schemas[i], tkView) then
+      begin
+        Head('  views', [isMuted, isSmall]);
+        List(schemas[i], tkView);
+      end;
+      p.NewLine(8);
+    end;
   p.Done;
 end;
 
@@ -357,7 +413,8 @@ begin
   if st.Face = faDefinition then
   begin
     if t.Kind = tkView then text := 'view' else text := 'table';
-    text := st.View.Table + '    ' + text;
+    if t.Schema <> '' then text := text + ' in schema ' + t.Schema;
+    text := TableLabel(st.Source, st.View.Table) + '    ' + text;
     if t.RowsAbout then text := text + '    about ' + Thousands(t.RowCount) + ' rows'
     else if t.RowCount >= 0 then text := text + '    ' + Thousands(t.RowCount) + ' rows';
     p.Add(ikText, text + '    ' + t.Comment, 0);
@@ -377,7 +434,7 @@ begin
       if Length(ref.Path) = 0 then Inc(own);
     p.Add(ikText, 'Columns', cmPanel, [isMuted]);
     p.Gap;
-    p.Add(ikText, st.View.Table + ': ' + IntToStr(own) + ' of ' + IntToStr(Length(t.Columns)), cmPanel);
+    p.Add(ikText, TableLabel(st.Source, st.View.Table) + ': ' + IntToStr(own) + ' of ' + IntToStr(Length(t.Columns)), cmPanel);
     p.Gap(12);
     limit := p.WidthOf(ikButton, ColumnsWords(st)) + p.WidthOf(ikButton, '+99 more') + S_(24);
     hidden := 0;
@@ -815,10 +872,10 @@ begin
   if st.Source = nil then exit('Click a database to see its tables');
   if not st.HasTable then exit('Choose a table to see its rows');
   if st.Rows.Loading then Result := 'Waiting for the database… Esc stops'
-  else if st.Rows.Count = 0 then Result := 'No rows in ' + st.View.Table
+  else if st.Rows.Count = 0 then Result := 'No rows in ' + TableLabel(st.Source, st.View.Table)
   else
   begin
-    Result := 'Row ' + Thousands(st.Row + 1) + ' of ' + About(st) + Thousands(st.Rows.Count) + ' in ' + st.View.Table;
+    Result := 'Row ' + Thousands(st.Row + 1) + ' of ' + About(st) + Thousands(st.Rows.Count) + ' in ' + TableLabel(st.Source, st.View.Table);
     if st.Rows.Count < st.Rows.TotalCount then Result := Result + ' (' + Thousands(st.Rows.TotalCount) + ' without the filter)';
   end;
   Result := Result + '     READ-ONLY · ' + st.WhyReadOnly;

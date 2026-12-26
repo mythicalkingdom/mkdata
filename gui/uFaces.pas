@@ -751,7 +751,7 @@ begin
     end;
   for s in d.ReferencedBy do
   begin
-    Other(s.Split(#9)[0], s.Split(#9)[0] + ': ' + s.Split(#9)[1]);
+    Other(s.Split(#9)[0], TableLabel(st.Source, s.Split(#9)[0]) + ': ' + s.Split(#9)[1]);
     Inc(k);
   end;
   if k = 0 then p.Add(ikText, 'none', 0);
