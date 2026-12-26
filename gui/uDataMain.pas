@@ -815,9 +815,10 @@ begin
         FState.PaneRef := Item.Ref;
       end;
     cmSortWay: FState.AddSort(Item.Ref, Item.N = 1);
+    cmClearSort: FState.ClearSort;
     cmSortUp, cmSortDown:
       begin
-        FState.SortBy(Item.Ref, Cmd = cmSortDown);
+        FState.AddSort(Item.Ref, Cmd = cmSortDown);
         FState.Pane := pnNone;
       end;
     cmPaneClose: FState.Pane := pnNone;

@@ -60,6 +60,7 @@ const
   cmStopConnect = 49;
   cmStop = 50;
   cmRetry = 51;
+  cmClearSort = 52;
 
   NotYet = 'comes with a later version';
 
@@ -451,6 +452,13 @@ begin
       end;
     if p.X + p.WidthOf(ikButton, '+ Sort') > p.Width then p.NewLine(26);
     p.Add(ikButton, '+ Sort', cmAddSort);
+    { one column alone has its × }
+    if Length(st.View.Order) > 1 then
+    begin
+      p.Gap(6);
+      if p.X + p.WidthOf(ikButton, 'Clear sort') > p.Width then p.NewLine(26);
+      p.Add(ikButton, 'Clear sort', cmClearSort);
+    end;
     if st.MoreRight then
     begin
       p.Gap(24);

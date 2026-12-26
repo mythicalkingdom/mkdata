@@ -67,8 +67,9 @@ type
     procedure OneRowFor(const path: TLinkPath);
 
     procedure ToggleRef(const ref: TColRef);
+    { a click on a title: added after the others, upwards; then turned downwards; then taken out again }
     procedure CycleSort(const ref: TColRef);
-    procedure SortBy(const ref: TColRef; desc: Boolean);
+    procedure ClearSort;
     procedure RemoveSort(i: Integer);
     procedure AddSort(const ref: TColRef; desc: Boolean);    { after the others; a column already there is turned }
     procedure FlipSort(i: Integer);
@@ -382,22 +383,25 @@ begin
   Refresh_;
 end;
 
-procedure TAppState.SortBy(const ref: TColRef; desc: Boolean);
+procedure TAppState.CycleSort(const ref: TColRef);
+var
+  i: Integer;
 begin
-  Push;
-  SetLength(View.Order, 1);
-  View.Order[0].Ref := ref;
-  View.Order[0].Desc := desc;
-  Refresh_;
+  for i := 0 to High(View.Order) do
+    if SameRef(View.Order[i].Ref, ref) then
+    begin
+      if View.Order[i].Desc then RemoveSort(i) else FlipSort(i);
+      exit;
+    end;
+  AddSort(ref, False);
 end;
 
-procedure TAppState.CycleSort(const ref: TColRef);
+procedure TAppState.ClearSort;
 begin
-  if (Length(View.Order) = 1) and SameRef(View.Order[0].Ref, ref) then
-  begin
-    if not View.Order[0].Desc then SortBy(ref, True) else RemoveSort(0);
-  end
-  else SortBy(ref, False);
+  if Length(View.Order) = 0 then exit;
+  Push;
+  View.Order := nil;
+  Refresh_;
 end;
 
 procedure TAppState.RemoveSort(i: Integer);

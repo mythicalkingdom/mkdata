@@ -13,6 +13,7 @@ type
     FState: TAppState;
     FWidths: array of Integer;          { 96 dpi pixels }
     FMeasured: TRowset;                 { the rows the widths were taken from, once they had come }
+    FColumns: string;                   { and the table and columns they are for }
   public
     constructor Create(state: TAppState);
     procedure Reload;                    { the view or its rows changed }
@@ -42,7 +43,10 @@ begin
   Result := ColTitle(state.Source, state.View.Columns[c]);
   for i := 0 to High(state.View.Order) do
     if SameRef(state.View.Order[i].Ref, state.View.Columns[c]) then
+    begin
       if state.View.Order[i].Desc then Result := Result + ' ↓' else Result := Result + ' ↑';
+      if Length(state.View.Order) > 1 then Result := Result + IntToStr(i + 1);
+    end;
 end;
 
 function CellShow(state: TAppState; r, c: Integer): string;
@@ -82,22 +86,35 @@ end;
 procedure TRowModel.Reload;
 var
   c, r, w, n: Integer;
+  columns: string;
+
+  { the title with its arrow and number, and the ▾ }
+  function TitleWidth(c: Integer): Integer;
+  begin
+    Result := Length(UTF8Decode(TitleText(FState, c))) * 8 + 34;
+  end;
+
 begin
   n := 0;
   if FState.HasTable then n := Length(FState.View.Columns);
-  { widths are taken once: they must not move as pages come and go }
-  if (n = Length(FWidths)) and FState.HasTable and (FMeasured = FState.Rows) then
+  columns := '';
+  if FState.HasTable then columns := FState.View.Table;
+  for c := 0 to n - 1 do columns := columns + #9 + uViews.ColTitle(FState.Source, FState.View.Columns[c]);
+  { widths are taken once: they must not move as pages come and go.  A title that has grown still gets its room }
+  if FState.HasTable and (columns = FColumns) and (FMeasured = FState.Rows) then
   begin
+    for c := 0 to n - 1 do FWidths[c] := Max(FWidths[c], Min(TitleWidth(c), 260));
     Changed;
     exit;
   end;
+  FColumns := columns;
   FMeasured := nil;
   if FState.HasTable and not FState.Rows.Loading and (FState.Rows.Count > 0)
     and (FState.Rows.Value(0, 0).State <> dsPending) then FMeasured := FState.Rows;
   SetLength(FWidths, n);
   for c := 0 to n - 1 do
   begin
-    w := Length(UTF8Decode(TitleText(FState, c))) * 8 + 34;
+    w := TitleWidth(c);
     for r := 0 to Min(FState.Rows.Count, 40) - 1 do
       w := Max(w, Length(UTF8Decode(CellShow(FState, r, c))) * 8 + 18);
     FWidths[c] := EnsureRange(w, 56, 260);

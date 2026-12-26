@@ -17,7 +17,7 @@ implementation
 
 uses
   Classes, SysUtils, Types, Forms, Controls, Graphics, StdCtrls, LCLType, uTheme, uGrid, Process, ExtCtrls, uPage, uSqlSource, uDbTypes, uDbSession, uDbPg, uDbLite, uDbConnList, uConnDlg,
-  uDataSource, uViews, uState, uScreens, uVersion;
+  uDataSource, uViews, uState, uScreens, uRowModel, uVersion;
 
 type
   TGridPeek = class(TFlatGrid);      { to press the mouse on a cell as a user would }
@@ -205,6 +205,8 @@ begin
   for i := 0 to M.State.Rows.Count - 1 do Result := Result + M.State.Rows.RowKey(i) + ' ';
 end;
 
+procedure WholeAndWorded(const what: string); forward;
+
 procedure Tasks;
 var
   c, r, i, n: Integer;
@@ -272,6 +274,26 @@ begin
   Click(M.LinesPage, 'then ordered, oldest first');
   Click(M.LinesPage, 'paid, largest first');
   Check('each is taken away with its ×', Length(M.State.View.Order) = 0);
+
+  { the same built by clicking titles: each adds, turns, then leaves the others }
+  ClickCell(0, Column('paid'));
+  Check('one column: no number, no Clear sort', (TitleText(M.State, Column('paid')) = 'paid ↑') and (ItemOf(M.LinesPage, 'Clear sort') < 0));
+  ClickCell(0, Column('ordered'));
+  Check('a second title adds to the sort', (Length(M.State.View.Order) = 2) and Has(M.LinesPage, 'then ordered, oldest first'));
+  Check('the titles are numbered', (TitleText(M.State, Column('paid')) = 'paid ↑1') and (TitleText(M.State, Column('ordered')) = 'ordered ↑2'));
+  ClickCell(0, Column('paid'));
+  Check('again turns it, in its place', (Length(M.State.View.Order) = 2) and M.State.View.Order[0].Desc and not M.State.View.Order[1].Desc);
+  Snap('sorted');
+  Check('a numbered title has its room', M.Grid.Model.ColWidth(Column('paid')) >= 7 * 8 + 34);
+  ClickCell(0, Column('paid'));
+  Check('a third time takes out that one only', (Length(M.State.View.Order) = 1) and Has(M.LinesPage, 'ordered, oldest first'));
+  ClickCell(0, Column('total'));
+  WholeAndWorded('two sorts');
+  Click(M.LinesPage, 'Clear sort');
+  Check('Clear sort takes all away', (Length(M.State.View.Order) = 0) and Has(M.LinesPage, 'the order of the key'));
+  Click(M.ToolsPage, '‹ Back');
+  Check('and Back brings them again', Length(M.State.View.Order) = 2);
+  Click(M.LinesPage, 'Clear sort');
   Click(M.LinesPage, 'Filter (WHERE)');
   Check('so does the name of the Filter line', Has(M.PanePage, 'Filter by which column?'));
   Click(M.PanePage, 'Close');

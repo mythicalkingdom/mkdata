@@ -226,6 +226,11 @@ To be tried when the milestone needs it:
 * A connection is read-only. The password is kept in the keyring only if asked, never in `connections.ini`. A keyring that refuses to store says nothing; the password is asked again next time.
 * Checked: first rows after about 120 ms at 50 ms delay; the window stood still 15 ms at most during a slow query; the strip's SQL gives the same rows in `psql` and `sqlite3`. All on loopback with PostgreSQL 17. Not tried: a real VPN, the real keyring from mkdata's dialog, Windows.
 
+## Sorting by clicking (2026-12-26)
+
+* The owner found that clicking a title threw away a sort of several columns. Now a title, the ▾ menu and "+ Sort" all add to the sort; "Clear sort" (shown for two or more) or each × takes away. To sort by another column instead, clear first.
+* Not Ctrl+click or Shift+click for adding: nothing on the screen would show it.
+
 ## Database fixes in mksheet since mkdb began
 
 (None yet. List them here from M2 to M6, so that they are carried over.)
