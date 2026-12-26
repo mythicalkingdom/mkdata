@@ -190,7 +190,7 @@ To be tried when the milestone needs it:
 * That `KILL QUERY`, `PQcancel` and `sqlite3_interrupt` behave as planned with sessions that stay open (M2, M5).
 * That the MariaDB library needs nothing special when used from several threads (`mysql_thread_init`) (M5).
 * That the screens meet V1 to V8: the drawings were checked against them by reading, no more. The rows' share of the height is a sum of planned heights (M1).
-* How well guessing links and "the name" of a record works on real tables (M4). Likewise how quick counts are when the child's column has no index.
+* How well guessing links and "the name" of a record works on real tables (M4). Counts over an unindexed column were measured to 200,000 rows, not to millions.
 * `CLIENT_FOUND_ROWS`, `INSERT ... RETURNING` with triggers, and strict mode on MariaDB 10.6 (M7). The error numbers in DESIGN come from general knowledge of the databases and are checked by the M7 tests.
 * How quick `OFFSET` jumps are on really large tables (M3), and the grid with tens of millions of rows; its demo uses a million.
 * SQLite files in WAL mode in a folder that cannot be written (M3).
@@ -201,8 +201,8 @@ To be tried when the milestone needs it:
 
 * The rows' share of the window's height (V8), with two filters and the SQL strip: 68 % at 1200 × 800, 56 % at 1000 × 700. V8 asks 65 % at the larger size only.
 * The window is checked in light at both sizes; dark only for its colours and by one picture.
-* In DESIGN and not built: dragging a column to another place, dragging the SQL strip's edge, tabs for several open tables, remembered columns and widths, the values list's "too many rows" after 2 seconds (M3), linking by hand and the list of all links (M4).
-* Accepted links are kept in `mkdata.ini`; they move to `mkdata.sqlite` with `uStore` (M4).
+* In DESIGN and not built: dragging a column to another place, dragging the SQL strip's edge, tabs for several open tables, remembered columns and widths, the values list's "too many rows" after 2 seconds (M3).
+* Accepted links are kept in `mkdata.ini` and named views in `views.json`; `uStore` with `mkdata.sqlite` was not needed for them.
 
 ## Found at M2
 
