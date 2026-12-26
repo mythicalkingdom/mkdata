@@ -232,6 +232,16 @@ To be tried when the milestone needs it:
 * Not Ctrl+click or Shift+click for adding: nothing on the screen would show it.
 * The order of precedence is changed by dragging the sorts on the Sort line, shown by a grip of dots when there are two or more. No keyboard way yet.
 
+## M4, first part: declared links on real databases (2026-12-26)
+
+* A view with related columns is read as a sub-select: the table, "one" relatives left joined on unique columns, each number of "several" a sub-select of its own. Where, order, paging and counting then work on it as on a table. The statement in the strip is written as plain joins.
+* This differs from DESIGN, which has the numbers fetched in a second statement so that the page never waits for them. Without an index on the foreign key a page of 200 may be slow on large tables. To be measured, and changed if it is.
+* Links come from foreign keys of one column to a unique one, read from the text of the catalogue. Compound keys stay sentences in the definition.
+* Where mkdata would wait for an answer (the record a key leads to, how many rows a record has) it asks a worker and shows "…". On a database, › on a key shows the rows with that value, and the filter line says so.
+* Averages are rounded to two places.
+* SQLite compares a number sent as text as text beside a column without a declared type (a total, a computed column of a view): decimals are now bound as numbers.
+* Not yet: suggested links, linking by hand, the list of links, named views.
+
 ## Database fixes in mksheet since mkdb began
 
 (None yet. List them here from M2 to M6, so that they are carried over.)

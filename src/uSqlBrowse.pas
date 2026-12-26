@@ -6,13 +6,17 @@ unit uSqlBrowse;
 interface
 
 uses
-  Classes, SysUtils, uDbTypes, uSqlText, uDataSource;
+  Classes, SysUtils, uDbTypes, uSqlText, uDataSource, uViews;
 
 type
   TBrowseColumn = record
     Name: string;
     Kind: uDataSource.TDbKind;
     NotNull, Binary: Boolean;
+    Raw: Boolean;                      { written unquoted (SQLite's rowid) }
+    Ref: TColRef;                      { a related column: what it is.  Empty path: the table's own }
+    Expr: string;                      { in the statement that is shown: how the column is written; '' by its name }
+    Alias: string;                     { and the name a related one is given there }
   end;
 
   { what is needed to write SQL about a table }
@@ -22,6 +26,7 @@ type
     Columns: array of TBrowseColumn;   { the table's, then SQLite's rowid when it serves as the key }
     Shown: Integer;                    { how many of them are the table's own }
     Key: array of Integer;             { empty: rows cannot be told apart }
+    Always: string;                    { a condition that is part of the table as looked at; '' none }
   end;
 
   TSortColumn = record
@@ -40,6 +45,8 @@ type
   end;
 
 function ColumnOf(const b: TBrowse; const name: string): Integer;
+{ a column of the table, or a related one that the statement has been shaped to hold; -1 }
+function RefColumn(const b: TBrowse; const ref: TColRef): Integer;
 { what was chosen to sort by, then the key, so that every row has one place }
 function SortOf(const b: TBrowse; const view: TView): TSort;
 { without the filter at skip; '' when nothing filters }
@@ -106,10 +113,21 @@ begin
   Result := -1;
 end;
 
+function RefColumn(const b: TBrowse; const ref: TColRef): Integer;
+var
+  i: Integer;
+begin
+  if Length(ref.Path) = 0 then exit(ColumnOf(b, ref.Column));
+  for i := b.Shown to High(b.Columns) do
+    if (Length(b.Columns[i].Ref.Path) > 0) and SameRef(b.Columns[i].Ref, ref) then exit(i);
+  Result := -1;
+end;
+
 function Name_(const b: TBrowse; c: Integer): string;
 begin
   { SQLite's rowid is not quoted: in quotes an unknown name would become a text }
-  if c >= b.Shown then Result := b.Columns[c].Name else Result := SqlName(b.Dialect, b.Columns[c].Name);
+  if b.Columns[c].Expr <> '' then Result := b.Columns[c].Expr
+  else if b.Columns[c].Raw then Result := b.Columns[c].Name else Result := SqlName(b.Dialect, b.Columns[c].Name);
 end;
 
 { a value of the view, as the database's kind for the column }
@@ -125,6 +143,9 @@ begin
   else
     k := uDbTypes.dkText;
   end;
+  { SQLite takes a number sent as text for a number only beside a column with a declared type: not beside a total, or a
+    computed column of a view }
+  if (b.Dialect = sdSqlite) and (k = uDbTypes.dkDecimal) then k := uDbTypes.dkFloat;
   Result := DbText(v.Text, k);
 end;
 
@@ -147,8 +168,7 @@ begin
   Result := nil;
   for i := 0 to High(view.Order) do
   begin
-    c := -1;
-    if Length(view.Order[i].Ref.Path) = 0 then c := ColumnOf(b, view.Order[i].Ref.Column);
+    c := RefColumn(b, view.Order[i].Ref);
     if c >= 0 then Add(c, view.Order[i].Desc);
   end;
   for c in b.Key do Add(c, False);
@@ -238,11 +258,11 @@ var
   ref: TColRef;
   any: string;
 begin
-  Result := '';
+  Result := b.Always;
   for i := 0 to High(view.Filter) do
   begin
-    if (i = skip) or (Length(view.Filter[i].Ref.Path) > 0) then continue;
-    c := ColumnOf(b, view.Filter[i].Ref.Column);
+    if i = skip then continue;
+    c := RefColumn(b, view.Filter[i].Ref);
     if c >= 0 then And_(Result, Condition(b, view.Filter[i], c, binder));
   end;
   if view.AnyText <> '' then
@@ -250,8 +270,7 @@ begin
     any := '';
     for ref in view.Columns do
     begin
-      c := -1;
-      if Length(ref.Path) = 0 then c := ColumnOf(b, ref.Column);
+      c := RefColumn(b, ref);
       if (c < 0) or (b.Columns[c].Kind <> uDataSource.dkText) or b.Columns[c].Binary then continue;
       if any <> '' then any := any + ' or ';
       any := any + Contains(b, c, DbText(view.AnyText), binder) + ' > 0';
@@ -268,7 +287,8 @@ begin
   for s in sort do
   begin
     if Result <> '' then Result := Result + ', ';
-    Result := Result + Name_(b, s.Column);
+    if b.Columns[s.Column].Alias <> '' then Result := Result + SqlName(b.Dialect, b.Columns[s.Column].Alias)
+    else Result := Result + Name_(b, s.Column);
     if s.Desc <> reversed then Result := Result + ' desc';
   end;
 end;
@@ -371,7 +391,7 @@ var
 begin
   skip := -1;
   for i := 0 to High(view.Filter) do
-    if (Length(view.Filter[i].Ref.Path) = 0) and (view.Filter[i].Ref.Column = b.Columns[column].Name) then skip := i;
+    if RefColumn(b, view.Filter[i].Ref) = column then skip := i;
   name := Name_(b, column);
   Result := 'select ' + name + ', count(*) from ' + b.Table;
   w := WhereSql(b, view, binder, skip);
@@ -395,14 +415,16 @@ begin
     own := 0;
     for ref in view.Columns do
     begin
-      c := -1;
-      if Length(ref.Path) = 0 then c := ColumnOf(b, ref.Column);
+      c := RefColumn(b, ref);
       if c < 0 then continue;
       if c = own then Inc(own) else own := -1000;
       if list <> '' then list := list + ', ';
       list := list + Name_(b, c);
+      if b.Columns[c].Alias <> '' then list := list + ' as ' + SqlName(b.Dialect, b.Columns[c].Alias);
     end;
-    if (own = b.Shown) or (list = '') then list := '*';
+    { a star only when the statement holds nothing but the table's own columns }
+    if ((own = b.Shown) and ((Length(b.Columns) = b.Shown) or b.Columns[High(b.Columns)].Raw) and (b.Columns[0].Expr = ''))
+      or (list = '') then list := '*';
     Result := 'select ' + list + #10'from ' + b.Table;
     w := WhereSql(b, view, binder);
     if w <> '' then Result := Result + #10'where ' + w;

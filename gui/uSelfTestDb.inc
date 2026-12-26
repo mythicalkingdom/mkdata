@@ -146,6 +146,82 @@ begin
   Result := Trim(text).Split(#10);
 end;
 
+{ columns from related tables: the lines stay as they are; sorting and filtering by them; going there and back.
+  Orders: 5000 of them, 125 for each of 40 customers }
+procedure Related(const conn: TDbConn; const password, kind: string);
+var
+  lines: TStringArray;
+  c, i: Integer;
+  total: string;
+begin
+  Click(M.SidePage, 'customers');
+  Settle;
+  Click(M.LinesPage, '+ Columns, related tables');
+  Settle;
+  Check(kind + ': several are offered as numbers', Has(M.PanelPage, 'SEVERAL for each row') and Has(M.PanelPage, '125 rows'));
+  Click(M.PanelPage, 'how many (COUNT)', '▾ orders');
+  Settle;
+  Click(M.PanelPage, 'total of total (SUM)', '▾ orders');
+  Settle;
+  c := Column('orders: how many');
+  Check(kind + ': the number is there, the lines the same', (c >= 0) and (M.State.Rows.Count = 40) and (CellAt(1, c) = '125 ›')
+    and (CellAt(40, c) = '125 ›'));
+  Click(M.PanelHead, '×');
+  c := Column('orders: total of total');
+  { sorted by a total: every customer once, and the database''s own program agrees }
+  ClickCell(0, c);
+  ClickCell(0, c);
+  Settle;
+  total := CellAt(1, c);
+  lines := Program_(conn, password, Source.SqlText(M.State.View));
+  Check(kind + ': sorted by a total', (M.State.Rows.Count = 40) and (Length(lines) = 40)
+    and (lines[0].Split('|')[0] = CellAt(1, Column('id'))) and (lines[39].Split('|')[0] <> lines[0].Split('|')[0]));
+  M.State.SetFilter(M.State.View.Columns[c], foAtLeast, [DbValue(total)]);
+  M.ShowAll;
+  Settle;
+  Check(kind + ': filtered by a total', (M.State.Rows.Count >= 1) and (M.State.Rows.Count < 40) and Has(M.LinesPage, 'of 40 rows'));
+  lines := Program_(conn, password, Source.SqlText(M.State.View));
+  Check(kind + ': A12 with related columns, the same rows', Length(lines) = M.State.Rows.Count);
+  M.State.RemoveFilter(0);
+  M.ShowAll;
+  Settle;
+
+  { to the rows behind a number, and back }
+  c := Column('orders: how many');
+  i := StrToIntDef(CellAt(1, Column('id')), 0);
+  if c >= 0 then
+  begin
+    M.Grid.ShowCell(1, c);
+    Application.ProcessMessages;
+    ClickCell(1, c, True);
+    Settle;
+    Check(kind + ': the rows behind the number', (M.State.View.Table = 'orders') and (M.State.Rows.Count = 125)
+      and (CellAt(1, Column('customer_id')) = IntToStr(i) + ' ›') and Has(M.LinesPage, 'customers › '));
+    Click(M.ToolsPage, '‹ Back');
+    Settle;
+    Check(kind + ': and back', (M.State.View.Table = 'customers') and (M.State.Rows.Count = 40));
+  end;
+
+  { the record, with its relatives; then from an order to its customer }
+  Click(M.ToolsPage, 'Record');
+  Settle;
+  Check(kind + ': a record shows its relatives', Has(M.RecordPage, 'RELATED TABLES') and Has(M.RecordPage, 'SEVERAL') and Has(M.RecordPage, '125'));
+  Click(M.ToolsPage, 'Table');
+  Click(M.SidePage, 'orders');
+  Settle;
+  c := Column('customer_id');
+  ClickCell(1, c);
+  Settle;
+  Check(kind + ': the line says where a key leads', Has(M.ValuePage, 'customers Customer 2') or Has(M.ValuePage, 'customers 2 Customer 2'));
+  ClickCell(1, c, True);
+  Settle;
+  Check(kind + ': a click on › opens the record', (M.State.Face = faRecord) and (M.State.View.Table = 'customers')
+    and Has(M.RecordPage, 'Customer 2') and Has(M.LinesPage, 'id = 2'));
+  Click(M.ToolsPage, '‹ Back');
+  Settle;
+  Check(kind + ': back to the orders', (M.State.View.Table = 'orders') and (M.State.Face = faTable));
+end;
+
 { what both databases must do in the window.  The database is open }
 procedure Browse(db: TDbSession; const conn: TDbConn; const password, kind: string);
 var
@@ -178,8 +254,11 @@ begin
   Settle;
   Check(kind + ': the rows are there', M.Grid.Visible and (M.State.Rows.Count = 5000) and M.State.Rows.CountExact
     and (CellAt(1, Column('id')) = '1') and (Pos('Row 1 of 5,000 in orders', M.Status.LeftText) > 0));
-  Check(kind + ': only the table''s own columns', Length(M.State.View.Columns) = 6);
-  Check(kind + ': A12 the statement is on the screen', Has(M.SqlPage, 'select * from orders order by id;'));
+  Check(kind + ': the customer''s name comes with the orders', (Length(M.State.View.Columns) = 7)
+    and (CellAt(1, Column('customer › name')) = 'Customer 2'));
+  Check(kind + ': A12 the statement is on the screen', Has(M.SqlPage, 'select t.id, t.customer_id, j1.name'));
+  Check(kind + ': it is written as a join', (Pos('left join customers j1 on j1.id = t.customer_id', Source.SqlText(M.State.View)) > 0)
+    and (Pos('(select', Source.SqlText(M.State.View)) = 0));
 
   { to the far end and back }
   M.Grid.SelectCell(5000, 0);
@@ -223,8 +302,9 @@ begin
   Check(kind + ': the same after asking again', CellAt(1, Column('id')) = shown);
   Snap('db-' + kind);
 
-  Click(M.LinesPage, '+ Columns');
-  Check(kind + ': the panel says what comes later', Has(M.PanelPage, 'related tables come') and (Pos('suggested', LowerCase(M.PanelPage.AllText)) = 0));
+  Click(M.LinesPage, '+ Columns, related tables');
+  Settle;
+  Check(kind + ': the panel shows the relative', Has(M.PanelPage, 'ONE for each row') and Has(M.PanelPage, 'foreign key orders.customer_id → customers.id'));
   Click(M.PanelPage, 'note');
   Settle;
   Check(kind + ': a column taken away', Column('note') < 0);
@@ -234,14 +314,14 @@ begin
   Settle;
   Check(kind + ': A13 the columns', Has(M.DefPage, 'customer_id') and Has(M.DefPage, 'not NULL') and Has(M.DefPage, 'primary key'));
   Check(kind + ': A13 the keys and indexes', Has(M.DefPage, 'primary key (id)') and Has(M.DefPage, 'orders_customer') and Has(M.DefPage, '(customer_id, ordered)'));
-  Check(kind + ': A13 the foreign key', Has(M.DefPage, 'FOREIGN KEY (customer_id) REFERENCES customers'));
+  Check(kind + ': A13 the foreign key', Has(M.DefPage, 'customer_id → customers.id'));
   Check(kind + ': A13 the check', Has(M.DefPage, 'total_not_negative'));
   Snap('def-' + kind);
   Click(M.SidePage, 'customers');
   Settle;
   Click(M.ToolsPage, 'Definition');
   Settle;
-  Check(kind + ': A13 who points here', Has(M.DefPage, 'orders: FOREIGN KEY (customer_id)'));
+  Check(kind + ': A13 who points here', Has(M.DefPage, 'orders.customer_id'));
   Click(M.ToolsPage, 'Table');
   Settle;
 
@@ -253,6 +333,8 @@ begin
   Settle;
   Check(kind + ': the next one', Has(M.RecordPage, 'Customer 2'));
   Click(M.ToolsPage, 'Table');
+
+  Related(conn, password, kind);
 
   { a view: read in one go }
   Click(M.SidePage, 'big_orders');

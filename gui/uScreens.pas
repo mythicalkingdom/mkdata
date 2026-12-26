@@ -781,7 +781,7 @@ begin
     if st.LinkAt(ref, l) then
     begin
       if l.Origin = loDeclared then s := 'foreign key: points to ' else s := 'a link you accepted, not declared: points to ';
-      Note(s + l.ToTable + '.' + l.ToCol);
+      Note(s + TableLabel(st.Source, l.ToTable) + '.' + l.ToCol);
     end
     else if (Length(ref.Path) > 0) and st.Source.FindLink(ref.Path[0].Link, l1) then
       Note('from ' + PathTable(st.Source, st.View.Table, ref.Path) + ', through ' + l1.FromTable + '.' + l1.FromCol);
@@ -805,12 +805,12 @@ begin
     Put('Not ' + Cut(shown, 24), cmNot, 0, v.Text);
   end;
   if st.LinkAt(ref, l) and (v.State <> dsNull) and st.FindTarget(l, st.Row, key, name) then
-    Put('Open ' + l.ToTable + ' ' + Cut(name, 30) + ' ›', cmOpenLink, 0, '')
+    Put('Open ' + TableLabel(st.Source, l.ToTable) + ' ' + Cut(name, 30) + ' ›', cmOpenLink, 0, '')
   else if (Length(ref.Path) > 0) and (ref.Summary = suNone) and PathIsOne(st.Source, ref.Path) and
     (Length(ref.Path) = 1) and ref.Path[0].Forward and st.Source.FindLink(ref.Path[0].Link, l) and st.FindTarget(l, st.Row, key, name) then
   begin
-    Room(p.WidthOf(ikButton, 'Open ' + l.ToTable + ' ' + Cut(name, 30) + ' ›'));
-    i := p.Add(ikButton, 'Open ' + l.ToTable + ' ' + Cut(name, 30) + ' ›', cmOpenLink);
+    Room(p.WidthOf(ikButton, 'Open ' + TableLabel(st.Source, l.ToTable) + ' ' + Cut(name, 30) + ' ›'));
+    i := p.Add(ikButton, 'Open ' + TableLabel(st.Source, l.ToTable) + ' ' + Cut(name, 30) + ' ›', cmOpenLink);
     p.ArgRef(i, ColRef(l.FromCol));
     p.Gap(6);
   end;

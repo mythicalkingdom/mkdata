@@ -127,7 +127,8 @@ procedure TAppState.Open(src: TDataSource);
 begin
   CloseSource;
   Source := src;
-  if src.Related then Suggested := SuggestLinks(src);
+  { guessing for a database waits for the check against its data to be possible there }
+  if src.Related and not src.Deferred then Suggested := SuggestLinks(src);
 end;
 
 { the row one is on stays within the rows, once it is known how many there are }
@@ -270,11 +271,13 @@ var
   w: TView;
   target: TRowset;
   f: TFilterItem;
+  pending: Boolean;
 begin
   key := '';
   name := '';
   v := Rows.ValueOf(r, ColRef(link.FromCol));
-  if v.State = dsNull then exit(False);
+  if v.State <> dsFull then exit(False);
+  if Source.Deferred then exit(Source.LookUp(link, v, key, name, pending));
   w := Default(TView);
   w.Table := link.ToTable;
   f := Default(TFilterItem);
@@ -298,7 +301,30 @@ end;
 procedure TAppState.OpenRecordAt(const link: TLink; r: Integer);
 var
   key, name: string;
+  v: TDbValue;
+  f: TFilterItem;
 begin
+  { a database is not waited for: the record is opened as the rows with that value, and the filter says so }
+  if Source.Deferred then
+  begin
+    v := Rows.ValueOf(r, ColRef(link.FromCol));
+    if v.State <> dsFull then exit;
+    if not FindTarget(link, r, key, name) then name := v.Text;
+    Push;
+    View := DefaultView(Source, link.ToTable);
+    f := Default(TFilterItem);
+    f.Ref := ColRef(link.ToCol);
+    f.Op := foIs;
+    f.Values := [v];
+    View.Filter := [f];
+    Crumb := TableLabel(Source, link.ToTable) + ' › ' + name;
+    Face := faRecord;
+    Pane := pnNone;
+    Col := 0;
+    Row := 0;
+    Refresh_;
+    exit;
+  end;
   if not FindTarget(link, r, key, name) then
   begin
     Why := 'There is no such row in ' + link.ToTable;
@@ -334,7 +360,8 @@ begin
   Row := 0;
   Col := 0;
   Refresh_;
-  Crumb := from + ' › ' + name + ' › ' + table + ' (' + IntToStr(Rows.TotalCount) + ')';
+  Crumb := TableLabel(Source, from) + ' › ' + name + ' › ' + TableLabel(Source, table);
+  if not Source.Deferred then Crumb := Crumb + ' (' + IntToStr(Rows.TotalCount) + ')';
 end;
 
 procedure TAppState.OneRowFor(const path: TLinkPath);

@@ -64,21 +64,21 @@ begin
   end;
 end;
 
-function BranchTitle(const all: TBranches; i: Integer; const from: string): string;
+function BranchTitle(st: TAppState; const all: TBranches; i: Integer; const from: string): string;
 var
   b: TBranch;
   j, same: Integer;
   role: string;
 begin
   b := all[i];
-  Result := b.Table;
+  Result := TableLabel(st.Source, b.Table);
   same := 0;
   for j := 0 to High(all) do
     if all[j].Table = b.Table then Inc(same);
   if b.Forward then
   begin
     role := LinkRole(b.Link);
-    if (role <> b.Table) and (role <> One(b.Table)) or (b.Table = from) then Result := Result + ', as ' + role;
+    if (role <> b.Table) and (role <> Result) and (role <> One(Result)) or (b.Table = from) then Result := Result + ', as ' + role;
   end
   else if (same > 1) or (b.Table = from) then Result := Result + ', by ' + b.Link.FromCol;
 end;
@@ -88,9 +88,20 @@ function ExampleOf(st: TAppState; const path: TLinkPath; const table: string): s
 var
   t: TTableInfo;
   v: TDbValue;
+  l: TLink;
+  key, name: string;
+  pending: Boolean;
 begin
   t := st.Source.Info(table);
   Result := '';
+  if st.Source.Deferred and ((Length(t.Key) = 0) or (FindColumn(st.View, PathRef(path, t.Columns[t.Key[0]].Name)) < 0)) then
+  begin
+    if (Length(path) <> 1) or not path[0].Forward or not st.Source.FindLink(path[0].Link, l) then exit('…');
+    v := st.Rows.ValueOf(st.Row, ColRef(l.FromCol));
+    if v.State = dsNull then exit('none (NULL)');
+    if st.Source.LookUp(l, v, key, name, pending) then exit(Cut(name, 30));
+    exit('…');
+  end;
   if Length(t.Key) > 0 then
   begin
     v := st.Rows.ValueOf(st.Row, PathRef(path, t.Columns[t.Key[0]].Name));
@@ -206,8 +217,9 @@ begin
   t := st.Source.Info(b.Table);
   if b.One then
   begin
-    if st.Rows.Count > 0 then Muted(p, One(st.View.Table) + ' ' + st.Rows.RowKey(st.Row) + ' → ' + ExampleOf(st, path, b.Table));
-    Muted(p, 'foreign key ' + b.Link.FromTable + '.' + b.Link.FromCol + ' → ' + b.Link.ToTable + '.' + b.Link.ToCol);
+    if st.Rows.Count > 0 then Muted(p, One(TableLabel(st.Source, st.View.Table)) + ' ' + st.Rows.RowKey(st.Row) + ' → ' + ExampleOf(st, path, b.Table));
+    Muted(p, 'foreign key ' + TableLabel(st.Source, b.Link.FromTable) + '.' + b.Link.FromCol + ' → ' +
+      TableLabel(st.Source, b.Link.ToTable) + '.' + b.Link.ToCol);
     ColumnTicks(p, st, b.Table, path, 4);
   end
   else
@@ -215,7 +227,8 @@ begin
     if st.Rows.Count > 0 then
     begin
       n := st.Rows.RelatedCount(st.Row, path);
-      Muted(p, One(st.View.Table) + ' ' + st.Rows.RowKey(st.Row) + ' ← ' + Rows_(n) + ', so shown as one number:');
+      if n < 0 then Muted(p, 'counting the rows for this line…')
+      else Muted(p, One(TableLabel(st.Source, st.View.Table)) + ' ' + st.Rows.RowKey(st.Row) + ' ← ' + Rows_(n) + ', so shown as one number:');
     end
     else n := 0;
     Tick(p, st, 'how many (COUNT)', PathRef(path, '', suCount));
@@ -255,7 +268,7 @@ begin
     end;
     if Length(path) = 1 then
     begin
-      i := p.Add(ikButton, 'One row for each ' + b.Table + ' row', cmOneRow, [isSmall]);
+      i := p.Add(ikButton, 'One row for each ' + TableLabel(st.Source, b.Table) + ' row', cmOneRow, [isSmall]);
       p.ArgRef(i, PathRef(path, ''));
       p.NewLine(24);
     end;
@@ -280,7 +293,7 @@ begin
   key := NodeKey(path);
   open := (st.Expanded.IndexOf(key) >= 0) or (topCount in [1..4]) and (st.Shut.IndexOf(key) < 0);
   if open then mark := '▾ ' else mark := '▸ ';
-  head := BranchTitle(all, i, from);
+  head := BranchTitle(st, all, i, from);
   if b.One then words := 'ONE for each row' else words := 'SEVERAL for each row';
   if topCount > 0 then
   begin
@@ -299,7 +312,7 @@ begin
   end
   else
   begin
-    words := 'through ' + b.Link.FromTable + '.' + b.Link.FromCol;
+    words := 'through ' + TableLabel(st.Source, b.Link.FromTable) + '.' + b.Link.FromCol;
     if p.X + p.WidthOf(ikLink, mark + head + ', ' + words, [isSmall]) <= p.Width - S_(8) then
     begin
       k := p.Add(ikLink, mark + head + ', ' + words, cmNode, [isSmall]);
@@ -550,7 +563,9 @@ begin
       else
       begin
         p.Gap;
-        p.Add(ikText, '(not in ' + l.ToTable + ')', 0, [isMuted]);
+        { a database keeps its declared keys: what is not here yet is on its way }
+        if st.Source.Deferred then p.Add(ikText, '…', 0, [isMuted])
+        else p.Add(ikText, '(not in ' + l.ToTable + ')', 0, [isMuted]);
       end;
     p.NewLine(26);
   end;
@@ -567,7 +582,7 @@ begin
     for i := 0 to High(b) do
     begin
       path := AddStep(nil, b[i].Link, b[i].Forward);
-      p.Add(ikText, BranchTitle(b, i, st.View.Table), 0);
+      p.Add(ikText, BranchTitle(st, b, i, st.View.Table), 0);
       p.X := right + S_(170);
       if b[i].One then
       begin
@@ -581,6 +596,8 @@ begin
           k := p.Add(ikButton, 'Open ›', cmOpenRows, [isSmall]);
           p.ArgRef(k, PathRef(path, ''));
         end
+        else if st.Source.Deferred and (st.Rows.ValueOf(st.Row, ColRef(b[i].Link.FromCol)).State <> dsNull) then
+          p.Add(ikText, '…', 0, [isMuted, isSmall])
         else p.Add(ikText, 'none', 0, [isMuted, isSmall]);
       end
       else
@@ -588,7 +605,7 @@ begin
         p.Add(ikText, 'SEVERAL', 0, [isSmall, isMuted]);
         p.X := right + S_(240);
         n := st.Rows.RelatedCount(st.Row, path);
-        p.Add(ikText, IntToStr(n), 0);
+        if n < 0 then p.Add(ikText, '…', 0) else p.Add(ikText, IntToStr(n), 0);
         if n > 0 then
         begin
           p.Gap;
@@ -612,7 +629,7 @@ begin
     end;
     Inc(k);
     if l.FromTable = st.View.Table then s := l.ToTable else s := l.FromTable;
-    p.Add(ikText, s + ', by ' + l.FromTable + '.' + l.FromCol, 0);
+    p.Add(ikText, TableLabel(st.Source, s) + ', by ' + TableLabel(st.Source, l.FromTable) + '.' + l.FromCol, 0);
     p.Gap(12);
     n := p.Add(ikButton, 'Look at this link', cmLookLink, [isSmall]);
     p.Arg(n, i);
@@ -685,7 +702,7 @@ begin
       if t.Key[k] = col then s := Trim('primary key  ' + s);
     for l in st.Source.Links do
       if (l.Origin = loDeclared) and (l.FromTable = t.Name) and (l.FromCol = c.Name) then
-        s := Trim('→ ' + l.ToTable + '.' + l.ToCol + '  ' + s);
+        s := Trim('→ ' + TableLabel(st.Source, l.ToTable) + '.' + l.ToCol + '  ' + s);
     cell[4] := s;
     cell[5] := inRow;
     for i := 0 to 5 do
@@ -707,7 +724,7 @@ begin
     s := s + t.Columns[t.Key[k]].Name;
   end;
   if s <> '' then s := 'primary key (' + s + ')';
-  if st.Source.Related then
+  if Length(d.Indexes) = 0 then              { else each is written out below }
   begin
     for c in t.Columns do
       if c.Unique then s := s + '      unique (' + c.Name + ')';
@@ -729,7 +746,7 @@ begin
   for l in st.Source.Links do
     if (l.FromTable = t.Name) and (l.Origin = loDeclared) then
     begin
-      Other(l.ToTable, l.FromCol + ' → ' + l.ToTable + '.' + l.ToCol);
+      Other(l.ToTable, l.FromCol + ' → ' + TableLabel(st.Source, l.ToTable) + '.' + l.ToCol);
       Inc(k);
     end;
   for s in d.ForeignKeys do
@@ -746,7 +763,7 @@ begin
   for l in st.Source.Links do
     if (l.ToTable = t.Name) and (l.Origin = loDeclared) then
     begin
-      Other(l.FromTable, l.FromTable + '.' + l.FromCol);
+      Other(l.FromTable, TableLabel(st.Source, l.FromTable) + '.' + l.FromCol);
       Inc(k);
     end;
   for s in d.ReferencedBy do

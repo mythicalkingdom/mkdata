@@ -7,7 +7,7 @@ unit uSqlSource;
 interface
 
 uses
-  Classes, SysUtils, Math, uDbTypes, uDbSession, uDbCatalog, uSqlText, uDataSource, uSqlBrowse, uDataWorker;
+  Classes, SysUtils, Math, uDbTypes, uDbSession, uDbCatalog, uSqlText, uDataSource, uViews, uSqlBrowse, uDataWorker;
 
 const
   PageSize = 200;
@@ -32,13 +32,17 @@ type
     FTables: TStringList;              { name, with its TSqlTable }
     FRowsets: TFPList;
     FValues: TStringList;              { statement -> the values it found }
+    FAsked: TStringList;               { statement -> its rows: single records and numbers looked up }
+    FLinks: TLinks;                    { from the foreign keys of one column }
     FSerial: Integer;
     FPinged: Boolean;
     FChanged: TPumped;
     FStopped: Boolean;
+    procedure BuildLinks;
+    function Shape(t: TSqlTable; const view: TView; const extra: array of TColRef; shown: Boolean = False): TBrowse;
+    function Ask(const sql: string; const params: uDbTypes.TDbValues; out pending: Boolean): TObject;
     function Tbl(const name: string): TSqlTable;
     function Rowset(serial: Integer): TObject;
-    procedure FindReferences;
     procedure Changed(what: TPumped);
     procedure LineLost;
     procedure BuildTables(const cat: TCatalog);
@@ -74,6 +78,8 @@ type
     function ValueList(const view: TView; const ref: TColRef; limit: Integer; out more, pending: Boolean): TValueCounts; override;
     procedure Forget; override;
     function Notice: string; override;
+    function Deferred: Boolean; override;
+    function LookUp(const link: TLink; const value: uDataSource.TDbValue; out key, name: string; out pending: Boolean): Boolean; override;
   end;
 
 implementation
@@ -110,6 +116,15 @@ type
     Key: string;
   end;
 
+  TAskJob = class(TQueryJob)
+    Key: string;
+  end;
+
+  TAskEntry = class
+    Pending: Boolean;
+    Rows: array of TDbRow;
+  end;
+
   TValuesEntry = class
     Values: TValueCounts;
     Pending, More: Boolean;
@@ -126,6 +141,7 @@ type
   private
     FSource: TSqlSource;
     FTable: TSqlTable;
+    FBrowse: TBrowse;                  { the table, shaped to hold what the view needs }
     FView: TView;
     FSerial: Integer;
     FSort: TSort;
@@ -215,6 +231,10 @@ begin
   FValues.OwnsObjects := True;
   FValues.CaseSensitive := True;
   FValues.Sorted := True;
+  FAsked := TStringList.Create;
+  FAsked.OwnsObjects := True;
+  FAsked.CaseSensitive := True;
+  FAsked.Sorted := True;
   CountLimitMs := 10000;
   FPageWorker := TWorker.Create(conn, password);
   FSideWorker := TWorker.Create(conn, password);
@@ -227,6 +247,7 @@ begin
   if FPageWorker <> nil then FPageWorker.Stop;
   if FSideWorker <> nil then FSideWorker.Stop;
   FValues.Free;
+  FAsked.Free;
   FRowsets.Free;
   FTables.Free;
   inherited Destroy;
@@ -304,6 +325,7 @@ begin
       b.Kind := col.Kind;
       b.NotNull := col.NotNull;
       b.Binary := c.Columns[i].Kind = uDbTypes.dkBinary;
+      b.Raw := False;
       t.Browse.Columns[i] := b;
     end;
     SetLength(t.Info.Key, Length(c.Key));
@@ -322,6 +344,7 @@ begin
       b.Kind := uDataSource.dkInteger;
       b.NotNull := True;
       b.Binary := False;
+      b.Raw := True;
       t.Browse.Columns[k] := b;
       SetLength(t.Browse.Key, 1);
       t.Browse.Key[0] := k;
@@ -335,35 +358,458 @@ begin
     t.Details.ViewText := c.ViewText;
     FTables.AddObject(name, t);
   end;
-  FindReferences;
+  BuildLinks;
 end;
 
-{ who points at each table, read off the foreign keys of all }
-procedure TSqlSource.FindReferences;
+{ a list of names as a foreign key is written: PostgreSQL quotes where needed, SQLite (by mkdb) not at all }
+function NamesIn(const s: string; var at: Integer; dialect: TSqlDialect; stop: TSysCharSet): TStringArray;
 var
-  i, j, k: Integer;
-  from, to_: TSqlTable;
-  text, target: string;
+  one: string;
 begin
+  Result := nil;
+  one := '';
+  while (at <= Length(s)) and not (s[at] in stop) do
+  begin
+    if (s[at] = '"') and (dialect = sdPostgres) then
+    begin
+      Inc(at);
+      while at <= Length(s) do
+      begin
+        if s[at] = '"' then
+        begin
+          if (at < Length(s)) and (s[at + 1] = '"') then Inc(at) else break;
+        end;
+        one := one + s[at];
+        Inc(at);
+      end;
+    end
+    else if s[at] = ',' then
+    begin
+      Insert(Trim(one), Result, Length(Result));
+      one := '';
+    end
+    else one := one + s[at];
+    Inc(at);
+  end;
+  if Trim(one) <> '' then Insert(Trim(one), Result, Length(Result));
+end;
+
+{ one link for each foreign key of one column to a unique one.  What cannot be a link stays a sentence }
+procedure TSqlSource.BuildLinks;
+const
+  Head = 'FOREIGN KEY (';
+  Mid = ') REFERENCES ';
+var
+  i, j, c, at: Integer;
+  from, to_, x: TSqlTable;
+  text, target: string;
+  cols, refs: TStringArray;
+  l: TLink;
+  kept: array of string;
+
+  function Column(t: TSqlTable; const name: string): Integer;
+  var
+    k: Integer;
+  begin
+    for k := 0 to High(t.Info.Columns) do
+      if SameText(t.Info.Columns[k].Name, name) then exit(k);
+    Result := -1;
+  end;
+
+  function Unique(t: TSqlTable; k: Integer): Boolean;
+  begin
+    Result := t.Info.Columns[k].Unique or (Length(t.Info.Key) = 1) and (t.Info.Key[0] = k);
+  end;
+
+begin
+  FLinks := nil;
   for i := 0 to FTables.Count - 1 do
   begin
     from := TSqlTable(FTables.Objects[i]);
+    kept := nil;
     for text in from.Details.ForeignKeys do
     begin
-      k := Pos(' REFERENCES ', text);
-      if k = 0 then continue;
-      target := Copy(text, k + 12, MaxInt);
-      k := Pos('(', target);
-      if k > 0 then target := Copy(target, 1, k - 1);
-      target := Trim(StringReplace(target, '"', '', [rfReplaceAll]));
+      l := Default(TLink);
+      to_ := nil;
+      at := Length(Head) + 1;
+      cols := NamesIn(text, at, FDialect, [')']);
+      target := '';
+      if Copy(text, at, Length(Mid)) = Mid then
+      begin
+        Inc(at, Length(Mid));
+        if FDialect = sdPostgres then
+          while (at <= Length(text)) and (text[at] <> '(') do
+          begin
+            if text[at] <> '"' then target := target + text[at];
+            Inc(at);
+          end
+        else
+          while (at <= Length(text)) and (Copy(text, at, 2) <> ' (') do
+          begin
+            target := target + text[at];
+            Inc(at);
+          end;
+      end;
       for j := 0 to FTables.Count - 1 do
       begin
-        to_ := TSqlTable(FTables.Objects[j]);
-        if SameText(to_.Info.Name, target) then
-          Insert(from.Info.Name + #9 + Copy(text, 1, Pos(' REFERENCES ', text) - 1), to_.Details.ReferencedBy, Length(to_.Details.ReferencedBy));
+        x := TSqlTable(FTables.Objects[j]);
+        if SameText(x.Info.Name, Trim(target)) then to_ := x;
+      end;
+      refs := nil;
+      while (at <= Length(text)) and (text[at] <> '(') do Inc(at);
+      if at <= Length(text) then
+      begin
+        Inc(at);
+        refs := NamesIn(text, at, FDialect, [')']);
+      end;
+      if (to_ <> nil) and (Length(refs) = 0) and (Length(to_.Info.Key) = 1) then
+        refs := [to_.Info.Columns[to_.Info.Key[0]].Name];
+      if (to_ <> nil) and (Length(cols) = 1) and (Length(refs) = 1) and (Column(from, cols[0]) >= 0) and (Column(to_, refs[0]) >= 0)
+        and Unique(to_, Column(to_, refs[0])) then
+      begin
+        c := Column(from, cols[0]);
+        l.FromTable := from.Info.Name;
+        l.FromCol := from.Info.Columns[c].Name;
+        l.ToTable := to_.Info.Name;
+        l.ToCol := to_.Info.Columns[Column(to_, refs[0])].Name;
+        l.ToUnique := True;
+        l.FromUnique := Unique(from, c);
+        l.Origin := loDeclared;
+        Insert(l, FLinks, Length(FLinks));
+      end
+      else
+      begin
+        Insert(text, kept, Length(kept));
+        if (to_ <> nil) and (Pos(Mid, text) > 0) then
+          Insert(from.Info.Name + #9 + Copy(text, 1, Pos(Mid, text)), to_.Details.ReferencedBy, Length(to_.Details.ReferencedBy));
       end;
     end;
+    from.Details.ForeignKeys := kept;
   end;
+end;
+
+{ ---- related columns ----
+  The table with what hangs on its rows, written as one sub-select: "one" relatives are left joined on unique columns,
+  "several" are summed up in a sub-select of their own for each row.  Neither can change which rows there are, and
+  everything else (where, order, paging, counting) is done to the result as to a table. }
+function TSqlSource.Shape(t: TSqlTable; const view: TView; const extra: array of TColRef; shown: Boolean): TBrowse;
+var
+  refs: TColRefs;
+  aliases: TStringList;              { the way there -> its alias }
+  joins, list, where_, expr, heading, base: string;
+  i, k, n, subs: Integer;
+  ref: TColRef;
+  col: TBrowseColumn;
+  l: TLink;
+
+  procedure Want(const r: TColRef);
+  var
+    x: TColRef;
+  begin
+    if Length(r.Path) = 0 then exit;
+    for x in refs do
+      if SameRef(x, r) then exit;
+    Insert(r, refs, Length(refs));
+  end;
+
+  function Named(const alias: string; const b: TBrowse; const name: string): string;
+  var
+    k: Integer;
+  begin
+    k := ColumnOf(b, name);
+    if k < 0 then exit(alias + '.' + name);                  { rowid }
+    Result := alias + '.' + SqlName(FDialect, name);
+  end;
+
+  { where a step leads: the table there, its column and the column here that match }
+  function Step(const s: TLinkStep; out there: TSqlTable; out thereCol, hereCol: string): Boolean;
+  var
+    l: TLink;
+  begin
+    Result := FindLink(s.Link, l);
+    if not Result then exit;
+    if s.Forward then
+    begin
+      there := Tbl(l.ToTable);
+      thereCol := l.ToCol;
+      hereCol := l.FromCol;
+    end
+    else
+    begin
+      there := Tbl(l.FromTable);
+      thereCol := l.FromCol;
+      hereCol := l.ToCol;
+    end;
+  end;
+
+  { the column of a related ref, as an expression; '' when the way is gone }
+  function Expression(const r: TColRef; out kind: uDataSource.TDbKind; out binary: Boolean): string;
+  var
+    i, k, c: Integer;
+    here, there: TSqlTable;
+    alias, key, thereCol, hereCol, from, on_, a, what: string;
+  begin
+    Result := '';
+    kind := uDataSource.dkInteger;
+    binary := False;
+    here := t;
+    alias := 't';
+    key := '';
+    i := 0;
+    while (i <= High(r.Path)) and StepIsOne(Self, r.Path[i]) do
+    begin
+      if not Step(r.Path[i], there, thereCol, hereCol) then exit;
+      key := key + r.Path[i].Link + IntToStr(Ord(r.Path[i].Forward)) + #1;
+      k := aliases.IndexOfName(key);
+      if k >= 0 then alias := aliases.ValueFromIndex[k]
+      else
+      begin
+        a := 'j' + IntToStr(aliases.Count + 1);
+        joins := joins + #10' left join ' + there.Browse.Table + ' ' + a + ' on ' + Named(a, there.Browse, thereCol) + ' = ' +
+          Named(alias, here.Browse, hereCol);
+        aliases.Add(key + '=' + a);
+        alias := a;
+      end;
+      here := there;
+      Inc(i);
+    end;
+    if i > High(r.Path) then
+    begin
+      c := ColumnOf(here.Browse, r.Column);
+      if (c < 0) or (r.Summary <> suNone) then exit;
+      kind := here.Browse.Columns[c].Kind;
+      binary := here.Browse.Columns[c].Binary;
+      exit(Named(alias, here.Browse, r.Column));
+    end;
+    if r.Summary = suNone then exit;
+    { several: everything after this point is inside the sub-select }
+    from := '';
+    on_ := '';
+    while i <= High(r.Path) do
+    begin
+      if not Step(r.Path[i], there, thereCol, hereCol) then exit('');
+      Inc(subs);
+      a := 's' + IntToStr(subs);
+      if from = '' then
+      begin
+        from := there.Browse.Table + ' ' + a;
+        on_ := Named(a, there.Browse, thereCol) + ' = ' + Named(alias, here.Browse, hereCol);
+      end
+      else from := from + ' join ' + there.Browse.Table + ' ' + a + ' on ' + Named(a, there.Browse, thereCol) + ' = ' +
+        Named(alias, here.Browse, hereCol);
+      here := there;
+      alias := a;
+      Inc(i);
+    end;
+    if r.Summary = suCount then what := 'count(*)'
+    else
+    begin
+      c := ColumnOf(here.Browse, r.Column);
+      if c < 0 then exit('');
+      what := Named(alias, here.Browse, r.Column);
+      case r.Summary of
+        suSum: what := 'sum(' + what + ')';
+        suAverage: what := 'round(avg(' + what + '), 2)';
+        suSmallest: what := 'min(' + what + ')';
+      else
+        what := 'max(' + what + ')';
+      end;
+      if r.Summary in [suSum, suAverage] then kind := uDataSource.dkDecimal else kind := here.Browse.Columns[c].Kind;
+    end;
+    Result := '(select ' + what + ' from ' + from + ' where ' + on_ + ')';
+  end;
+
+  { only the rows reached from one record: there is a way back to it }
+  function Reached: string;
+  var
+    i, k, c: Integer;
+    here, there: TSqlTable;
+    s: TLinkStep;
+    alias, a, from, on_, thereCol, hereCol, one: string;
+    values: TStringArray;
+  begin
+    Result := '1 = 0';
+    here := t;
+    alias := 't';
+    from := '';
+    on_ := '';
+    for i := High(view.FromPath) downto 0 do
+    begin
+      s := view.FromPath[i];
+      s.Forward := not s.Forward;
+      if not Step(s, there, thereCol, hereCol) then exit;
+      a := 'f' + IntToStr(i + 1);
+      one := Named(a, there.Browse, thereCol) + ' = ' + Named(alias, here.Browse, hereCol);
+      if from = '' then
+      begin
+        from := there.Browse.Table + ' ' + a;
+        on_ := one;
+      end
+      else from := from + ' join ' + there.Browse.Table + ' ' + a + ' on ' + one;
+      here := there;
+      alias := a;
+    end;
+    values := view.FromKey.Split([#31]);
+    if (from = '') or (Length(values) <> Length(here.Browse.Key)) then exit;
+    for k := 0 to High(here.Browse.Key) do
+    begin
+      c := here.Browse.Key[k];
+      if here.Browse.Columns[c].Raw then one := alias + '.' + here.Browse.Columns[c].Name
+      else one := alias + '.' + SqlName(FDialect, here.Browse.Columns[c].Name);
+      on_ := on_ + ' and ' + one + ' = ''' + StringReplace(values[k], '''', '''''', [rfReplaceAll]) + '''';
+    end;
+    Result := 'exists (select 1 from ' + from + ' where ' + on_ + ')';
+  end;
+
+begin
+  refs := nil;
+  for ref in view.Columns do Want(ref);
+  for i := 0 to High(view.Order) do Want(view.Order[i].Ref);
+  for i := 0 to High(view.Filter) do Want(view.Filter[i].Ref);
+  for ref in extra do Want(ref);
+  Result := t.Browse;
+  if (Length(refs) = 0) and (view.FromTable = '') then exit;
+  SetLength(Result.Columns, Length(Result.Columns));
+  aliases := TStringList.Create;
+  try
+    joins := '';
+    subs := 0;
+    list := '';
+    for i := 0 to High(t.Browse.Columns) do
+    begin
+      if t.Browse.Columns[i].Raw then base := t.Browse.Columns[i].Name else base := SqlName(FDialect, t.Browse.Columns[i].Name);
+      if list <> '' then list := list + ', ';
+      list := list + 't.' + base;
+      if t.Browse.Columns[i].Raw then list := list + ' as ' + base;
+    end;
+    for i := 0 to High(refs) do
+    begin
+      col := Default(TBrowseColumn);
+      expr := Expression(refs[i], col.Kind, col.Binary);
+      if expr = '' then continue;
+      { named as the screen names it, so that the statement can be read }
+      heading := ColTitle(Self, refs[i]);
+      if Length(heading) > 60 then heading := 'related ' + IntToStr(i + 1);
+      n := 1;
+      col.Name := heading;
+      k := 0;
+      while k <= High(Result.Columns) do
+        if SameText(Result.Columns[k].Name, col.Name) then
+        begin
+          Inc(n);
+          col.Name := heading + ' ' + IntToStr(n);
+          k := 0;
+        end
+        else Inc(k);
+      col.NotNull := refs[i].Summary = suCount;
+      col.Ref := refs[i];
+      Insert(col, Result.Columns, Length(Result.Columns));
+      list := list + ', ' + expr + ' as ' + SqlName(FDialect, col.Name);
+      if shown then
+      begin
+        k := High(Result.Columns);
+        Result.Columns[k].Alias := col.Name;
+        Result.Columns[k].Expr := expr;
+      end;
+    end;
+    where_ := '';
+    if view.FromTable <> '' then where_ := Reached;
+    { to be read: written as the joins they are, with each expression where its column is named }
+    if shown then
+    begin
+      for i := 0 to High(t.Browse.Columns) do
+      begin
+        if t.Browse.Columns[i].Raw then Result.Columns[i].Expr := 't.' + t.Browse.Columns[i].Name
+        else Result.Columns[i].Expr := 't.' + SqlName(FDialect, t.Browse.Columns[i].Name);
+      end;
+      Result.Table := t.Browse.Table + ' t' + joins;
+      Result.Always := where_;
+    end
+    else
+    begin
+      if where_ <> '' then where_ := #10' where ' + where_;
+      Result.Table := '(select ' + list + #10' from ' + t.Browse.Table + ' t' + joins + where_ + ') as v';
+    end;
+  finally
+    aliases.Free;
+  end;
+end;
+
+{ a statement asked once and remembered: nil until the answer is here }
+function TSqlSource.Ask(const sql: string; const params: uDbTypes.TDbValues; out pending: Boolean): TObject;
+var
+  key: string;
+  i: Integer;
+  e: TAskEntry;
+  job: TAskJob;
+begin
+  key := sql;
+  for i := 0 to High(params) do key := key + #1 + params[i].Text;
+  i := FAsked.IndexOf(key);
+  if i < 0 then
+  begin
+    e := TAskEntry.Create;
+    e.Pending := True;
+    FAsked.AddObject(key, e);
+    job := TAskJob.Create;
+    job.Key := key;
+    job.Sql := sql;
+    job.Params := params;
+    job.Urgent := False;
+    FSideWorker.Add(job);
+  end
+  else e := TAskEntry(FAsked.Objects[i]);
+  pending := e.Pending;
+  if pending then Result := nil else Result := e;
+end;
+
+function TSqlSource.Deferred: Boolean;
+begin
+  Result := True;
+end;
+
+function TSqlSource.LookUp(const link: TLink; const value: uDataSource.TDbValue; out key, name: string; out pending: Boolean): Boolean;
+var
+  t: TSqlTable;
+  e: TAskEntry;
+  binder: TBinder;
+  view: TView;
+  f: TFilterItem;
+  c, i: Integer;
+  w: string;
+begin
+  key := '';
+  name := '';
+  pending := False;
+  Result := False;
+  if value.State <> uDataSource.dsFull then exit;
+  t := Tbl(link.ToTable);
+  view := Default(TView);
+  view.Table := link.ToTable;
+  f := Default(TFilterItem);
+  f.Ref := ColRef(link.ToCol);
+  f.Op := foIs;
+  f.Values := [value];
+  view.Filter := [f];
+  binder := TBinder.Create;
+  try
+    binder.Dialect := FDialect;
+    w := PageSql(t.Browse, view, nil, False, 0, 1, binder);
+    e := TAskEntry(Ask(w, binder.Params, pending));
+  finally
+    binder.Free;
+  end;
+  if (e = nil) or (Length(e.Rows) = 0) then exit;
+  Result := True;
+  for c in t.Browse.Key do
+  begin
+    if key <> '' then key := key + #31;
+    key := key + e.Rows[0][c].Text;
+  end;
+  if Length(t.Info.Key) > 0 then name := e.Rows[0][t.Info.Key[0]].Text;
+  i := t.Info.NameColumn;
+  if (i >= 0) and ((Length(t.Info.Key) = 0) or (i <> t.Info.Key[0])) and (e.Rows[0][i].State <> uDbTypes.dsNull) then
+    name := Trim(name + ' ' + e.Rows[0][i].Text);
 end;
 
 function TSqlSource.Rowset(serial: Integer): TObject;
@@ -406,6 +852,20 @@ begin
     Changed(puAll);
   end;
   if job is TPingJob then exit;
+
+  if job is TAskJob then
+  begin
+    i := FAsked.IndexOf(TAskJob(job).Key);
+    if i < 0 then exit;
+    if job.Dropped or (job.ErrClass = ecLost) then FAsked.Delete(i)     { asked again when wanted }
+    else
+    begin
+      TAskEntry(FAsked.Objects[i]).Pending := False;          { a failed one is not asked again: no rows }
+      if job.Error = '' then TAskEntry(FAsked.Objects[i]).Rows := TAskJob(job).Rows;
+    end;
+    Changed(puAll);
+    exit;
+  end;
 
   if job is TValuesJob then
   begin
@@ -573,7 +1033,7 @@ end;
 
 function TSqlSource.Links: TLinks;
 begin
-  Result := nil;                       { related information comes in M4 }
+  Result := FLinks;
 end;
 
 procedure TSqlSource.UseLink(const link: TLink);
@@ -588,7 +1048,7 @@ end;
 
 function TSqlSource.Related: Boolean;
 begin
-  Result := False;
+  Result := True;
 end;
 
 function TSqlSource.Rows(const view: TView): TRowset;
@@ -598,12 +1058,13 @@ end;
 
 function TSqlSource.SqlText(const view: TView): string;
 begin
-  Result := ShownSql(Tbl(view.Table).Browse, view);
+  Result := ShownSql(Shape(Tbl(view.Table), view, [], True), view);
 end;
 
 procedure TSqlSource.ClearValues;
 begin
   FValues.Clear;
+  FAsked.Clear;
 end;
 
 function TSqlSource.Notice: string;
@@ -620,6 +1081,7 @@ end;
 function TSqlSource.ValueList(const view: TView; const ref: TColRef; limit: Integer; out more, pending: Boolean): TValueCounts;
 var
   t: TSqlTable;
+  shaped: TBrowse;
   binder: TBinder;
   job: TValuesJob;
   e: TValuesEntry;
@@ -630,9 +1092,10 @@ begin
   more := False;
   pending := False;
   t := Tbl(view.Table);
-  c := ColumnOf(t.Browse, ref.Column);
-  if (c < 0) or (Length(ref.Path) > 0) then exit;
-  if t.Browse.Columns[c].Binary then
+  shaped := Shape(t, view, [ref]);
+  c := RefColumn(shaped, ref);
+  if c < 0 then exit;
+  if shaped.Columns[c].Binary then
   begin
     more := True;                      { bytes are not listed }
     exit;
@@ -640,7 +1103,7 @@ begin
   binder := TBinder.Create;
   try
     binder.Dialect := FDialect;
-    sql := ValuesSql(t.Browse, view, c, limit + 1, binder);
+    sql := ValuesSql(shaped, view, c, limit + 1, binder);
     key := sql;
     for i := 0 to High(binder.Params) do key := key + #1 + binder.Params[i].Text;
     i := FValues.IndexOf(key);
@@ -675,10 +1138,11 @@ begin
   FSource := source;
   FTable := table;
   FView := view;
+  FBrowse := source.Shape(table, view, []);
   Inc(source.FSerial);
   FSerial := source.FSerial;
   source.FRowsets.Add(Self);
-  FSort := SortOf(table.Browse, view);
+  FSort := SortOf(FBrowse, view);
   FExact := -1;
   FTotal := -1;
   FEstimate := -1;
@@ -721,7 +1185,7 @@ begin
     job := TCountJob.Create;
     job.Owner := FSerial;
     job.Total := total;
-    job.Sql := CountSql(FTable.Browse, v, binder);
+    job.Sql := CountSql(FBrowse, v, binder);
     job.Params := binder.Params;
     FSource.FSideWorker.Add(job);
   finally
@@ -794,7 +1258,7 @@ begin
     job.Reversed := reversed;
     { one more than a page where all is read at once, to know whether that was all }
     if FPageSize = UnkeyedLimit then job.Limit := UnkeyedLimit + 1 else job.Limit := limit;
-    job.Sql := PageSql(FTable.Browse, FView, anchor, reversed, offset, job.Limit, binder);
+    job.Sql := PageSql(FBrowse, FView, anchor, reversed, offset, job.Limit, binder);
     job.Params := binder.Params;
     FSource.FPageWorker.Add(job);
   finally
@@ -920,7 +1384,7 @@ end;
 function TSqlRowset.Shown(const v: uDbTypes.TDbValue; column: Integer): uDataSource.TDbValue;
 begin
   if v.State = uDbTypes.dsNull then exit(uDataSource.DbNull);
-  if FTable.Browse.Columns[column].Binary then
+  if FBrowse.Columns[column].Binary then
   begin
     { the size was fetched, or the bytes themselves where they serve to tell rows apart }
     if v.Kind = uDbTypes.dkInteger then exit(uDataSource.DbValue('(binary, ' + v.Text + ' bytes)'));
@@ -929,7 +1393,7 @@ begin
   if v.Kind = uDbTypes.dkBinary then exit(uDataSource.DbValue('(binary, ' + IntToStr(Length(v.Text)) + ' bytes)'));
   if v.State = uDbTypes.dsBad then exit(uDataSource.DbValue('(not valid text)'));
   Result := uDataSource.DbValue(v.Text);
-  if FTable.Browse.Columns[column].Kind = uDataSource.dkBool then
+  if FBrowse.Columns[column].Kind = uDataSource.dkBool then
   begin
     if (v.Text = 't') or (v.Text = '1') then Result.Text := '1'
     else if (v.Text = 'f') or (v.Text = '0') then Result.Text := '0';
@@ -940,8 +1404,7 @@ function TSqlRowset.ValueOf(row: Integer; const ref: TColRef): uDataSource.TDbVa
 var
   c, p, i: Integer;
 begin
-  c := -1;
-  if Length(ref.Path) = 0 then c := ColumnOf(FTable.Browse, ref.Column);
+  c := RefColumn(FBrowse, ref);
   if (c < 0) or (row < 0) then exit(uDataSource.DbNull);
   p := row div FPageSize;
   i := row - p * FPageSize;
@@ -995,9 +1458,53 @@ begin
   Result := -1;
 end;
 
+{ -1: not here yet }
 function TSqlRowset.RelatedCount(row: Integer; const path: TLinkPath): Integer;
+var
+  r: TColRef;
+  b: TBrowse;
+  v: TView;
+  c, p, i, k: Integer;
+  binder: TBinder;
+  e: TAskEntry;
+  w, sql: string;
+  pending: Boolean;
+  found: uDataSource.TDbValue;
 begin
-  Result := 0;
+  r := PathRef(path, '', suCount);
+  if RefColumn(FBrowse, r) >= 0 then                 { a column of the view already }
+  begin
+    found := ValueOf(row, r);
+    if found.State <> uDataSource.dsFull then exit(-1);
+    exit(StrToIntDef(found.Text, 0));
+  end;
+  Result := -1;
+  p := row div FPageSize;
+  i := row - p * FPageSize;
+  if (row < 0) or (p >= Length(FPages)) or not FPages[p].Have or (i >= Length(FPages[p].Rows)) then exit;
+  v := Default(TView);
+  v.Table := FView.Table;
+  b := FSource.Shape(FTable, v, [r]);
+  c := RefColumn(b, r);
+  if (c < 0) or (Length(FTable.Browse.Key) = 0) then exit(0);
+  binder := TBinder.Create;
+  try
+    binder.Dialect := b.Dialect;
+    w := '';
+    for k in FTable.Browse.Key do
+    begin
+      if w <> '' then w := w + ' and ';
+      if b.Columns[k].Raw then w := w + b.Columns[k].Name else w := w + SqlName(b.Dialect, b.Columns[k].Name);
+      w := w + ' = ' + binder.Put(FPages[p].Rows[i][k]);
+    end;
+    sql := 'select ' + SqlName(b.Dialect, b.Columns[c].Name) + ' from ' + b.Table + ' where ' + w;
+    e := TAskEntry(FSource.Ask(sql, binder.Params, pending));
+  finally
+    binder.Free;
+  end;
+  if e = nil then exit;
+  if Length(e.Rows) = 0 then exit(0);
+  Result := StrToIntDef(e.Rows[0][0].Text, 0);
 end;
 
 function TSqlRowset.Values(const ref: TColRef; limit: Integer; out more: Boolean): TValueCounts;

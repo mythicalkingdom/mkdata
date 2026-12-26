@@ -139,6 +139,10 @@ type
     function ValueList(const view: TView; const ref: TColRef; limit: Integer; out more, pending: Boolean): TValueCounts; virtual;
     procedure Forget; virtual;                           { what was remembered may have changed }
     function Notice: string; virtual;                    { '' or what is wrong with the connection }
+    { answers come later: nothing may be concluded from what is not here yet }
+    function Deferred: Boolean; virtual;
+    { the record a link leads to from this value.  Only for a Deferred source }
+    function LookUp(const link: TLink; const value: TDbValue; out key, name: string; out pending: Boolean): Boolean; virtual;
 
     function ColumnIndex(const table, column: string): Integer;
     function FindLink(const key: string; out link: TLink): Boolean;
@@ -228,6 +232,19 @@ end;
 function TDataSource.Notice: string;
 begin
   Result := '';
+end;
+
+function TDataSource.Deferred: Boolean;
+begin
+  Result := False;
+end;
+
+function TDataSource.LookUp(const link: TLink; const value: TDbValue; out key, name: string; out pending: Boolean): Boolean;
+begin
+  key := '';
+  name := '';
+  pending := False;
+  Result := False;
 end;
 
 function TDataSource.ColumnIndex(const table, column: string): Integer;

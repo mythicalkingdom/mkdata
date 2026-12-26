@@ -210,7 +210,9 @@ begin
   begin
     if not src.FindLink(s.Link, l) then continue;
     if way <> '' then way := way + ' › ';
-    if s.Forward then way := way + LinkRole(l) else way := way + l.FromTable;
+    if not s.Forward then way := way + TableLabel(src, l.FromTable)
+    else if LinkRole(l) = l.ToTable then way := way + TableLabel(src, l.ToTable)
+    else way := way + LinkRole(l);
   end;
   if ref.Summary = suCount then Result := way + ': how many'
   else if ref.Summary <> suNone then Result := way + ': ' + SummaryWords[ref.Summary] + ' of ' + ref.Column
