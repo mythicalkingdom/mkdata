@@ -79,6 +79,7 @@ type
     { Quiet: never ask and never touch the keyring (tests) }
     procedure StartOpen(const saved: TDbSaved; const password: string);
     procedure OpenSaved(i: Integer);
+    procedure ForgetConnection(i: Integer);
     procedure OpenFile(const fileName: string);
     procedure EditConnection(i: Integer);                 { -1 a new one }
     procedure CloseDatabase;
@@ -196,7 +197,6 @@ begin
   FFind := NewField('find in table', @FindKey, nil);
   FField := NewField('', @FieldKey, nil);
 
-  KeyringSchema := 'org.mythicalkingdom.mkdata.Database';
   LoadSaved;
   FTimer := TTimer.Create(Self);
   FTimer.Interval := 30;
@@ -216,11 +216,9 @@ begin
 end;
 
 function TDataMain.ConnectionsFile: string;
-var
-  dir: string;
 begin
-  if SettingsDir <> '' then dir := IncludeTrailingPathDelimiter(SettingsDir) else dir := GetAppConfigDir(False);
-  Result := dir + 'connections.ini';
+  { the list mkcalc shows too; a folder of one's own (the self test) has its own list }
+  if SettingsDir <> '' then Result := ConnectionsFileFor(SettingsDir) else Result := SharedConnectionsFile;
 end;
 
 procedure TDataMain.LoadSaved;
@@ -234,6 +232,7 @@ var
   c: TDbConn;
 begin
   Result := Default(TStartList);
+  LoadSaved;                                    { as it is now: mkcalc may have changed it }
   if GetSetting('last.where', '') <> '' then Result.Last := GetSetting('last.title', '');
   SetLength(Result.Names, Length(FSaved));
   SetLength(Result.Kinds, Length(FSaved));
@@ -280,7 +279,7 @@ begin
   FResume := False;
   password := '';
   if not Quiet and not FSaved[i].AskPassword and (FSaved[i].Conn.Kind <> skSqlite) then
-    password := KeyringLookup(AccountOf(FSaved[i].Conn));
+    password := SavedPassword(FSaved[i].Conn);
   FKeepPassword := False;
   StartOpen(FSaved[i], password);
 end;
@@ -302,19 +301,26 @@ procedure TDataMain.EditConnection(i: Integer);
 var
   d: TConnDialog;
   c: TDbSaved;
+  was: string;
+  k: Integer;
 begin
+  was := '';
+  if i >= 0 then was := FSaved[i].Name;
   d := TConnDialog.Create(Self);
   try
     if i >= 0 then d.Fill(FSaved[i]);
+    LoadSaved;                                  { mkcalc may have added one since }
+    for k := 0 to High(FSaved) do
+      if not SameText(FSaved[k].Name, was) then d.Taken.Add(FSaved[k].Name);
     if d.ShowModal <> mrOk then exit;
     c := d.Read;
-    if i < 0 then
-    begin
-      Insert(c, FSaved, Length(FSaved));
-      i := High(FSaved);
-    end
-    else FSaved[i] := c;
-    SaveConnections(ConnectionsFile, FSaved);
+    if (was <> '') and (c.Name <> was) and not SameText(c.Name, was) and not Quiet and
+      (QuestionDlg('mkdata', 'Rename "' + was + '" to "' + c.Name + '"? mkcalc shows the same list: a query in a ' +
+        'workbook that uses the old name will not find it.', mtConfirmation, [mrYes, 'Rename it', mrNo, 'Keep the old name'], 0) <> mrYes) then
+      c.Name := was;
+    PutConnection(ConnectionsFile, was, c);
+    LoadSaved;
+    i := ConnectionIndex(FSaved, c.Name);
     if d.Password = '' then OpenSaved(i)
     else
     begin
@@ -325,6 +331,25 @@ begin
     d.Free;
   end;
   ShowAll;
+end;
+
+procedure TDataMain.ForgetConnection(i: Integer);
+var
+  gone: TDbSaved;
+  k: Integer;
+  used: Boolean;
+begin
+  gone := FSaved[i];
+  if not Quiet and (QuestionDlg('mkdata', 'Forget "' + gone.Name + '"? It leaves mkcalc''s list too, and queries in ' +
+    'workbooks that use this name will not find it. The database itself is not touched.',
+    mtConfirmation, [mrYes, 'Forget it', mrNo, 'Keep it'], 0) <> mrYes) then exit;
+  DropConnection(ConnectionsFile, gone.Name);
+  LoadSaved;
+  { a password another connection uses stays }
+  used := False;
+  for k := 0 to High(FSaved) do
+    if AccountOf(FSaved[k].Conn) = AccountOf(gone.Conn) then used := True;
+  if not used and not Quiet then ForgetPassword(gone.Conn);
 end;
 
 { where the choices about links are kept: by database, not by the name it was given here }
@@ -351,7 +376,7 @@ begin
     src := FOpening;
     FOpening := nil;
     if FKeepPassword and not Quiet then
-      KeyringStore(AccountOf(FOpeningSaved.Conn), 'mkdata: ' + FOpeningSaved.Name, FOpeningPassword, why);
+      StorePassword(FOpeningSaved.Conn, 'mkdata: ' + FOpeningSaved.Name, FOpeningPassword, why);
     FOpeningPassword := '';
     FState.Open(src);
     FLinkStore := LinkStoreOf(FOpeningSaved.Conn);
@@ -987,13 +1012,7 @@ begin
         exit;
       end;
     cmRemoveConn:
-      if Quiet or (QuestionDlg('mkdata', 'Forget "' + FSaved[Item.N].Name + '"? The database itself is not touched.',
-        mtConfirmation, [mrYes, 'Forget it', mrNo, 'Keep it'], 0) = mrYes) then
-      begin
-        if not Quiet then KeyringForget(AccountOf(FSaved[Item.N].Conn));
-        Delete(FSaved, Item.N, 1);
-        SaveConnections(ConnectionsFile, FSaved);
-      end;
+      ForgetConnection(Item.N);
     cmOpenFile:
       begin
         Command(mcOpenFile);

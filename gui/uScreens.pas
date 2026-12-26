@@ -179,7 +179,10 @@ begin
     p.Add(ikButton, 'Continue where you were: ' + Cut(list.Last, 70), cmContinue, [isOn]);
     p.NewLine(48);
   end;
-  Heading(p, 'YOUR DATABASES');
+  p.Add(ikText, 'YOUR DATABASES', 0, [isHeading]);
+  p.Gap(16);
+  p.Add(ikText, 'mkcalc shows the same list', 0, [isMuted, isSmall]);
+  p.NewLine(28);
   if Length(list.Names) = 0 then
   begin
     p.Add(ikText, 'none yet', 0, [isMuted]);

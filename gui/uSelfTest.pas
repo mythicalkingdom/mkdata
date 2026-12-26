@@ -787,6 +787,41 @@ end;
 
 {$I uSelfTestDb.inc}
 
+{ the list of databases is one with mkcalc: what the other writes shows here, and what is forgotten here goes }
+procedure SharedList;
+var
+  c: TDbSaved;
+  d: TConnDialog;
+  i: Integer;
+begin
+  c := Default(TDbSaved);
+  c.Name := 'From mkcalc';
+  c.Conn.Kind := skPostgres;
+  c.Conn.Database := 'books';
+  PutConnection(M.ConnectionsFile, '', c);
+  Fresh;
+  Check('a database added by the other program is listed', Has(M.StartPage, 'From mkcalc') and
+    Has(M.StartPage, 'mkcalc shows the same list'));
+  Snap('shared');
+  d := TConnDialog.Create(M);
+  try
+    d.Fill(c);
+    d.Taken.Add('FROM MKCALC');
+    Check('a name is not given twice', Pos('already a database', d.Wrong) > 0);
+  finally
+    d.Free;
+  end;
+  { another is written while the start screen is up: forgetting must not take it with it }
+  c.Name := 'Added meanwhile';
+  PutConnection(M.ConnectionsFile, '', c);
+  Click(M.StartPage, 'Forget', 'From mkcalc');
+  i := ConnectionIndex(LoadConnections(M.ConnectionsFile), 'From mkcalc');
+  Check('Forget takes it from the shared list', (i < 0) and not Has(M.StartPage, 'From mkcalc'));
+  Check('and leaves the one added meanwhile', Has(M.StartPage, 'Added meanwhile'));
+  DropConnection(M.ConnectionsFile, 'Added meanwhile');
+  Fresh;
+end;
+
 { A1 to A13 and V1 to V8 again, on the sample shop in a database of its own on a server }
 procedure ShopOnServer(kind: TDbServerKind);
 var
@@ -940,6 +975,7 @@ begin
   Check('light again', (not Dark) and (GetSetting('dark', '') = '0'));
 
   if shot <> '' then ShotBase := ChangeFileExt(shot, '');
+  SharedList;
   Databases;
   ShopOnServer(skPostgres);
   ShopOnServer(skMysql);

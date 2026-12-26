@@ -25,6 +25,8 @@ Also left out: dragging columns, remembered column widths, tabs; see [NOTES.md](
 
 **M6 is done** (2026-12-26): mkcalc and mksheet use mkdb; see NOTES. To look at once by hand in mkcalc: a query on a real database, and stopping a long one.
 
+mkdata and mkcalc now share one list of connections (NOTES). To look at once on the owner's machine: the first start of either brings the old lists in; open each database once and see that no password is asked for again.
+
 ## Asked for, for later
 
 * Tabs, so that more than one database or table can be looked at at a time (the owner, 2026-12-26). DESIGN already plans tabs for several open tables; several databases at once is new.

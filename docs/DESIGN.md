@@ -858,18 +858,17 @@ encryption shows a warning. Tunnels (WireGuard, SSH) are the user's business; mk
 
 ## 12 Connections and passwords
 
-`~/.config/mkdata/connections.ini`, in mkcalc's format (kind, host, port, database, user, sslmode, whether to keep the password), plus:
+`~/.config/mk/connections.ini`, one list for mkdata and mkcalc (name, kind, host, port, database, user, sslmode, whether to keep the password). What may be written and how the window warns of it are not in that list but in mkdata's own settings:
 
 | Key | Meaning |
 |---|---|
 | `write` | `no` (the default for a new connection) or `yes` |
 | `colour`, `label` | a coloured strip over the window, such as red and "LIVE" |
 
-An SQLite file can also be opened directly, from the menu or the command line. "Import from mkcalc" copies the descriptions
-of mkcalc's connections, never a password. The two programs keep separate lists: mkcalc promises to be read-only, and a change in one should not surprise the other.
+An SQLite file can also be opened directly, from the menu or the command line. mkcalc stays read-only: it cannot see what mkdata may write. Renaming or forgetting a connection is asked about, because workbooks find theirs by name.
 
-Passwords: asked for when the server wants one; kept in the keyring (libsecret) or only until the program ends; `~/.pgpass` works. They belong to user, host, port and database. mkdata has its own keyring
-schema name. Never in an ini file, a log, an error message or a title. 
+Passwords: asked for when the server wants one; kept in the keyring (libsecret) or only until the program ends; `~/.pgpass` works. They belong to user, host, port and database, under one keyring schema name
+for both programs. Never in an ini file, a log, an error message or a title. 
 
 The session is set up with fixed settings: UTF-8, ISO dates, `application_name` mkdata; on MariaDB `utf8mb4`, no `LOCAL INFILE`,
 one statement at a time, and on writable sessions strict mode, so that a value that does not fit is refused and not cut short.

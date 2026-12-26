@@ -16,11 +16,14 @@ type
     FBrowse: TButton;
     FWhy: TLabel;
     FLabels: array[0..4] of TLabel;
+    FTaken: TStringList;
     procedure KindChanged(Sender: TObject);
     procedure BrowseClick(Sender: TObject);
     procedure OkClick(Sender: TObject);
   public
     constructor Create(AOwner: TComponent); override;
+    destructor Destroy; override;
+    property Taken: TStringList read FTaken;      { the names other connections have }
     procedure Fill(const saved: TDbSaved);
     function Read: TDbSaved;
     function Password: string;
@@ -69,6 +72,7 @@ var
 
 begin
   inherited CreateNew(AOwner);
+  FTaken := TStringList.Create;          { its search does not mind the case of letters }
   Scaled := False;
   Caption := 'A database';
   Color := Theme.Bg;
@@ -135,6 +139,12 @@ begin
   ClientHeight := y + S_(46);
   for i := 0 to ControlCount - 1 do Controls[i].Font.Height := -S_(14);
   KindChanged(nil);
+end;
+
+destructor TConnDialog.Destroy;
+begin
+  FTaken.Free;
+  inherited Destroy;
 end;
 
 procedure TConnDialog.KindChanged(Sender: TObject);
@@ -213,7 +223,8 @@ begin
   if Trim(FDatabase.Text) = '' then Result := 'Which database? Fill in "Database".'
   else if (Kinds[FKind.ItemIndex] <> skSqlite) and (Trim(FPort.Text) <> '') and (StrToIntDef(Trim(FPort.Text), 0) <= 0) then
     Result := 'The port is a number.'
-  else if (Kinds[FKind.ItemIndex] = skSqlite) and not FileExists(Trim(FDatabase.Text)) then Result := 'There is no such file.';
+  else if (Kinds[FKind.ItemIndex] = skSqlite) and not FileExists(Trim(FDatabase.Text)) then Result := 'There is no such file.'
+  else if FTaken.IndexOf(Read.Name) >= 0 then Result := 'There is already a database of that name.';
 end;
 
 procedure TConnDialog.OkClick(Sender: TObject);

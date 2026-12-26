@@ -99,7 +99,7 @@ What made it easy to approach (choices listed on the screen, menus in plain word
 | Any change by others in the line's own shown columns is a conflict | Safer. If it gets in the way (a "last seen" column), a per-table setting can relax it |
 | A record is saved when it is left | What people know from Access and xbrowse. "Collect changes and save all" would hold locks or pile up conflicts |
 | New connections are read-only until switched | A browser is mostly used to look |
-| mkdata has its own connection list, with an import from mkcalc | mkcalc promises to be read-only; one list with write flags would blur that |
+| One list of connections for mkdata and mkcalc (the owner, 2026-12-26; before: two, with an import) | Add a database once. The list says only where to connect; what may be written is kept by mkdata alone |
 | Look and keys of mkgui and the GUI siblings, not of xbrowse | F2 edits a cell in mkcalc; two meanings in one family would be a trap |
 | M1 is not held to tasks A2, A9 and A12; A12 passes at M3, A2 and A9 at M4 | Named views come in M4, and the source in memory has no SQL |
 | The SQL is always on screen, small and muted, on one line unless made taller; it cannot be closed | The owner's wish, and: "SQL line can be reduced to 1 line if you need the space, it doesn't need the extensive explanation" |
@@ -272,9 +272,22 @@ To be tried when the milestone needs it:
 
 * mksheet has mkdb as its submodule. `uQuerySqlite`, `uQueryPg` and `uQueryMy` keep their interfaces and run on mkdb sessions; the shared part is `uQueryDb`. `PrepareSql` and `SqlName` are mkdb's. `uCatalog`'s statements and `uQueryBuild` stayed as they were.
 * mkcalc's keyring unit is mkdb's, under mkcalc's schema name. A password saved by the old unit is found by the new one (tried with gnome-keyring in a session of its own).
-* Unlike the plan, mkcalc's list of connections (`uDbConn`) stayed: its file differs from that of `uDbConnList`, and changing it would risk the saved ones. It reaches the databases through mksheet, so through mkdb.
+* mkcalc's `uDbConn` keeps its own record and its list of agreed queries; the list of connections underneath is mkdb's (below).
 * Added to mkdb for it: `OnWait` (stop a statement from the thread that runs it), SQLite's `SelectOnly`, PostgreSQL's whole error report (`EDbError.Full`).
 * Changed in mkdb, so for mkdata too: PostgreSQL's day-month order is the server's again (it was forced to year-month-day, which would have read a typed date otherwise); MariaDB's certificate check is left to the library when no SSL mode is asked for.
 * Checked by: the existing tests unchanged (mksheet's; mkcalc's self test, 634 checks and one new), a new `queryrefuse_test`, and the same queries run through the old units and the new ones with the output compared.
 * What differs for mkcalc's user: MariaDB's own reserved words are quoted by the query builder; a spatial value shows as "(binary, n bytes)", not as stray characters; a file that is no database is refused even for `select 1`; a PostgreSQL parameter with a zero byte is refused, not cut; a PostgreSQL server set to show intervals otherwise is overridden; the server's list of sessions says "mksheet".
 * Not tried: MySQL itself, TLS, Windows, the Debian package, stopping a query by hand in mkcalc's window.
+
+## One list of connections (2026-12-26)
+
+* `<settings>/mk/connections.ini`, in `uDbConnList`. The first program that finds none brings mkcalc's and mkdata's old lists into it; the old files stay. mkcalc's names win, because workbooks refer to them; a different connection of mkdata's with the same name gets a number.
+* The list says where to connect and nothing else. **The writable mark of step 2 stays in mkdata's own settings**, so that mkcalc can neither see nor use it.
+* Read afresh before each change; keys and kinds a program does not know are kept; written beside the file and moved over it.
+* One keyring schema, `org.mythicalkingdom.mk.Database`; a password saved under either program's old name is found and taken over, and forgetting removes all copies. A MariaDB account begins with `mysql:`, as mkcalc's did, since an empty port means another one there.
+* A program told to keep its settings elsewhere (the self tests) has a list of its own there.
+* Names are unique whatever their letters' case. mkdata asks before renaming or forgetting, naming mkcalc.
+* mkcalc's dialog gained the `verify-ca` setting, which it would otherwise have replaced by none on OK. mkdb now enforces `verify-ca` on MariaDB, and checks the certificate as for `verify-full`; before, it enforced nothing there.
+* Not tried: two programs saving at the same instant (no lock: the later one wins), Windows.
+* An old installed copy of either program keeps using its old file and does not see the shared one.
+
