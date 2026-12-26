@@ -1022,6 +1022,12 @@ begin
   end;
   if Cmd = cmTable then FDefFind.Text := '';
   ShowAll;
+  { a box that was just opened for typing takes the keys; what is in it goes with the first one typed }
+  if (Cmd in [cmSaveView, cmAddFilter, cmEditFilter, cmFilterColumn, cmPickColumn, cmOp]) and FField.Visible and FField.CanFocus then
+  begin
+    FField.SetFocus;
+    FField.SelectAll;
+  end;
 end;
 
 procedure TDataMain.Command(Cmd: Integer);

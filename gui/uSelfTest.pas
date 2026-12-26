@@ -477,6 +477,7 @@ begin
   Steps := 0;
   Click(M.ToolsPage, 'Save view');
   Check('the name is asked for, with one filled in', InWindow(M.ValueField) and (M.ValueField.Text = 'orders'));
+  Check('and the box has the keys at once', M.ActiveControl = M.ValueField);
   TypeIn(M.ValueField, 'To be paid');
   Check('A9 kept in 3 steps', (Steps <= 3) and Has(M.SidePage, 'To be paid') and not Has(M.SidePage, 'To be paid  •'));
   M.State.AddSort(ColRef('ordered'), False);
