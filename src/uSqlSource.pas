@@ -1979,7 +1979,10 @@ var
   t: TSqlTable;
   r: TWriteReport;
   i, k: Integer;
-  key: string;
+  key, name: string;
+  relinked: Boolean;
+  l: TLink;
+  change: TChange;
 
   function KeyOf(const row: TDbRow): string;
   var
@@ -2031,13 +2034,19 @@ begin
           if (job.Kind = wkChange) and (t <> nil) then
           begin
             key := KeyOf(job.Shown[0]);
-            { a view with columns from elsewhere has to be read again for them }
+            { columns from elsewhere have to be read again only when what leads to them was changed }
             r.Patched := True;
+            relinked := False;
+            for l in Links do
+              if l.FromTable = job.Name then
+                for name in l.FromCols do
+                  for change in job.Changes do
+                    if SameText(job.Table.Columns[change.Column].Name, name) then relinked := True;
             for i := 0 to FRowsets.Count - 1 do
               if TSqlRowset(FRowsets[i]).FTable = t then
               begin
                 for k := t.Browse.Shown to High(TSqlRowset(FRowsets[i]).FBrowse.Columns) do
-                  if Length(TSqlRowset(FRowsets[i]).FBrowse.Columns[k].Ref.Path) > 0 then r.Patched := False;
+                  if relinked and (Length(TSqlRowset(FRowsets[i]).FBrowse.Columns[k].Ref.Path) > 0) then r.Patched := False;
                 TSqlRowset(FRowsets[i]).Patch(key, job.Done.After[0]);
               end;
           end;

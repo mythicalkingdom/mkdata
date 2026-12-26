@@ -33,3 +33,23 @@ PLAN.md, "Trying it with people", says who and why. About 15 minutes each. Start
 | 3 | | | |
 | 4 | | | |
 | 5 | | | |
+
+---
+
+# Round 3: changing (M8)
+
+Same rules as above. Start with `build/mkdata` and the sample shop (changes there are forgotten on closing). Hand over one at a time:
+
+1. An order in this shop belongs to a buyer whose telephone number is wrong. It should end in 0100. Put it right, starting from the order.
+2. One order was written down under the wrong buyer. Give it to another.
+3. A buyer has just ordered something. Write the order down.
+4. You did the last thing by mistake. Take it back.
+
+**Watch for:** whether the person knows that a change is not saved yet, and when it has been.
+
+| Task | First click | Where they stopped | What they expected |
+|---|---|---|---|
+| 1 | | | |
+| 2 | | | |
+| 3 | | | |
+| 4 | | | |

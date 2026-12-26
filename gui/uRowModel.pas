@@ -5,15 +5,21 @@ unit uRowModel;
 interface
 
 uses
-  Classes, SysUtils, Graphics, Math, uGrid, uTheme, uDataSource, uViews, uState;
+  Classes, SysUtils, Graphics, Math, uGrid, uTheme, uDataSource, uViews, uState, uEdit;
 
 type
+  TCanEditCell = function(row, col: Integer): Boolean of object;        { row from 0, of the rows }
+  TSetCellText = function(row, col: Integer; const text: string): Boolean of object;
+
   TRowModel = class(TGridModel)
   private
     FState: TAppState;
     FWidths: array of Integer;          { 96 dpi pixels }
     FMeasured: TRowset;                 { the rows the widths were taken from, once they had come }
     FColumns: string;                   { and the table and columns they are for }
+    FOnCanEdit: TCanEditCell;
+    FOnSetText: TSetCellText;
+    function Pending(r, c: Integer; out v: TDbValue): Boolean;
   public
     constructor Create(state: TAppState);
     procedure Reload;                    { the view or its rows changed }
@@ -26,6 +32,10 @@ type
     function RowHeight(r: Integer): Integer; override;
     function FrozenRows: Integer; override;
     function CanEdit(r, c: Integer): Boolean; override;
+    function EditText(r, c: Integer): string; override;
+    function SetCellText(r, c: Integer; const text: string): Boolean; override;
+    property OnCanEdit: TCanEditCell read FOnCanEdit write FOnCanEdit;
+    property OnSetText: TSetCellText read FOnSetText write FOnSetText;
     procedure CellStyle(r, c: Integer; var st: TGridCellStyle); override;
   end;
 
@@ -134,9 +144,13 @@ begin
 end;
 
 function TRowModel.CellText(r, c: Integer): string;
+var
+  v: TDbValue;
 begin
   if (c >= Length(FWidths)) or (r >= RowCount) then exit('');
-  if r = 0 then Result := TitleText(FState, c) else Result := CellShow(FState, r - 1, c);
+  if r = 0 then exit(TitleText(FState, c));
+  if not Pending(r, c, v) then exit(CellShow(FState, r - 1, c));
+  Result := '✎ ' + ShowValue(RefKind(FState.Source, FState.View.Table, FState.View.Columns[c]), v);
 end;
 
 function TRowModel.CellIsFigure(r, c: Integer): Boolean;
@@ -170,14 +184,43 @@ begin
   Result := 1;
 end;
 
-function TRowModel.CanEdit(r, c: Integer): Boolean;
+{ the value of a cell that has been changed and not saved }
+function TRowModel.Pending(r, c: Integer; out v: TDbValue): Boolean;
+var
+  ref: TColRef;
 begin
   Result := False;
+  v := DbNull;
+  if (FState.Edit = nil) or FState.Edit.IsNew or (FState.Edit.Table <> FState.View.Table) or (r < 1) or
+    (c >= Length(FState.View.Columns)) then exit;
+  ref := FState.View.Columns[c];
+  if (Length(ref.Path) > 0) or (ref.Summary <> suNone) then exit;
+  if not FState.Edit.IsKey(FState.Rows.RowKey(r - 1)) then exit;
+  Result := FState.Edit.Changed(FState.Source.ColumnIndex(FState.View.Table, ref.Column), v);
+end;
+
+function TRowModel.CanEdit(r, c: Integer): Boolean;
+begin
+  Result := (r > 0) and (c < Length(FWidths)) and Assigned(FOnCanEdit) and FOnCanEdit(r - 1, c);
+end;
+
+function TRowModel.EditText(r, c: Integer): string;
+var
+  v: TDbValue;
+begin
+  if not Pending(r, c, v) then v := FState.Rows.Value(r - 1, c);
+  if v.State = dsFull then Result := v.Text else Result := '';
+end;
+
+function TRowModel.SetCellText(r, c: Integer; const text: string): Boolean;
+begin
+  Result := Assigned(FOnSetText) and FOnSetText(r - 1, c, text);
 end;
 
 procedure TRowModel.CellStyle(r, c: Integer; var st: TGridCellStyle);
 var
   ref: TColRef;
+  v: TDbValue;
 begin
   if c >= Length(FWidths) then exit;
   ref := FState.View.Columns[c];
@@ -190,6 +233,12 @@ begin
   if RefKind(FState.Source, FState.View.Table, ref) in [dkInteger, dkDecimal] then st.HAlign := ghRight;
   if Length(ref.Path) > 0 then st.BackColor := Rgb24(Theme.Hover);       { from elsewhere: a slightly different ground }
   if FState.Rows.Value(r - 1, c).State <> dsFull then st.FontColor := Rgb24(Theme.Muted);
+  if Pending(r, c, v) then
+  begin
+    st.BackColor := Rgb24(Theme.Panel);
+    st.FontColor := -1;
+    st.HAlign := ghLeft;
+  end;
 end;
 
 end.

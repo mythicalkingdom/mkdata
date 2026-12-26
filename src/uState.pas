@@ -6,11 +6,12 @@ unit uState;
 interface
 
 uses
-  Classes, SysUtils, Math, DateUtils, uDataSource, uViews, uSaved;
+  Classes, SysUtils, Math, DateUtils, uDataSource, uViews, uSaved, uEdit;
 
 type
   TFace = (faTable, faRecord, faDefinition, faLinks);
-  TPaneKind = (pnNone, pnPickColumn, pnColumnMenu, pnFilter, pnText, pnPickSort, pnSort, pnSaveView);
+  TPaneKind = (pnNone, pnPickColumn, pnColumnMenu, pnFilter, pnText, pnPickSort, pnSort, pnSaveView,
+    pnField, pnConflict, pnDelete, pnAllow);
 
   { what Back returns to }
   TPlace = record
@@ -51,6 +52,17 @@ type
     SavedName, SavedBody: string;        { the named view this one came from, and as it was saved }
     ViewNames: TStringArray;             { those of the open database }
     LookPending: Boolean;                { the last FindTarget has not been answered yet }
+    { ---- changing ---- }
+    Edit: TRecordEdit;                   { the record with unsaved changes; nil none }
+    Theirs: TRecordShot;                 { what someone else made of it, while that is being decided }
+    Doomed: TRecordShots;                { asked about: to be deleted }
+    Chooser: TRowset;                    { the records a foreign key can point to, while one is chosen }
+    PaneColumn: Integer;                 { pnField: the column of the table }
+    ManyLines: Boolean;                  { pnField: the box of several lines was asked for }
+    Detail: string;                      { the server's words about the last refusal }
+    procedure DropEdit;
+    procedure DropPaneData;              { what only an open pane needs }
+    procedure Reload;                    { the rows are read anew; one stays where one is }
     constructor Create;
     destructor Destroy; override;
     procedure Open(src: TDataSource);    { takes it over }
@@ -139,6 +151,8 @@ end;
 
 procedure TAppState.CloseSource;
 begin
+  DropPaneData;
+  DropEdit;
   FreeAndNil(Rows);
   FreeAndNil(Source);
   HasTable := False;
@@ -151,6 +165,28 @@ begin
   Face := faTable;
   PanelOpen := False;
   Pane := pnNone;
+end;
+
+procedure TAppState.DropEdit;
+begin
+  FreeAndNil(Edit);
+  Detail := '';
+end;
+
+procedure TAppState.DropPaneData;
+var
+  i: Integer;
+begin
+  FreeAndNil(Chooser);
+  FreeAndNil(Theirs);
+  for i := 0 to High(Doomed) do Doomed[i].Free;
+  Doomed := nil;
+end;
+
+procedure TAppState.Reload;
+begin
+  if Source <> nil then Source.Forget;
+  Refresh_;
 end;
 
 procedure TAppState.Open(src: TDataSource);
@@ -1035,8 +1071,7 @@ begin
   Result := 'this version only looks';
   if not HasTable then exit;
   t := Source.Info(View.Table);
-  if t.Kind = tkView then Result := 'a view, made from other tables'
-  else if Length(t.Key) = 0 then Result := 'no primary key: nothing tells two equal rows apart';
+  Result := Source.WhyNotWritable(View.Table);
 end;
 
 end.

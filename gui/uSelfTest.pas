@@ -17,7 +17,7 @@ implementation
 
 uses
   Classes, SysUtils, Types, Forms, Controls, Graphics, StdCtrls, LCLType, uTheme, uSaved, uGrid, Process, ExtCtrls, Math, uPage, uSqlSource, uDbTypes, uDbSession, uDbPg, uDbLite, uDbMy, uDbConnList, uConnDlg,
-  uDataSource, uViews, uState, uScreens, uRowModel, uVersion;
+  uDataSource, uViews, uState, uScreens, uRowModel, uVersion, uMemSource, uEdit;
 
 type
   TGridPeek = class(TFlatGrid);      { to press the mouse on a cell as a user would }
@@ -37,6 +37,13 @@ begin
   begin
     Inc(Fails);
     WriteLn('FAIL: ', name, '   [', Where, ']');
+    if (Pos('editing', Where) > 0) and (M.State.Source <> nil) then
+    begin
+      Write('  why="', M.State.Why, '" detail="', M.State.Detail, '" face=', Ord(M.State.Face), ' pane=', Ord(M.State.Pane));
+      if M.State.Edit <> nil then Write(' edit of ', M.State.Edit.Table, ' new=', M.State.Edit.IsNew, ' changes=', Length(M.State.Edit.Changes));
+      if M.State.HasTable then Write(' table=', M.State.View.Table, ' rows=', M.State.Rows.Count, ' row=', M.State.Row, ' col=', M.State.Col);
+      WriteLn;
+    end;
   end;
 end;
 
@@ -295,7 +302,7 @@ begin
   Check('A1 the rows are there', M.Grid.Visible and (M.State.Rows.Count = 700) and (Pos('Row 1 of 700 in orders', M.Status.LeftText) > 0));
   Check('V3 the lines say what is shown', Has(M.LinesPage, 'orders: 8 of 8') and Has(M.LinesPage, 'customer › name')
     and Has(M.LinesPage, 'none, all rows shown') and Has(M.LinesPage, 'the order of the key'));
-  Check('V3 whether it can be changed, and why not', Pos('READ-ONLY · this version only looks', M.Status.LeftText) > 0);
+  Check('V3 whether it can be changed, and why not', (Pos('READ-ONLY · this connection is set to look only', M.Status.LeftText) > 0) = ShopDb);
   Check('the value line is never empty', Has(M.ValuePage, 'id = '));
   Check('the find field and the table filter field are on the window', InWindow(M.FindField) and (M.FindField.Parent.Top < M.LinesPage.Top + M.LinesPage.Height));
   Snap('table');
@@ -822,6 +829,8 @@ begin
   Fresh;
 end;
 
+{$I uSelfTestEdit.inc}
+
 { A1 to A13 and V1 to V8 again, on the sample shop in a database of its own on a server }
 procedure ShopOnServer(kind: TDbServerKind);
 var
@@ -919,6 +928,14 @@ begin
     More;
     Room;
   end;
+  { changing comes last: the shop is not as loaded afterwards }
+  for size := 0 to 1 do
+  begin
+    if size = 0 then M.SetBounds(M.Left, M.Top, S_(1200), S_(800)) else M.SetBounds(M.Left, M.Top, S_(1000), S_(700));
+    Application.ProcessMessages;
+    Where := name + ' editing ' + IntToStr(M.ClientWidth) + ' × ' + IntToStr(M.ClientHeight);
+    Editing;
+  end;
   ShopDb := False;
   Fresh;
 end;
@@ -955,6 +972,7 @@ begin
     WhereYouWere;
     More;
     Room;
+    Editing;
     if (size = 1) and (shot <> '') then
     begin
       ShotBase := ChangeFileExt(shot, '');

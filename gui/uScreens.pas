@@ -6,7 +6,7 @@ unit uScreens;
 interface
 
 uses
-  Classes, SysUtils, Math, Types, uPage, uTheme, uDataSource, uViews, uState, uRowModel;
+  Classes, SysUtils, Math, Types, uPage, uTheme, uDataSource, uViews, uState, uRowModel, uEdit;
 
 const
   cmOpenShop = 1;
@@ -76,6 +76,29 @@ const
   cmHandAlso = 68;          { S: a column of the key there; S2: the column here that holds it }
   cmContinue = 69;          { back to what was looked at last }
   cmSchema = 70;            { S: the schema whose list is to open or shut }
+  cmAllow = 80;             { ask before changes are allowed }
+  cmAllowYes = 81;
+  cmLookOnly = 82;
+  cmSaveRec = 83;
+  cmGiveUp = 84;
+  cmNewRec = 85;
+  cmDelRec = 86;
+  cmDelYes = 87;
+  cmEditField = 88;         { N: the column of the table }
+  cmFieldOk = 89;
+  cmFieldNull = 90;
+  cmChoose = 91;            { N: the row of the list }
+  cmTakeTheirs = 92;
+  cmSaveMine = 93;
+  cmBackEdit = 94;
+  cmUndo = 95;
+  cmRedo = 96;
+  cmEditCell = 97;
+  cmNullCell = 98;
+  cmFieldDefault = 99;
+  cmAddAgain = 100;
+  cmSeveralLines = 101;
+  cmDetails = 102;          { what the server itself said about a refusal }
   cmDropLink = 54;          { S: the link's key }
   cmMoveSort = 53;          { a drag: N from, DropAt to }
 
@@ -354,6 +377,45 @@ begin
   p.Done;
 end;
 
+{ step 2: what changes data, or why one cannot yet }
+procedure BuildEditTools(p: TPage; st: TAppState);
+var
+  why: string;
+  i: Integer;
+
+  procedure Tool(const s: string; cmd: Integer; const no: string; style: TItemStyle = []);
+  begin
+    if p.X + p.WidthOf(ikButton, s) + S_(12) > p.Width then p.NewLine(30);
+    i := p.Add(ikButton, s, cmd, style);
+    if no <> '' then p.Refuse(i, s + ': ' + no);
+    p.Gap;
+  end;
+
+begin
+  why := st.Source.WhyNotWritable(st.View.Table);
+  p.Gap(16);
+  if why = 'this connection is set to look only' then
+  begin
+    Tool('Allow changes…', cmAllow, '');
+    exit;
+  end;
+  if why <> '' then exit;
+  if st.Edit <> nil then
+  begin
+    Tool('Save record', cmSaveRec, '', [isOn]);
+    Tool('Give up changes', cmGiveUp, '');
+  end
+  else
+  begin
+    Tool('New record', cmNewRec, '');
+    if (st.Rows.Count = 0) or (st.Face = faDefinition) then Tool('Delete record', cmDelRec, 'there is no record here')
+    else Tool('Delete record', cmDelRec, '');
+  end;
+  if st.Source.CanUndo(False) then Tool('Undo', cmUndo, '');
+  if st.Source.CanUndo(True) then Tool('Redo', cmRedo, '');
+  Tool('Look only', cmLookOnly, '');
+end;
+
 procedure BuildTools(p: TPage; st: TAppState);
 const
   Faces: array[faTable..faDefinition] of string = ('Table', 'Record', 'Definition');
@@ -381,6 +443,7 @@ begin
   p.Gap;
   i := p.Add(ikButton, 'Refresh', cmRefresh);
   if not st.HasTable then p.Refuse(i, 'Refresh: choose a table first');
+  if st.HasTable then BuildEditTools(p, st);
   p.Done;
 end;
 
@@ -808,7 +871,7 @@ end;
 procedure BuildValue(p: TPage; st: TAppState);
 var
   ref: TColRef;
-  v: TDbValue;
+  v, pending: TDbValue;
   kind: TDbKind;
   l, l1: TLink;
   s, shown, key, name, what: string;
@@ -870,12 +933,29 @@ begin
   kind := RefKind(st.Source, st.View.Table, ref);
   shown := ShowValue(kind, v);
   what := ColTitle(st.Source, ref);
-  if st.Why <> '' then p.Add(ikText, st.Why, 0, [isAccent])
+  if st.Why <> '' then
+  begin
+    p.Add(ikText, st.Why, 0, [isAccent]);
+    if (st.Detail <> '') and (st.Why <> st.Detail) then
+    begin
+      p.Gap(12);
+      Put('Details', cmDetails, 0, '');
+    end;
+  end
   else
   begin
     if v.State = dsNull then s := what + ' is NULL (no value)' else s := what + ' = ' + Cut(shown, 70);
     p.Add(ikText, s, 0);
     p.Gap(20);
+    { a change waiting on this cell: what is before this is what the database holds }
+    if (st.Edit <> nil) and (Length(ref.Path) = 0) and (ref.Summary = suNone) and st.Edit.IsKey(st.Rows.RowKey(st.Row))
+      and st.Edit.Changed(st.Source.ColumnIndex(st.View.Table, ref.Column), pending) then
+    begin
+      if pending.State = dsNull then s := 'NULL' else s := Cut(ShowValue(kind, pending), 40);
+      Room(p.Measure('✎ not saved: becomes ' + s));
+      p.Add(ikText, '✎ not saved: becomes ' + s, 0, [isAccent]);
+      p.Gap(20);
+    end;
     if st.LinkAt(ref, l) then
     begin
       if l.Origin = loDeclared then s := 'foreign key: points to ' else s := 'a link you accepted, not declared: points to ';
@@ -887,6 +967,12 @@ begin
   p.NewLine(24);
   if (ref.Summary = suCount) and (v.Text <> '0') then
     Put('Open the ' + Rows_(StrToIntDef(v.Text, 0)) + ' ›', cmOpenRows, 0, '');
+  if (Length(ref.Path) = 0) and (ref.Summary = suNone) and (st.Source.WhyNotWritable(st.View.Table) = '')
+    and (Copy(v.Text, 1, 9) <> '(binary, ') then
+  begin
+    Put('Change (F2)', cmEditCell, 0, '');
+    if v.State <> dsNull then Put('Set NULL', cmNullCell, 0, '');
+  end;
   if Copy(v.Text, 1, 9) = '(binary, ' then
   begin
     p.Done;                                   { bytes are not looked for }
@@ -976,7 +1062,10 @@ begin
     Result := 'Row ' + Thousands(st.Row + 1) + ' of ' + About(st) + Thousands(st.Rows.Count) + ' in ' + TableLabel(st.Source, st.View.Table);
     if st.Rows.Count < st.Rows.TotalCount then Result := Result + ' (' + Thousands(st.Rows.TotalCount) + ' without the filter)';
   end;
-  Result := Result + '     READ-ONLY · ' + st.WhyReadOnly;
+  if st.WhyReadOnly <> '' then Result := Result + '     READ-ONLY · ' + st.WhyReadOnly
+  else if st.Source.Writing then Result := Result + '     Saving…'
+  else if st.Edit <> nil then Result := Result + '     ✎ Not saved yet · saved when you leave the row'
+  else Result := Result + '     Changes allowed · saved when you leave the row';
 end;
 
 end.

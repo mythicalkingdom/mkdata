@@ -5,7 +5,7 @@ unit uFaces;
 interface
 
 uses
-  Classes, SysUtils, Math, uPage, uTheme, uDataSource, uViews, uState, uScreens;
+  Classes, SysUtils, Math, uPage, uTheme, uDataSource, uViews, uState, uScreens, uEdit;
 
 procedure BuildPanelHead(p: TPage);
 procedure BuildPanel(p: TPage; st: TAppState; const find: string);
@@ -912,7 +912,7 @@ var
   key, name, s: string;
   b: TBranches;
   path: TLinkPath;
-  wide: Boolean;
+  wide, changed: Boolean;
 begin
   p.Clear;
   if not st.HasTable or (st.Rows.Count = 0) then
@@ -945,7 +945,23 @@ begin
     p.Add(ikText, c.Name, 0, [isMuted]);
     p.X := valueX;
     v := st.Rows.ValueOf(st.Row, ColRef(c.Name));
-    if v.State = dsNull then p.Add(ikText, 'NULL (no value)', 0, [isMuted])
+    changed := (st.Edit <> nil) and st.Edit.IsKey(st.Rows.RowKey(st.Row)) and st.Edit.Changed(i, v);
+    if (st.Source.WhyNotWritable(st.View.Table) = '') and (st.Source.WhyColumnNotWritable(st.View.Table, i) = '')
+      and (v.State <> dsPending) and (Copy(v.Text, 1, 9) <> '(binary, ') then
+    begin
+      if v.State = dsNull then s := 'NULL (no value)' else s := ShowValue(c.Kind, v);
+      if s = '' then s := '(empty text)';
+      if changed then s := '✎ ' + s;
+      k := p.Add(ikButton, Cut(s, 34), cmEditField);
+      p.Arg(k, i);
+      if (v.State = dsFull) and (Length(v.Text) > 34) then
+      begin
+        p.Gap;
+        k := p.Add(ikButton, 'Show all', cmShowAll, [isSmall]);
+        p.Arg(k, 0, v.Text);
+      end;
+    end
+    else if v.State = dsNull then p.Add(ikText, 'NULL (no value)', 0, [isMuted])
     else
     begin
       s := ShowValue(c.Kind, v);

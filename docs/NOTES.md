@@ -314,3 +314,30 @@ For M8:
 
 The test cuts the line 100 times at random moments during an update, and 80 times during adding and deleting, on PostgreSQL, MariaDB and Aria: what was reported was true each time. Not tried: a line gone silent rather than cut, the 50 ms slow line, records near the 16 MB undo limit, a user without the right to write.
 
+
+## M8: changing data in the window (2026-12-26)
+
+The writer of M7 sits behind `TDataSource` (`StartChange`, `StartAdd`, `StartDelete`, `StartUndo`, `TakeReport`); a database is written by a thread of its own (`uWriteWorker`), the sample shop in memory.
+The record with unsaved changes (`uEdit`) belongs to the program, not to the connection, so it stays when the line goes or a save is refused.
+
+Decided:
+
+* **A database is looked at only, until "Allow changes..." is chosen** for it; the choice is kept in mkdata's own settings, not in the list shared with mkcalc. The sample shop can be changed from the start.
+* Saved on leaving the row, by Ctrl+S, and before anything that changes what is looked at (which then happens). A refused save keeps the change and puts the cursor back.
+* **Ctrl+N is "new record"** (DESIGN); "Add a database" moved to Ctrl+Shift+N.
+* An empty field stores an empty text in a text column and NULL elsewhere; Ctrl+0 is NULL anywhere it is allowed.
+* A foreign key is chosen from a list with a find field, not typed, where the link leads to a unique target.
+* A long text, or one asked for with "Several lines...", gets a taller box. A PostgreSQL `text` column alone does not: many hold names and phone numbers.
+* After a save the rows are read again only if a changed column leads to a related column in the view; otherwise the row is patched in place. The cursor stays where the person is.
+* A new record that the database does not number needs its number typed; the form says "needs a value".
+
+Short of DESIGN:
+
+* The delete question names the tables that can point at the records, not how many of their records would go.
+* No "no transactions" note for Aria and MyISAM; no `has_table_privilege` check (the server's refusal is shown); no warning beforehand that a record over 16 MB has no undo (it is said after).
+* Bytes (binary columns) cannot be changed. There is no new row at the end of the grid; a new record has its form.
+* The connection's colour strip is not built.
+
+Tested by the window's self test through keys and clicks, on the sample shop, PostgreSQL and MariaDB at both window sizes. "Someone else" there is a second database connection, not a second running mkdata,
+and "the line is lost" is the server ending the connections, not a silent line (M7's tests cut lines during writes). Closing the window with an unsaved change asks first; that question is not tested by machine.
+**Round 3 with people is not done** (ROUND1.md).

@@ -7,7 +7,7 @@ interface
 uses
   Classes, SysUtils, Math, Types, Forms, Controls, Graphics, StdCtrls, ExtCtrls, LCLType, Clipbrd,
   Dialogs, uTheme, uFlat, uGrid, uPage, uDataSource, uMemSource, uViews, uState, uRowModel, uScreens, uFaces, uVersion,
-  uSaved, uSqlSource, uDbSession, uDbConnList, uKeyring, uConnDlg;
+  uSaved, uSqlSource, uDbSession, uDbConnList, uKeyring, uConnDlg, uEdit, uEditPages;
 
 const
   mcQuit = 1;
@@ -15,6 +15,13 @@ const
   mcAddConn = 3;
   mcOpenFile = 4;
   mcClose = 5;
+  mcNewRec = 6;
+  mcSaveRec = 7;
+  mcDelRec = 8;
+  mcUndo = 9;
+  mcRedo = 10;
+
+  CmdCloseDb = -1;       { to be done after the record has been saved: close the database }
 
 type
   TDataMain = class(TForm)
@@ -41,6 +48,40 @@ type
     FWhere, FRemembered: string;         { how the open database is opened again; what was last written of it }
     FResume: Boolean;                    { the database being opened is to show what was looked at last }
     FQuiet: Boolean;
+    FMemo: TMemo;                        { a long value being typed }
+    FAfterCmd: Integer;                  { what waits for the record to be saved; 0 nothing }
+    FAfterItem: TPageItem;
+    FSeek: string;                       { the record to go to once the rows are read anew }
+    FSeekEnd: Boolean;                   { and whether to look at the end for it }
+    FFillField: Boolean;
+    function WhyCellNot(c: Integer): string;
+    function CellTypeable(r, c: Integer): Boolean;
+    function EditRow(r: Integer): Boolean;
+    function TakeText(column: Integer; const typed: string): Boolean;
+    function CellEdit(r, c: Integer; const typed: string): Boolean;
+    function EditTextOf(const v: TDbValue): string;
+    procedure GridEdited(Sender: TObject; r, c: Integer);
+    procedure CloseEditPane;
+    procedure LeftRow;
+    function ReadyToLeave(cmd: Integer; const item: TPageItem): Boolean;
+    procedure CheckReport;
+    procedure Seek;
+    procedure OpenField(column: Integer);
+    procedure FillField;
+    procedure ChooserFind(const typed: string);
+    procedure Choose(row: Integer);
+    procedure FieldOk;
+    procedure NewRecord;
+    procedure AskDelete;
+    procedure Undo(redo: Boolean);
+    procedure GiveUp;
+    procedure SetAllowed(yes: Boolean);
+    procedure NullCell;
+    function EditAct(Cmd: Integer; const Item: TPageItem): Boolean;
+    procedure BuildPaneNow;
+    procedure GridEditorKey(Sender: TObject; var Key: Word; Shift: TShiftState);
+    procedure FieldChanged(Sender: TObject);
+    procedure MayClose(Sender: TObject; var CanClose: Boolean);
     procedure Tick(Sender: TObject);
     function StartList: TStartList;
     procedure OpenOpened;
@@ -109,11 +150,16 @@ type
     property DefPage: TPage read FDefP;
     property FindField: TEdit read FFind;
     procedure OpenCell;                  { what Enter does on a cell that leads somewhere }
+    procedure EditCellNow;               { what F2 does }
+    procedure SaveEdit;
+    property LongField: TMemo read FMemo;
     property ValueField: TEdit read FField;
     property PanelFind: TEdit read FPanelFind;
   end;
 
 implementation
+
+{$I uDataEdit.inc}
 
 function TDataMain.NewPage: TPage;
 begin
@@ -152,10 +198,16 @@ begin
   FMenu.Parent := Self;
   FMenu.OnCommand := @MenuCommand;
   FMenu.AddMenu('File', 'F');
-  FMenu.AddItem('Add a database...', mcAddConn, VK_N, [ssCtrl]);
+  FMenu.AddItem('Add a database...', mcAddConn, VK_N, [ssCtrl, ssShift]);
   FMenu.AddItem('Open an SQLite file...', mcOpenFile, VK_O, [ssCtrl]);
   FMenu.AddItem('Close the database', mcClose, VK_W, [ssCtrl]);
   FMenu.AddItem('Quit', mcQuit, VK_Q, [ssCtrl]);
+  FMenu.AddMenu('Record', 'R');
+  FMenu.AddItem('New record', mcNewRec, VK_N, [ssCtrl]);
+  FMenu.AddItem('Save the record now', mcSaveRec, VK_S, [ssCtrl]);
+  FMenu.AddItem('Delete records...', mcDelRec, VK_DELETE, [ssCtrl]);
+  FMenu.AddItem('Undo', mcUndo, VK_Z, [ssCtrl]);
+  FMenu.AddItem('Redo', mcRedo, VK_Y, [ssCtrl]);
   FMenu.AddMenu('View', 'V');
   FMenu.AddCheck('Dark', mcDark);
   FStatus := TFlatStatus.Create(Self);
@@ -180,7 +232,7 @@ begin
   FGrid := TFlatGrid.Create(Self);
   FGrid.Parent := Self;
   FGrid.Visible := False;
-  FGrid.ReadOnly := True;
+  FGrid.ReadOnly := False;               { the model says which cells can be typed into }
   FGrid.ShowColTitles := False;          { the titles are a frozen row of the model, so that they can carry ▾ }
   FGrid.ShowRowTitles := False;
   FGrid.Model := FModel;
@@ -190,12 +242,21 @@ begin
   FGrid.OnCellButton := @GridButton;
   FGrid.OnCellDblClick := @GridDouble;
   FGrid.OnKeyDown := @GridKey;
+  FGrid.OnEdited := @GridEdited;
+  FGrid.OnEditorKey := @GridEditorKey;
+  FModel.OnCanEdit := @CellTypeable;
+  FModel.OnSetText := @CellEdit;
 
   FSideFind := NewField('find table', nil, @ListFindChanged);
   FPanelFind := NewField('find a column in any table', nil, @ListFindChanged);
   FDefFind := NewField('find a column', nil, @ListFindChanged);
   FFind := NewField('find in table', @FindKey, nil);
-  FField := NewField('', @FieldKey, nil);
+  FField := NewField('', @FieldKey, @FieldChanged);
+  FMemo := TMemo.Create(Self);
+  FMemo.Parent := Self;
+  FMemo.Visible := False;
+  FMemo.ScrollBars := ssAutoVertical;
+  OnCloseQuery := @MayClose;
 
   LoadSaved;
   FTimer := TTimer.Create(Self);
@@ -252,8 +313,25 @@ begin
   if FOpening <> nil then Result.Connecting := FOpeningSaved.Name;
 end;
 
+procedure TDataMain.FieldChanged(Sender: TObject);
+var
+  l: TLink;
+begin
+  if not FSelecting and not FFillField and (FState.Source <> nil) and FState.HasTable and (FState.Pane = pnField)
+    and FField.Visible and ChoiceLink(FState, FState.PaneColumn, l) then ChooserFind(FField.Text);
+end;
+
+{ unsaved changes are not written to disk: closing asks first }
+procedure TDataMain.MayClose(Sender: TObject; var CanClose: Boolean);
+begin
+  CanClose := Quiet or (FState.Edit = nil) or FState.Edit.Empty or (QuestionDlg('mkdata',
+    'A record has changes that are not saved. Close without them?', mtConfirmation, [mrYes, 'Close without them', mrNo, 'Stay'], 0) = mrYes);
+end;
+
 procedure TDataMain.CloseDatabase;
 begin
+  FAfterCmd := 0;
+  FSeek := '';
   FState.CloseSource;
   Caption := 'mkdata';
   FSideFind.Text := '';
@@ -429,6 +507,8 @@ begin
   if not (FState.Source is TSqlSource) then exit;
   src := TSqlSource(FState.Source);
   what := src.Pump;
+  CheckReport;
+  if FState.Source <> src then exit;
   busy := src.BusyMs > 500;
   if (what = puNothing) and (busy = FWasBusy) then exit;
   FWasBusy := busy;
@@ -436,6 +516,7 @@ begin
   begin
     KeepScroll;
     FState.Clamp;
+    Seek;
     if FGuessOp and (FState.Pane = pnFilter) then OpenFilter(FState.PaneRef);
     ShowAll;
   end
@@ -453,6 +534,8 @@ begin
   ApplyThemeColors(ADark);
   Color := Theme.Bg;
   { a field stands out from its ground: light on the bars, darker on the page }
+  FMemo.Color := Theme.Panel;
+  FMemo.Font.Color := Theme.Text;
   for e in [FSideFind, FPanelFind, FDefFind, FFind, FField] do
   begin
     if (e = FFind) or (e = FDefFind) then e.Color := Theme.Panel else e.Color := Theme.Bg;
@@ -475,7 +558,7 @@ begin
     FFind.TextHint := 'find in ' + TableLabel(FState.Source, FState.View.Table);
   { not while something is being typed there }
   if table and (FFind.Text <> FState.View.AnyText) and not FFind.Focused then FFind.Text := FState.View.AnyText;
-  if not (FState.Pane in [pnFilter, pnSaveView]) then FField.Text := '';
+  if not (FState.Pane in [pnFilter, pnSaveView, pnField]) then FField.Text := '';
   FSelecting := True;
   try
     FModel.Reload;
@@ -491,6 +574,7 @@ begin
     FSelecting := False;
   end;
   FGrid.DiscardBitmap;
+  FillField;
   Remember;
 end;
 
@@ -505,7 +589,7 @@ end;
 procedure TDataMain.Relayout;
 var
   menuH, statusH, y0, bottom, x0, right, sideW, panelW, h, toolsH, sqlH, valueH, w, i, fieldY, fieldW, total: Integer;
-  field: TRect;
+  field, memo: TRect;
   has, onTable, started: Boolean;
 
   procedure Place(c: TControl; x, y, cw, ch: Integer; show: Boolean);
@@ -600,15 +684,24 @@ begin
 
   Place(FPaneP, x0, y0, right - x0, S_(30), has and (FState.Pane <> pnNone));
   field := Rect(0, 0, 0, 0);
+  memo := Rect(0, 0, 0, 0);
   if FPaneP.Visible then
   begin
-    BuildPane(FPaneP, FState, field);
-    h := Min(FPaneP.ContentHeight + S_(4), (bottom - y0) div 2);
+    if FState.Pane in [pnField, pnConflict, pnDelete, pnAllow] then BuildEditPane(FPaneP, FState, field, memo)
+    else BuildPane(FPaneP, FState, field);
+    { the panes of changing are the thing one is doing: they get more room }
+    if FState.Pane in [pnField, pnConflict, pnDelete, pnAllow] then h := Min(FPaneP.ContentHeight + S_(4), (bottom - y0) * 3 div 4)
+    else h := Min(FPaneP.ContentHeight + S_(4), (bottom - y0) div 2);
     FPaneP.Height := h;
     FPaneP.Done;
   end;
   PutField(FField, x0 + field.Left, y0 + field.Top, field.Width, field.Height, FPaneP.Visible and (field.Width > 0));
-  if FPaneP.Visible then Inc(y0, FPaneP.Height);
+  Place(FMemo, x0 + memo.Left, y0 + memo.Top, memo.Width, memo.Height, FPaneP.Visible and (memo.Width > 0));
+  if FPaneP.Visible then
+  begin
+    FMemo.BringToFront;
+    Inc(y0, FPaneP.Height);
+  end;
 
   if FState.SqlTall then sqlH := S_(130) else sqlH := S_(28);
   Place(FSql, x0, bottom - sqlH, right - x0, sqlH, has);
@@ -632,7 +725,9 @@ begin
   Place(FGrid, x0 + S_(8), y0, right - x0 - S_(12), bottom - y0, onTable);
   Place(FRecordP, x0, y0, right - x0, bottom - y0, has and (FState.Face = faRecord));
   Place(FDefP, x0, y0, right - x0, bottom - y0, has and (FState.Face in [faDefinition, faLinks]));
-  if FRecordP.Visible then BuildRecord(FRecordP, FState);
+  if FRecordP.Visible then
+    if (FState.Edit <> nil) and FState.Edit.IsNew then BuildNewRecord(FRecordP, FState)
+    else BuildRecord(FRecordP, FState);
   if FDefP.Visible then BuildBelow;
 end;
 
@@ -660,6 +755,7 @@ begin
   FState.Why := '';
   if (FGrid.Row > 0) and (FGrid.Row <= FState.Rows.Count) then FState.Row := FGrid.Row - 1;
   if (FGrid.Col >= 0) and (FGrid.Col < Length(FState.View.Columns)) then FState.Col := FGrid.Col;
+  LeftRow;
   ShowSelection;
 end;
 
@@ -681,6 +777,11 @@ begin
     if (Length(s) >= Length('›')) and (Copy(s, Length(s) - Length('›') + 1, MaxInt) = '›') and FGrid.CellRect(FGrid.Row, FGrid.Col, r)
       and (FDownX >= r.Right - S_(20)) and (FDownX < r.Right) then OpenCell;
     exit;
+  end;
+  if (FState.Edit <> nil) and not FState.Edit.Empty then
+  begin
+    SaveEdit;
+    if FState.Edit <> nil then exit;
   end;
   FState.Col := FGrid.Col;
   FState.CycleSort(FState.View.Columns[FGrid.Col]);
@@ -712,9 +813,19 @@ begin
   ShowAll;
 end;
 
+{ a cell that leads somewhere is opened; another is changed }
 procedure TDataMain.GridDouble(Sender: TObject; r, c: Integer);
+var
+  s: string;
 begin
-  if r > 0 then OpenCell;
+  if r <= 0 then exit;
+  s := FModel.CellText(r, c);
+  if (Copy(s, Length(s) - Length('›') + 1, MaxInt) = '›') or (WhyCellNot(c) <> '') then
+  begin
+    FGrid.CancelEdit;
+    OpenCell;
+  end
+  else if not FGrid.Editing then EditCellNow;
 end;
 
 procedure TDataMain.GridKey(Sender: TObject; var Key: Word; Shift: TShiftState);
@@ -723,7 +834,13 @@ begin
   begin
     Key := 0;
     OpenCell;
-  end;
+  end
+  else if (Key = VK_F2) and (Shift = []) and not FGrid.Editing then
+  begin
+    Key := 0;
+    EditCellNow;
+  end
+  else if (Key = VK_DELETE) and (Shift = []) then Key := 0;
 end;
 
 procedure TDataMain.FindKey(Sender: TObject; var Key: Word; Shift: TShiftState);
@@ -731,6 +848,11 @@ begin
   if Key = VK_RETURN then
   begin
     Key := 0;
+    if (FState.Edit <> nil) and not FState.Edit.Empty then
+    begin
+      SaveEdit;
+      if FState.Edit <> nil then exit;
+    end;
     FState.Pane := pnNone;
     FState.FindText(FFind.Text);
     ShowAll;
@@ -770,6 +892,13 @@ var
 begin
   if Key <> VK_RETURN then exit;
   Key := 0;
+  if FState.Pane = pnField then
+  begin
+    { in a list to choose from, Enter takes the first }
+    if (FState.Chooser <> nil) then Choose(0) else FieldOk;
+    ShowAll;
+    exit;
+  end;
   if FState.Pane = pnSaveView then SaveNamedView
   else if Trim(FField.Text) = '' then FState.SetFilter(FState.PaneRef, FState.PaneOp, [])
   else if FState.PaneOp = foBetween then
@@ -891,6 +1020,9 @@ end;
 
 procedure TDataMain.LoadLinks;
 begin
+  { a database is looked at only, until changes are allowed for it; the made-up shop can do no harm }
+  if FLinkStore = 'sample' then FState.Source.AllowChanges(GetSetting(FLinkStore + '.write', '1') = '1')
+  else FState.Source.AllowChanges(GetSetting(FLinkStore + '.write', '0') = '1');
   FState.ViewNames := SavedNames(ViewsFile, FLinkStore);
   FState.LoadLinkChoices(GetSetting(FLinkStore + '.links.used', ''), GetSetting(FLinkStore + '.links.refused', ''));
   FState.ShutSchemas.DelimitedText := GetSetting(FLinkStore + '.shut', '');
@@ -941,6 +1073,19 @@ var
 begin
   KeepScroll;
   FState.Why := '';
+  if (FState.Source <> nil) and EditAct(Cmd, Item) then
+  begin
+    ShowAll;
+    exit;
+  end;
+  { what looks elsewhere saves the record first, and is done when that has worked }
+  if (FState.Source <> nil) and FState.HasTable and (Cmd in [cmTable, cmBack, cmRefresh, cmFaceDef, cmToggleRef, cmRemoveFilter,
+    cmRemoveSort, cmFlipSort, cmClearSort, cmMoveSort, cmSortUp, cmSortDown, cmSortColumn, cmSortWay, cmTickValue, cmDateWords,
+    cmOnly, cmNot, cmOnlyWith, cmOpenLink, cmOpenRows, cmOpenView, cmDefTable, cmLinks, cmLinkByHand, cmPrev, cmNext,
+    cmUseLink, cmDropLink, cmOneRow]) then
+    if not ReadyToLeave(Cmd, Item) then exit;
+  { a pane of changing closes with anything else }
+  if (FState.Source <> nil) and (FState.Pane in [pnField, pnDelete, pnAllow]) and (Cmd <> cmStop) and (Cmd <> cmSqlMore) then CloseEditPane;
   if Item.N = 1 then v := DbNull else v := DbValue(Item.S);
   case Cmd of
     cmOpenShop:
@@ -995,7 +1140,11 @@ begin
         FState.AddSort(Item.Ref, Cmd = cmSortDown);
         FState.Pane := pnNone;
       end;
-    cmPaneClose: FState.Pane := pnNone;
+    cmPaneClose:
+      begin
+        CloseEditPane;
+        FState.Pane := pnNone;
+      end;
     cmOpenConn:
       begin
         OpenSaved(Item.N);
@@ -1149,14 +1298,40 @@ end;
 procedure TDataMain.Command(Cmd: Integer);
 var
   d: TOpenDialog;
+  item: TPageItem;
 begin
+  { these leave the database, and with it a record that is not saved: it is saved first }
+  if (Cmd in [mcAddConn, mcOpenFile]) and (FState.Source <> nil) and (FState.Edit <> nil) and not FState.Edit.Empty then
+  begin
+    SaveEdit;
+    if (FState.Edit <> nil) or FState.Source.Writing then
+    begin
+      if FState.Why = '' then FState.Why := 'Save the record or give up its changes first.';
+      ShowAll;
+      exit;
+    end;
+  end;
   case Cmd of
     mcQuit: Close;
     mcAddConn: EditConnection(-1);
     mcClose:
       begin
         FreeAndNil(FOpening);
-        CloseDatabase;
+        item := Default(TPageItem);
+        if (FState.Source = nil) or not FState.HasTable or ReadyToLeave(CmdCloseDb, item) then CloseDatabase;
+      end;
+    mcNewRec, mcSaveRec, mcDelRec, mcUndo, mcRedo:
+      if (FState.Source <> nil) and FState.HasTable then
+      begin
+        item := Default(TPageItem);
+        case Cmd of
+          mcNewRec: Act(cmNewRec, item);
+          mcSaveRec: Act(cmSaveRec, item);
+          mcDelRec: Act(cmDelRec, item);
+          mcUndo: Act(cmUndo, item);
+        else
+          Act(cmRedo, item);
+        end;
       end;
     mcOpenFile:
       begin
@@ -1187,6 +1362,27 @@ var
   typing: Boolean;
 begin
   typing := ActiveControl is TCustomEdit;
+  { while a cell is typed into, the keys are the editor's, but Ctrl+S saves what has been typed }
+  if FGrid.Editing then
+  begin
+    if (Key = VK_S) and (Shift = [ssCtrl]) then
+    begin
+      Key := 0;
+      FGrid.CommitEdit;
+      SaveEdit;
+    end;
+    exit;
+  end;
+  { in a field these are the field's own }
+  if typing and (ssCtrl in Shift) and (Key in [VK_Z, VK_Y, VK_DELETE]) then exit;
+  if (Key = VK_0) and (Shift = [ssCtrl]) and FState.HasTable and (FState.Face = faTable) then
+  begin
+    Key := 0;
+    KeepScroll;
+    NullCell;
+    ShowAll;
+    exit;
+  end;
   if FMenu.HandleKey(Key, Shift) then Key := 0
   else if FMenu.FindShortcut(Key, Shift, c) then
   begin
@@ -1196,19 +1392,37 @@ begin
   else if FState.HasTable then
   begin
     KeepScroll;
-    if ((Key = VK_LEFT) and (Shift = [ssAlt])) or ((Key = VK_BACK) and (Shift = []) and not typing) then FState.Back
+    if ((Key = VK_LEFT) and (Shift = [ssAlt])) or ((Key = VK_BACK) and (Shift = []) and not typing) then
+    begin
+      if not ReadyToLeave(cmBack, Default(TPageItem)) then
+      begin
+        Key := 0;
+        exit;
+      end;
+      FState.Back;
+    end
     else if (Key = VK_F8) and (Shift = []) then
     begin
       if FState.Face = faRecord then FState.ShowFace(faTable) else FState.ShowFace(faRecord);
     end
     else if (Key = VK_F5) and (Shift = []) then
     begin
+      if not ReadyToLeave(cmRefresh, Default(TPageItem)) then
+      begin
+        Key := 0;
+        exit;
+      end;
       FState.Push;
       FState.Back;
     end
     else if (Key = VK_ESCAPE) and (FState.Source is TSqlSource) and (TSqlSource(FState.Source).BusyMs >= 0) then
       TSqlSource(FState.Source).CancelAll
-    else if (Key = VK_ESCAPE) and (FState.Pane <> pnNone) then FState.Pane := pnNone
+    else if (Key = VK_ESCAPE) and (FState.Pane <> pnNone) then
+    begin
+      CloseEditPane;
+      FState.Pane := pnNone;
+    end
+    else if (Key = VK_ESCAPE) and (FState.Edit <> nil) then GiveUp
     else if (Key = VK_F) and (Shift = [ssCtrl]) and FFind.Parent.Visible then
     begin
       Key := 0;
