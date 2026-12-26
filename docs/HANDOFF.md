@@ -4,12 +4,15 @@
 
 * **M0 is done.** **M1 is built**: start, table, filters, related columns, suggested links, record, definition, going there and back, on `TMemSource`. A1, A3 to A8, A10, A11, A13 and the V rules are checked by `mkdata --selftest`; `--shot` writes pictures.
 * **M1 is not finished**: round 1 with people ([ROUND1.md](ROUND1.md)) has not been held, and what stands in their way is still to be changed.
-* The repository is local only; nothing has been pushed.
+* **M2 is done**, in a new repository next to this one, `../mkdb`: `uDbTypes`, `uSqlText`, `uDbSession`, `uDbPg`, `uDbLite`. `make test` there. Nothing in mkdata uses it yet.
+* Both repositories are local only; nothing has been pushed. A submodule needs an address for mkdb, so until it has one, M3 builds with `MKDB=../mkdb`.
 * The owner asked for Claude Opus to write the design plan, and it did.
 
 ## Next
 
-Round 1. Then M2, mkdb with PostgreSQL and SQLite (a new repository); see [PLAN.md](PLAN.md). What M1 left out is listed in [NOTES.md](NOTES.md).
+Round 1 ([ROUND1.md](ROUND1.md)). Then M3, browsing real tables; see [PLAN.md](PLAN.md). What M1 left out is listed in [NOTES.md](NOTES.md).
+
+M3 also needs the SQLite file of the sample shop: `tools/mkshop.py --sql` writes the SQL for it.
 
 ## To check before building on the sibling projects
 

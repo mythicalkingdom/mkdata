@@ -204,6 +204,16 @@ To be tried when the milestone needs it:
 * In DESIGN and not built: dragging a column to another place, dragging the SQL strip's edge, tabs for several open tables, remembered columns and widths, the values list's "too many rows" after 2 seconds (M3), linking by hand and the list of all links (M4).
 * Accepted links are kept in `mkdata.ini`; they move to `mkdata.sqlite` with `uStore` (M4).
 
+## Found at M2
+
+* A dead line, every packet dropped both ways, is noticed after 30 s (`mkdb/tests/deadline.sh`, in a network of its own, so the keepalive settings are now tried; PostgreSQL 17, loopback). Not tried over a real VPN.
+* PostgreSQL answers `COMMIT` of a failed transaction with success and rolls back. `TDbSession.Commit` raises instead.
+* A wrong password gives no SQLSTATE at connecting. It is classed as *denied* by its English words; a server set to another language gives *other*, with the right message.
+* An SQLite REAL is written with 15 digits, or up to 17 where the number needs them.
+* An SQLite session that only reads is opened read-only, but lacks mksheet's refusal of `ATTACH` and `PRAGMA`. Needed by M6.
+* Added to the session of DESIGN section 5: `Exec`, `Dialect`, `Connected`, `ReadOnly`. `Cancel` of a PostgreSQL statement does not reach one that has not started.
+* The table descriptions (`TDbColumn`) come with `uDbCatalog` at M3. Not tried: PostgreSQL 13, `libpq` missing, Windows.
+
 ## Database fixes in mksheet since mkdb began
 
 (None yet. List them here from M2 to M6, so that they are carried over.)
