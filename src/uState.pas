@@ -6,11 +6,11 @@ unit uState;
 interface
 
 uses
-  Classes, SysUtils, Math, DateUtils, uDataSource, uViews;
+  Classes, SysUtils, Math, DateUtils, uDataSource, uViews, uSaved;
 
 type
   TFace = (faTable, faRecord, faDefinition);
-  TPaneKind = (pnNone, pnPickColumn, pnColumnMenu, pnFilter, pnText, pnPickSort, pnSort);
+  TPaneKind = (pnNone, pnPickColumn, pnColumnMenu, pnFilter, pnText, pnPickSort, pnSort, pnSaveView);
 
   { what Back returns to }
   TPlace = record
@@ -19,6 +19,7 @@ type
     Crumb: string;
     Row, Col: Integer;
     TopRow, LeftCol: Integer;
+    SavedName, SavedBody: string;
   end;
 
   TAppState = class
@@ -45,6 +46,8 @@ type
     Expanded, Shut, AllColumns: TStringList;   { nodes of the column panel, by path }
     Suggested: TLinks;                   { offered, not yet used or refused }
     Refused: TStringList;
+    SavedName, SavedBody: string;        { the named view this one came from, and as it was saved }
+    ViewNames: TStringArray;             { those of the open database }
     LookPending: Boolean;                { the last FindTarget has not been answered yet }
     constructor Create;
     destructor Destroy; override;
@@ -55,6 +58,8 @@ type
     procedure Push;                      { before anything that changes what is looked at }
     procedure Back;
     procedure OpenTable(const table: string);
+    procedure ShowSaved(const name, body: string);       { a named view, without what the database no longer has }
+    function SavedChanged: Boolean;
     procedure ShowFace(f: TFace);
     procedure ShowDefinition(const table: string);
     procedure SetRow(r: Integer);
@@ -119,6 +124,9 @@ begin
   HasTable := False;
   FHistory := nil;
   Suggested := nil;
+  SavedName := '';
+  SavedBody := '';
+  ViewNames := nil;
   Crumb := '';
   Face := faTable;
   PanelOpen := False;
@@ -156,6 +164,8 @@ begin
   Result.Col := Col;
   Result.TopRow := TopRow;
   Result.LeftCol := LeftCol;
+  Result.SavedName := SavedName;
+  Result.SavedBody := SavedBody;
 end;
 
 function TAppState.CanBack: Boolean;
@@ -190,6 +200,8 @@ begin
   Col := p.Col;
   TopRow := p.TopRow;
   LeftCol := p.LeftCol;
+  SavedName := p.SavedName;
+  SavedBody := p.SavedBody;
   Pane := pnNone;
   Refresh_;
 end;
@@ -200,6 +212,7 @@ begin
   HasTable := True;
   if Face = faRecord then Face := faTable;
   View := DefaultView(Source, table);
+  SavedName := '';
   Crumb := '';
   Row := 0;
   Col := 0;
@@ -207,6 +220,57 @@ begin
   LeftCol := 0;
   Pane := pnNone;
   Refresh_;
+end;
+
+procedure TAppState.ShowSaved(const name, body: string);
+var
+  v: TView;
+  gone: string;
+  i: Integer;
+begin
+  Why := '';
+  if not ViewFromText(body, v) then
+  begin
+    Why := '"' + name + '" cannot be read';
+    exit;
+  end;
+  if not Source.HasTable(v.Table) then
+  begin
+    Why := '"' + name + '" is about the table ' + v.Table + ', which is not there';
+    exit;
+  end;
+  gone := Prune(Source, v);
+  if Length(v.Columns) = 0 then v.Columns := DefaultView(Source, v.Table).Columns;
+  Push;
+  HasTable := True;
+  if Face = faRecord then Face := faTable;
+  View := v;
+  SavedName := name;
+  SavedBody := body;
+  Crumb := '';
+  Row := 0;
+  Col := 0;
+  TopRow := 0;
+  LeftCol := 0;
+  Pane := pnNone;
+  { "this month" means the month it is now }
+  for i := High(View.Filter) downto 0 do
+    if View.Filter[i].Words <> '' then
+    begin
+      DateWords(View.Filter[i].Ref, View.Filter[i].Words);
+      SetLength(FHistory, High(FHistory));            { not a step of its own }
+    end;
+  Refresh_;
+  if gone <> '' then Why := 'Gone from the database, and left out: ' + gone;
+end;
+
+function TAppState.SavedChanged: Boolean;
+var
+  v: TView;
+begin
+  Result := False;
+  if (SavedName = '') or not ViewFromText(SavedBody, v) then exit;
+  Result := ViewText(v) <> ViewText(View);
 end;
 
 procedure TAppState.ShowFace(f: TFace);
@@ -318,6 +382,7 @@ begin
     if v.State <> dsFull then exit;
     if not FindTarget(link, r, key, name) then name := v.Text;
     Push;
+    SavedName := '';
     View := DefaultView(Source, link.ToTable);
     f := Default(TFilterItem);
     f.Ref := ColRef(link.ToCol);
@@ -338,6 +403,7 @@ begin
     exit;
   end;
   Push;
+  SavedName := '';
   View := DefaultView(Source, link.ToTable);
   Crumb := link.ToTable + ' › ' + name;
   Face := faRecord;
@@ -357,6 +423,7 @@ begin
   key := Rows.RowKey(r);
   table := PathTable(Source, from, path);
   Push;
+  SavedName := '';
   View := DefaultView(Source, table);
   View.FromTable := from;
   View.FromKey := key;
@@ -384,6 +451,7 @@ begin
   parent := View.Table;
   table := PathTable(Source, parent, path);
   Push;
+  SavedName := '';
   View := DefaultView(Source, table);
   { the line's parent comes along: its first columns }
   up := AddStep(nil, l, True);

@@ -16,7 +16,7 @@ function RunSelfTest(f: TDataMain; const shot: string): Integer;
 implementation
 
 uses
-  Classes, SysUtils, Types, Forms, Controls, Graphics, StdCtrls, LCLType, uTheme, uGrid, Process, ExtCtrls, Math, uPage, uSqlSource, uDbTypes, uDbSession, uDbPg, uDbLite, uDbConnList, uConnDlg,
+  Classes, SysUtils, Types, Forms, Controls, Graphics, StdCtrls, LCLType, uTheme, uSaved, uGrid, Process, ExtCtrls, Math, uPage, uSqlSource, uDbTypes, uDbSession, uDbPg, uDbLite, uDbConnList, uConnDlg,
   uDataSource, uViews, uState, uScreens, uRowModel, uVersion;
 
 type
@@ -460,6 +460,47 @@ begin
   Check('and Back returns', (M.State.View.Table = 'orders') and (M.State.Face = faDefinition));
 end;
 
+{ A2, A9: keep this list under a name, and find it again }
+procedure NamedViews;
+var
+  rows, titles: Integer;
+begin
+  OpenShopTable('orders');
+  Click(M.LinesPage, '+ Filter');
+  Click(M.PanePage, 'paid');
+  Click(M.PanePage, 'Close');
+  M.State.SetFilter(ColRef('paid'), foIs, [DbValue('0')]);
+  M.State.AddSort(ColRef('total'), True);
+  M.ShowAll;
+  rows := M.State.Rows.Count;
+  titles := Length(M.State.View.Columns);
+  Steps := 0;
+  Click(M.ToolsPage, 'Save view');
+  Check('the name is asked for, with one filled in', InWindow(M.ValueField) and (M.ValueField.Text = 'orders'));
+  TypeIn(M.ValueField, 'To be paid');
+  Check('A9 kept in 3 steps', (Steps <= 3) and Has(M.SidePage, 'To be paid') and not Has(M.SidePage, 'To be paid  •'));
+  M.State.AddSort(ColRef('ordered'), False);
+  M.ShowAll;
+  Check('a changed view has a dot', ItemOf(M.SidePage, 'To be paid  •') >= 0);
+  Click(M.SidePage, 'customers');
+  Steps := 0;
+  Click(M.SidePage, 'To be paid');
+  Check('A2 opened again in 1 step, as it was saved', (Steps <= 1) and (M.State.View.Table = 'orders') and (M.State.Rows.Count = rows)
+    and (Length(M.State.View.Order) = 1) and (Length(M.State.View.Filter) = 1) and (Length(M.State.View.Columns) = titles));
+  Click(M.ToolsPage, '‹ Back');
+  Check('Back leaves it', (M.State.View.Table = 'customers') and (M.State.SavedName = ''));
+  { another view may not take its name by accident }
+  Click(M.ToolsPage, 'Save view');
+  TypeIn(M.ValueField, 'To be paid');
+  Check('a name in use is not written over', Has(M.PanePage, 'There is already a view called'));
+  Click(M.PanePage, 'Close');
+  Snap('saved');
+  Click(M.SidePage, 'To be paid');
+  Click(M.ToolsPage, 'Save view');
+  Click(M.PanePage, 'Forget "To be paid"');
+  Check('forgotten', (ItemOf(M.SidePage, 'To be paid') < 0) and Has(M.SidePage, 'none yet'));
+end;
+
 procedure RecordAndRest;
 var
   c, i: Integer;
@@ -494,8 +535,6 @@ begin
   Click(M.ToolsPage, 'Record');
   Check('V4 record without a table', (M.State.Source <> nil) and not M.State.HasTable);
   Click(M.SidePage, 'customers');
-  Click(M.ToolsPage, 'Save view');
-  Check('V4 save view', Has(M.ValuePage, 'named views comes with a later version'));
   Click(M.ToolsPage, 'Record');
   Click(M.RecordPage, '‹ Previous');
   Check('V4 previous on the first row', Has(M.RecordPage, 'this is the first row'));
@@ -669,6 +708,7 @@ begin
     Check('the window has its size', (f.ClientWidth <= S_(1200)) and ((size = 0) or (f.ClientWidth = S_(1000))));
     Tasks;
     RecordAndRest;
+    NamedViews;
     More;
     Room;
     if (size = 1) and (shot <> '') then

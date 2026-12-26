@@ -253,6 +253,37 @@ begin
   Click(M.PanelHead, '×');
 end;
 
+{ a saved view outlives a column that is dropped from the database }
+procedure KeptView(db: TDbSession; const kind: string);
+var
+  body: string;
+  v: TView;
+begin
+  Click(M.SidePage, 'payments');
+  Settle;
+  M.State.AddSort(ColRef('amount'), True);
+  M.State.SetFilter(ColRef('amount'), foMore, [DbValue('15')]);
+  M.ShowAll;
+  Settle;
+  Click(M.ToolsPage, 'Save view');
+  TypeIn(M.ValueField, 'Large payments');
+  Settle;
+  body := M.State.SavedBody;
+  Check(kind + ': saved', ViewFromText(body, v) and (Length(v.Filter) = 1) and (M.State.Rows.Count = 9));
+  { as though the database had lost a column since }
+  body := StringReplace(body, '"amount"', '"gone_column"', [rfReplaceAll]);
+  Click(M.SidePage, 'orders');
+  Settle;
+  M.State.ShowSaved('Large payments', body);
+  M.ShowAll;
+  Settle;
+  Check(kind + ': opens without what is gone, and says so', (M.State.View.Table = 'payments') and (M.State.Rows.Count = 10)
+    and Has(M.ValuePage, 'left out: gone_column'));
+  Click(M.SidePage, 'Large payments  •');     { it differs from what was kept, so it has its dot }
+  Settle;
+  Check(kind + ': and from the file as it was', (M.State.Rows.Count = 9) and (CellAt(1, Column('amount')) = '100'));
+end;
+
 { what both databases must do in the window.  The database is open }
 procedure Browse(db: TDbSession; const conn: TDbConn; const password, kind: string);
 var
@@ -367,6 +398,7 @@ begin
 
   Related(conn, password, kind);
   Suggestions(kind);
+  KeptView(db, kind);
 
   { a view: read in one go }
   Click(M.SidePage, 'big_orders');

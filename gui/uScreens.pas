@@ -61,6 +61,10 @@ const
   cmStop = 50;
   cmRetry = 51;
   cmClearSort = 52;
+  cmSaveView = 55;          { the pane that asks for a name }
+  cmSaveNow = 56;
+  cmForgetView = 57;
+  cmOpenView = 58;          { S: its name }
   cmDropLink = 54;          { S: the link's key }
   cmMoveSort = 53;          { a drag: N from, DropAt to }
 
@@ -233,7 +237,7 @@ var
       t := st.Source.Info(name);
       if not Wanted(t, schema, kind) then continue;
       if schema = '' then shown := name else shown := t.Bare;       { the heading says the schema }
-      if st.HasTable and (st.View.Table = name) then i := p.Add(ikRow, shown, cmTable, [isOn])
+      if st.HasTable and (st.View.Table = name) and (st.SavedName = '') then i := p.Add(ikRow, shown, cmTable, [isOn])
       else i := p.Add(ikRow, shown, cmTable);
       p.Arg(i, 0, name);
       p.NewLine(23);
@@ -251,8 +255,25 @@ begin
   p.Left_ := S_(6);
   p.X := p.Left_;
   Head('SAVED VIEWS', [isHeading, isSmall]);
-  p.Add(ikText, '  none yet', 0, [isMuted, isSmall]);
-  p.NewLine(26);
+  if Length(st.ViewNames) = 0 then
+  begin
+    p.Add(ikText, '  none yet', 0, [isMuted, isSmall]);
+    p.NewLine(26);
+  end
+  else
+  begin
+    for name in st.ViewNames do
+      if (find = '') or (Pos(LowerCase(find), LowerCase(name)) > 0) then
+      begin
+        { the dot: changed since it was saved }
+        if (name = st.SavedName) and st.SavedChanged then i := p.Add(ikRow, name + '  •', cmOpenView, [isOn])
+        else if name = st.SavedName then i := p.Add(ikRow, name, cmOpenView, [isOn])
+        else i := p.Add(ikRow, name, cmOpenView);
+        p.Arg(i, 0, name);
+        p.NewLine(23);
+      end;
+    p.NewLine(8);
+  end;
   schemas := nil;
   for name in st.Source.Tables do
   begin
@@ -307,8 +328,9 @@ begin
   end;
   p.Gap(16);
   if p.X + p.WidthOf(ikButton, 'Save view') + p.WidthOf(ikButton, 'Refresh') + S_(20) > p.Width then p.NewLine(30);
-  i := p.Add(ikButton, 'Save view', 0);
-  p.Refuse(i, 'Save view: named views ' + NotYet + '.');
+  i := p.Add(ikButton, 'Save view', cmSaveView);
+  if not st.HasTable then p.Refuse(i, 'Save view: choose a table first')
+  else if st.View.FromTable <> '' then p.Refuse(i, 'Save view: these are the rows behind one record; open the table itself to save a view');
   p.Gap;
   i := p.Add(ikButton, 'Refresh', cmRefresh);
   if not st.HasTable then p.Refuse(i, 'Refresh: choose a table first');
@@ -588,6 +610,28 @@ begin
           p.NewLine(22);
         end;
         p.Add(ikButton, 'Close', cmPaneClose);
+      end;
+    pnSaveView:
+      begin
+        p.Add(ikText, 'Save this view as', 0, [isHeading]);
+        p.Gap(12);
+        field := Bounds(p.X, p.Y, S_(240), S_(28));
+        p.X := p.X + S_(250);
+        p.Add(ikButton, 'Save', cmSaveNow);
+        p.Gap;
+        if st.SavedName <> '' then
+        begin
+          p.Add(ikButton, 'Forget "' + Cut(st.SavedName, 24) + '"', cmForgetView);
+          p.Gap;
+        end;
+        p.Add(ikButton, 'Close', cmPaneClose);
+        p.NewLine(32);
+        p.Add(ikText, 'its columns, filters and sort, kept on this computer; nothing is written into the database', 0, [isMuted]);
+        if st.Why <> '' then
+        begin
+          p.NewLine(24);
+          p.Add(ikText, st.Why, 0, [isAccent]);
+        end;
       end;
     pnPickColumn:
       begin

@@ -242,7 +242,8 @@ To be tried when the milestone needs it:
 * SQLite compares a number sent as text as text beside a column without a declared type (a total, a computed column of a view): decimals are now bound as numbers.
 * Suggested links are offered on databases too: by name (the schema is no part of it), then up to 1,000 different values are looked up, given up after 2 s. "Use this link" and "Not related" are kept per database in `mkdata.ini`. A used link has "Stop using this link" beside it: a wrong one shows wrong data, so there is a way back.
 * On a database a number without its row is not marked "(not in …)" in the grid: it would be a question for every cell.
-* Not yet: linking by hand, the list of all links.
+* Named views are kept in `views.json` beside `connections.ini`, one list for each database, not in `mkdata.sqlite` as DESIGN has it: the file can be read and copied. "Save view" asks for the name each time, filled in; the same name keeps the changes. A dot marks a changed view. Rows reached from one record cannot be saved.
+* Not yet: linking by hand, the list of all links, remembered column widths.
 
 ## Database fixes in mksheet since mkdb began
 

@@ -7,7 +7,7 @@ interface
 uses
   Classes, SysUtils, Math, Types, Forms, Controls, Graphics, StdCtrls, ExtCtrls, LCLType, Clipbrd,
   Dialogs, uTheme, uFlat, uGrid, uPage, uDataSource, uMemSource, uViews, uState, uRowModel, uScreens, uFaces, uVersion,
-  uSqlSource, uDbSession, uDbConnList, uKeyring, uConnDlg;
+  uSaved, uSqlSource, uDbSession, uDbConnList, uKeyring, uConnDlg;
 
 const
   mcQuit = 1;
@@ -62,6 +62,8 @@ type
     procedure OpenCell;
     procedure SaveLinks;
     procedure LoadLinks;
+    function ViewsFile: string;
+    procedure SaveNamedView;
     procedure KeepScroll;                { before anything that Back should undo }
   public
     constructor Create(AOwner: TComponent); override;
@@ -427,7 +429,7 @@ begin
     FFind.TextHint := 'find in ' + TableLabel(FState.Source, FState.View.Table);
   { not while something is being typed there }
   if table and (FFind.Text <> FState.View.AnyText) and not FFind.Focused then FFind.Text := FState.View.AnyText;
-  if FState.Pane <> pnFilter then FField.Text := '';
+  if not (FState.Pane in [pnFilter, pnSaveView]) then FField.Text := '';
   FSelecting := True;
   try
     FModel.Reload;
@@ -721,7 +723,8 @@ var
 begin
   if Key <> VK_RETURN then exit;
   Key := 0;
-  if Trim(FField.Text) = '' then FState.SetFilter(FState.PaneRef, FState.PaneOp, [])
+  if FState.Pane = pnSaveView then SaveNamedView
+  else if Trim(FField.Text) = '' then FState.SetFilter(FState.PaneRef, FState.PaneOp, [])
   else if FState.PaneOp = foBetween then
   begin
     words := Trim(FField.Text).Split(' ', TStringSplitOptions.ExcludeEmpty);
@@ -736,8 +739,39 @@ begin
   ShowAll;
 end;
 
+function TDataMain.ViewsFile: string;
+begin
+  Result := ExtractFilePath(ConnectionsFile) + 'views.json';
+end;
+
+procedure TDataMain.SaveNamedView;
+var
+  wanted, known: string;
+begin
+  wanted := Trim(FField.Text);
+  if wanted = '' then
+  begin
+    FState.Why := 'Give it a name';
+    exit;
+  end;
+  { another view's wanted is not written over by accident }
+  for known in FState.ViewNames do
+    if (known = wanted) and (wanted <> FState.SavedName) then
+    begin
+      FState.Why := 'There is already a view called "' + wanted + '": open it to change it, or take another name';
+      exit;
+    end;
+  FState.SavedName := wanted;
+  FState.SavedBody := ViewText(FState.View);
+  SaveView(ViewsFile, FLinkStore, wanted, FState.SavedBody);
+  FState.ViewNames := SavedNames(ViewsFile, FLinkStore);
+  FState.Pane := pnNone;
+  FState.Why := '';
+end;
+
 procedure TDataMain.LoadLinks;
 begin
+  FState.ViewNames := SavedNames(ViewsFile, FLinkStore);
   FState.LoadLinkChoices(GetSetting(FLinkStore + '.links.used', ''), GetSetting(FLinkStore + '.links.refused', ''));
 end;
 
@@ -920,6 +954,22 @@ begin
         Toggle(FState.Shut, key, False);
         SaveLinks;
       end;
+    cmSaveView:
+      begin
+        FState.Pane := pnSaveView;
+        FState.Why := '';
+        if FState.SavedName <> '' then FField.Text := FState.SavedName
+        else FField.Text := TableLabel(FState.Source, FState.View.Table);
+      end;
+    cmSaveNow: SaveNamedView;
+    cmForgetView:
+      begin
+        SaveView(ViewsFile, FLinkStore, FState.SavedName, '');
+        FState.SavedName := '';
+        FState.ViewNames := SavedNames(ViewsFile, FLinkStore);
+        FState.Pane := pnNone;
+      end;
+    cmOpenView: FState.ShowSaved(Item.S, SavedText(ViewsFile, FLinkStore, Item.S));
     cmDropLink:
       begin
         FState.DropLink(Item.S);
