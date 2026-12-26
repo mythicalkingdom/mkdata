@@ -217,6 +217,42 @@ var
       if (l.FromTable = b.Table) and (l.FromCol = col.Name) then Result := False;
   end;
 
+  procedure Only;
+  var
+    ref: TColRef;
+    i, at, n: Integer;
+    text: string;
+    on_: Boolean;
+  begin
+    if not b.One then ref := PathRef(path, '', suCount)
+    else if b.Forward then ref := PathRef(path, b.Link.ToCol)
+    else ref := PathRef(path, b.Link.FromCol);
+    at := st.FilterOn(ref);
+    p.NewLine(4);
+    p.Add(ikText, 'Only rows', 0, [isMuted, isSmall]);
+    p.Gap(6);
+    for n := 0 to 1 do
+    begin
+      if b.One then
+      begin
+        if n = 0 then text := 'with one' else text := 'without';
+        on_ := (at >= 0) and (st.View.Filter[at].Op = foNotEmpty) and (n = 0);
+        if n = 1 then on_ := (at >= 0) and (st.View.Filter[at].Op = foEmpty);
+      end
+      else
+      begin
+        if n = 0 then text := 'with some' else text := 'with none';
+        on_ := (at >= 0) and (Length(st.View.Filter[at].Values) = 1) and (st.View.Filter[at].Values[0].Text = '0') and
+          (((n = 0) and (st.View.Filter[at].Op = foMore)) or ((n = 1) and (st.View.Filter[at].Op = foIs)));
+      end;
+      if on_ then i := p.Add(ikButton, text, cmOnlyWith, [isSmall, isOn]) else i := p.Add(ikButton, text, cmOnlyWith, [isSmall]);
+      p.Arg(i, n);
+      p.ArgRef(i, ref);
+      p.Gap(4);
+    end;
+    p.NewLine(24);
+  end;
+
 begin
   t := st.Source.Info(b.Table);
   if b.One then
@@ -278,6 +314,8 @@ begin
       p.NewLine(24);
     end;
   end;
+  { "has one / has none": which lines are shown, as a filter that is said above the grid }
+  Only;
   { a link that was guessed can be wrong: there is always a way back }
   if b.Link.Origin <> loDeclared then
   begin

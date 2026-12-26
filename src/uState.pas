@@ -98,6 +98,7 @@ type
     procedure HandTarget(const column: string);
     function HandReady: Boolean;
     procedure HandUse;
+    procedure OnlyWith(const ref: TColRef; without: Boolean);   { has one / has none; again: all rows }
     procedure OfferAgain(const key: string);     { one that was "Not related" }
     function Refusals: TStringArray;
     function RefusedKeys: string;
@@ -617,6 +618,24 @@ begin
   end;
   Row := 0;
   Refresh_;
+end;
+
+procedure TAppState.OnlyWith(const ref: TColRef; without: Boolean);
+var
+  op: TFilterOp;
+  i: Integer;
+begin
+  if ref.Summary = suCount then
+  begin
+    if without then op := foIs else op := foMore;
+  end
+  else if without then op := foEmpty
+  else op := foNotEmpty;
+  i := FilterOn(ref);
+  if (i >= 0) and (View.Filter[i].Op = op) and ((ref.Summary <> suCount) or ((Length(View.Filter[i].Values) = 1) and (View.Filter[i].Values[0].Text = '0'))) then
+    SetFilter(ref, foIs, [])
+  else if ref.Summary = suCount then SetFilter(ref, op, [DbValue('0')])
+  else SetFilter(ref, op, []);
 end;
 
 procedure TAppState.ToggleValue(const ref: TColRef; const v: TDbValue);

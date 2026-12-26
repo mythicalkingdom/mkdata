@@ -72,6 +72,7 @@ const
   cmHandUse = 63;
   cmOfferAgain = 64;        { S: the link's key }
   cmLinkByHand = 66;
+  cmOnlyWith = 67;          { a related table; ArgRef: the value that is there when there is one; N 1: the lines without }
   cmDropLink = 54;          { S: the link's key }
   cmMoveSort = 53;          { a drag: N from, DropAt to }
 

@@ -991,6 +991,7 @@ begin
         FState.OfferAgain(Item.S);
         SaveLinks;
       end;
+    cmOnlyWith: FState.OnlyWith(Item.Ref, Item.N = 1);
     cmDropLink:
       begin
         FState.DropLink(Item.S);

@@ -249,6 +249,16 @@ begin
   c := Column('payments: how many');
   Check(kind + ': its numbers', (c >= 0) and (CellAt(1, c) = '1 ›') and (CellAt(9, c) = '0') and (M.State.Rows.Count = 5000));
   Check(kind + ': remembered', Pos('payments.order_id', M.State.UsedLinkKeys) > 0);
+  { 8 orders have a payment, the other 4,992 have none }
+  Click(M.PanelPage, 'with some', '▾ payments');
+  Settle;
+  Check(kind + ': only rows with some', (M.State.Rows.Count = 8) and Has(M.LinesPage, 'payments: at least one'));
+  Click(M.PanelPage, 'with none', '▾ payments');
+  Settle;
+  Check(kind + ': only rows with none', (M.State.Rows.Count = 4992) and Has(M.LinesPage, 'payments: none'));
+  Click(M.PanelPage, 'with none', '▾ payments');
+  Settle;
+  Check(kind + ': the same button again shows all', (M.State.Rows.Count = 5000) and (Length(M.State.View.Filter) = 0));
   Click(M.PanelPage, 'Stop using this link');
   Settle;
   Check(kind + ': given up: the column goes and it is suggested again', (Column('payments: how many') < 0) and Has(M.PanelPage, 'SUGGESTED')
@@ -316,6 +326,15 @@ begin
   Click(M.LinesPage, '+ Columns, related tables');
   Settle;
   Check(kind + ': and offered as a relative', Has(M.PanelPage, 'your link: shipments.ref → orders.id'));
+  { the "one" side: all six shipments have their order }
+  Click(M.PanelPage, 'without', '▾ orders');
+  Settle;
+  Check(kind + ': only rows without one', M.State.Rows.Count = 0);
+  Click(M.PanelPage, 'with one', '▾ orders');
+  Settle;
+  Check(kind + ': only rows with one', M.State.Rows.Count = 6);
+  Click(M.PanelPage, 'with one', '▾ orders');
+  Settle;
   { as at the next start }
   M.State.Source.DropLink('shipments.ref>orders.id');
   M.State.LoadLinkChoices('*shipments.ref>orders.id;*shipments.gone>orders.id', 'payments.order_id>orders.id');

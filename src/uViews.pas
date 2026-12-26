@@ -252,6 +252,11 @@ begin
   name := ColTitle(src, f.Ref);
   kind := RefKind(src, table, f.Ref);
   if f.Words <> '' then exit(name + ' ' + f.Words);
+  { "has one / has none", said as that }
+  if (f.Ref.Summary = suCount) and (Length(f.Values) = 1) and (f.Values[0].Text = '0') and (f.Op in [foMore, foIs]) and
+    (Copy(name, Length(name) - 7, 8) = 'how many') then
+    if f.Op = foMore then exit(Copy(name, 1, Length(name) - 8) + 'at least one')
+    else exit(Copy(name, 1, Length(name) - 8) + 'none');
   case f.Op of
     foEmpty: exit(name + ' is NULL or empty');
     foNotEmpty: exit(name + ' has a value');
