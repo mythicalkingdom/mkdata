@@ -1,0 +1,26 @@
+# mkdata
+
+A desktop database browser and editor, mainly for PostgreSQL, then MariaDB, also SQLite. Free Pascal, Lazarus / LCL, with the look of mkwrite and mkcalc.
+
+**State (2026-12-25): M0 done (skeleton, empty window, test tools). M1 is next.** Read [docs/HANDOFF.md](docs/HANDOFF.md) first.
+
+`make test` runs everything; `make gui` builds `build/mkdata`.
+
+## Documents
+
+- [README.md](README.md): overview and steps
+- [docs/HANDOFF.md](docs/HANDOFF.md): where things stand and what to do next
+- [docs/DESIGN.md](docs/DESIGN.md): steps 1 and 2 (sections 2 to 4 are the core)
+- [docs/PLAN.md](docs/PLAN.md): milestones M0 to M9, tests, risks
+- [docs/NOTES.md](docs/NOTES.md): decisions and reasons, the owner's answers, findings in sibling code, what is not verified
+- [docs/DBF.md](docs/DBF.md): DBF, a minor later feature
+
+## Rules for the work
+
+- Approachability is the first goal: what can be done is **visible** on screen, not only few clicks away. Technical terms are fine when shown with plain words, so that a task can be done before the term is learned.
+- A view is about one table; adding a column never changes which lines there are or how many.
+- mkcalc stays read-only. Do not change its database code before M6.
+- Never test against the owner's own database servers; use throwaway ones (PLAN, Tests). No real data, names, hosts or passwords in the repository.
+- Linux first; do nothing that makes Windows hard later.
+- The GUI is Lazarus / LCL with mkgui, so the Python tkinter look in the global instructions does not apply.
+- Record new decisions in docs/NOTES.md and keep the "State" line above and in README.md current.

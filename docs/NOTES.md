@@ -1,0 +1,195 @@
+# mkdata: notes
+
+State of 2026-12-25, revised the same day after the owner's answers. The design was written from reading the code of the sibling projects, without compiling or running them. Since M0 there is a skeleton; the only database servers it has contacted are its own throwaway ones.
+
+## Open questions
+
+None at present.
+
+## Answers of the owner
+
+| Question | Answer | What follows |
+|---|---|---|
+| DBF used by other programs at the same time? | Nothing to guard against. DBF is legacy, a minor feature | off the main path, own file DBF.md; a simple lock is enough if it is ever written |
+| Server versions | as assumed (PostgreSQL 13, MariaDB 10.6), PostgreSQL above all | PostgreSQL first in every milestone |
+| How are servers reached? | lately over a WireGuard VPN; SSH tunnels, if any, are external | DESIGN section 11 |
+| Windows in the first release? | no, but nothing that makes it hard | DESIGN section 15 |
+| Old B-Tree Filer files? | only BBS files; not needed | no converter. A database without a server is SQLite |
+| Tables without a primary key | read-only is fine | stays so |
+| Are foreign keys declared? | "Depending on who designed it - most declare their foreign keys but certainly not all." | declared links first and without asking; suggesting the others is part of step 1 (M4), not an extra |
+| Who could try it? | the owner, family and friends; perhaps some people at a former employer the owner consults for | three small rounds and a picture round (PLAN); an invented sample shop, so that nobody needs real data |
+
+Later the same day: "Ideally SQL is shown without having to ask for it (although it can be deemphasized by size/color). It is also handy to be able to see a tables full definition (like adminer does) as that sometimes helps you know what columns you need, certainly other times it is done by scrolling right/left through the columns and looking at the data as not all databases are well documented."
+
+And the wish for the interface: the look of mkwrite and mkcalc; approachable, as Alpha Four was and Adminer is; further than those with joins; "MKCalc didn't end up approachable enough with its query builder."
+
+And on what approachable means: "I think part of approachability is visibility in addition to click count. I don't mind technical terms (figuring people will eventually learn them), but presented in an obvious enough way that they can get things done before they have finished learning them."
+
+## Why mkcalc's query builder is hard to approach
+
+From `gui/uQueryDlg.pas`, `gui/uBuildDlg.pas`, `uQueryBuild.pas` and `docs/DATABASE.md`. To be fair: it makes correct SQL from what is chosen, and its job, filling cells, asks for some of this.
+
+| What is wrong | Where | mkdata instead |
+|---|---|---|
+| **You see nothing until the end.** The builder has no preview: choose tables, columns, totals, filters, press "Use this SQL", then in the other window "Preview", which first insists on a name | `BuildDialog`, `DoPreview` → `Collect` | the rows are there first and change with each choice |
+| **It lies behind the SQL.** The way in is a window with an empty box labelled "SQL (write a value from a cell as :name)"; Build is a small button beside it | `QueryDialog` | rows first; the SQL of them stands below, small |
+| **Everything at once.** One fixed window of 980 by 670 with some twenty controls, among them "Combine with another" and "keep rows that are the same", before the first table is chosen | `BuildDialog` | each control beside the thing it changes, and room kept for the rows |
+| **Related tables are equations:** `orders   (orders.customer_id = customers.id)`. Both directions look the same | `FillOffers` | "customers, ONE for each row", with this row's customer as the example; the equation stands below, small |
+| **Rows vanish silently.** A table is added as an inner join; "Keep rows without a match" is off and must be found | `TOffer`, `ChKeep` | lines always stay; "has one" is a visible filter |
+| **Rows repeat silently, and totals go wrong.** Adding a "several" table multiplies the lines; two of them multiply each other, and sums with them. Nothing warns | follows from plain joins in `BuildSql` | "several" only as numbers, or by going there |
+| **Nothing is ticked at the start.** Every column of every table stands in one long list as `table.column`, also in every filter's drop-down | `FillColumns`, `FillFilters` | all columns shown to begin with; related ones grouped under their name |
+| **Totals group without saying so:** "the other columns then make the groups" is only in the manual | `CTotal` | a line is always one record of the table |
+| **It switches itself off** after a change by hand | `ByHand`, `ShowBuildState` | the SQL can be seen and copied, not edited |
+| **Without declared keys it offers nothing.** "Join by hand" pairs any two columns, does not check types or data, takes one column only, and forgets it with the query | `JoinByHand` | suggested links, checked on the data, remembered |
+| Filters know no types; a value is just text, with "value / cell" and "Skip if cell empty" beside it | `TFilterRow` | fields by type, lists of values, buttons for the value one is on |
+
+The lesson in one sentence: it asks for the parts of a query, in the order of SQL, and shows the answer last.
+
+## What is taken from Alpha Four and Adminer
+
+**Alpha Four.** `~/alpha4` holds the installation disks of version 2 (1992). Its help file was read (a copy, unpacked in a temporary folder); this is from that text, not from running it:
+
+* A **set** is one *primary database* with *child* databases linked to it. mkdata's view about one table is the same idea. It is defined once and then used like a table; mkdata's links and named views.
+* For each link one says whether it takes **all, the first, the last or the closest** matching record; "all" is called one-to-many and drawn as a double line. mkdata asks nothing: unique indexes tell. "The last" is kept as an idea ("the status of the latest order").
+* "When you are viewing or browsing through a set, you can only edit records in the set's primary database." Taken over as it is.
+* **Zoom** to a child database shows the linked record and lets it be edited; **Un-zoom** returns to where one was. This is mkdata's going there and back.
+* **Lookup windows** offer the allowed values in the middle of typing, and copy related values along. This is choosing a customer from a list.
+* View (a form) and Browse (a table) are two modes of one place, and there is **always a default form** that lists all fields. Nothing has to be designed before data can be seen.
+* What is not taken: a set has to be set up first, with a linking index and a parameter screen for each link.
+
+What made it easy to approach (choices listed on the screen, menus in plain words, always knowing where one is) is the owner's memory and general knowledge, not something the help file proves.
+
+**Adminer.** From general knowledge; it was not looked at for this, and versions differ:
+
+* choose a table on the left and see its rows; search, sort and limit in a row above; values that are foreign keys are links to the record; the SQL that was run is shown above the result. The search and sort in force stay visible in their fields. All of that is taken.
+* A table's definition can be looked at. Taken too (DESIGN section 3).
+* It stays with one table at a time: as far as known, no columns of a related table can be added to the list without writing SQL. That is where mkdata goes further.
+* As a web page it loads anew at each step and has no undo; a desktop program need not.
+
+## Decisions
+
+| Decision | Why |
+|---|---|
+| Visibility is tested like click count (V1 to V8) | The owner's point. The design before this had filtering by a value on right-click, a bare "+", and facts in hints: few clicks, but nothing on the screen led to them |
+| The line under the grid shows what can be done with the selected value | It makes a right-click menu visible without filling the window: one line, and it changes with the cell |
+| Terms are shown together with plain words; no forbidden words, no beginner's mode | The owner's point. Avoiding the terms made labels vague ("one each") and hid the names that other tools and colleagues use |
+| Tables and columns keep their database names | Singular and plural made by a program go wrong, and not only in other languages |
+| The sample shop is SQLite and ships with the program | No server, no real data, the same for everybody; also for help and self tests |
+| A suggested link is never used by itself | A wrong link shows wrong data that looks right |
+| A view is about one table; adding a column never changes its lines | The one rule that makes joins safe for people who do not know them. It removes the questions "inner or outer" and "why are there twice as many rows" |
+| "Several" relatives appear as numbers, or by going to them | The same; and a grid cannot show a list in a cell well |
+| One or several is decided by unique indexes | Guessing here would break the rule |
+| The full join of two tables is "one line for each order line": the view turned to the other table | Same power, no new idea |
+| Nearly all of related tables is in step 1 | It is only reading, it is what the owner asks for most, and editing has to be designed on top of it |
+| Related values are not edited in place | Alpha Four's rule. Changing a customer while looking at an order is a well known way to spoil data |
+| The SQL is shown but not editable | Two sources of truth is what makes mkcalc's builder switch itself off |
+| No free grouping or union | They break the rule that a line is one record of the table; mkcalc has pivot tables |
+| The window is built first, on made-up data (M1) | Approachability is the greatest risk, and cheapest to change early |
+| `TMemSource` and SQLite keep the interface honest, not DBF | DBF is minor now. A source without SQL is needed all the same, or SQL leaks into the window; one in memory also makes tests quick |
+| Reading sessions are read-only for life; writing has its own session | A page is one round trip instead of three; and looking cannot change anything |
+| After a lost `COMMIT`, PostgreSQL is asked by transaction number | A true answer instead of a guess |
+| Encryption warning only for public addresses | Inside a VPN it would be noise |
+| A new shared repository, **mkdb**, for connections, SQL text and catalogue | One copy for mkcalc and mkdata, as mkrtl is for file access. Not inside mksheet: mkdata would drag in a spreadsheet |
+| mkdata builds mkdb first; mkcalc moves over afterwards (M6) | mkcalc still needs testing; do not change its database code while that goes on. The price is two copies for a while |
+| The writing code lives in mkdata, not in mkdb | mkcalc then cannot write even by mistake |
+| Values are kept as the database's text | `Double` cannot hold `numeric` or large integers; what was not edited must not change |
+| Own code on the client libraries, not FPC's SQLdb | The existing units already load the libraries on demand, cancel, and handle encryption. SQLdb brings `TDataSet` buffering and its own type conversions, which are what paging and exact values have to avoid. A judgement; SQLdb was not tried |
+| Paging by key, with an offset for jumps; no server cursors | Quick at any depth, no transaction held open |
+| Lock, compare in the program, then write | Comparing in SQL is wrong for collations, floats and json; see DESIGN section 13. Costs one more round trip per save |
+| Any change by others in the line's own shown columns is a conflict | Safer. If it gets in the way (a "last seen" column), a per-table setting can relax it |
+| A record is saved when it is left | What people know from Access and xbrowse. "Collect changes and save all" would hold locks or pile up conflicts |
+| New connections are read-only until switched | A browser is mostly used to look |
+| mkdata has its own connection list, with an import from mkcalc | mkcalc promises to be read-only; one list with write flags would blur that |
+| Look and keys of mkgui and the GUI siblings, not of xbrowse | F2 edits a cell in mkcalc; two meanings in one family would be a trap |
+| M1 is not held to tasks A2, A9 and A12; A12 passes at M3, A2 and A9 at M4 | Named views come in M4, and the source in memory has no SQL |
+| The SQL is always on screen, small and muted, at most three lines unless made taller; it cannot be closed | The owner's wish. V8 still has to hold with it, to be measured at M1 |
+| A table's definition is a third face beside table and record, read only | The owner's wish; helps to find columns in databases that are not documented |
+| `tools/slowline` is in Python, and `tools/testdb.sh` in shell | Test tools only; nothing of them is in the program. Its delay is a round trip, half each way |
+| The definition shows each column's value from one row | The other way the owner finds columns is by looking at data sideways; this shows it downwards. A suggestion of the planner, not asked for |
+
+Agreed with the owner from the start: the steps; not an SQL workbench; mkcalc stays read-only.
+
+## SQLite, not mkbtf
+
+Settled by the owner: SQLite is the choice for a database without a server, and mkbtf is not needed here. mkdata uses SQLite for its own file (`mkdata.sqlite`: views, links, remembered columns) and as a source. What mkbtf has and SQLite does not (reading files of TurboPower's
+B-Tree Filer, locks on single records, the approximate place of a key) matters to old programs only, not to mkdata.
+
+## What the existing code does
+
+### mksheet and mkcalc: databases
+
+* **Which checkout:** `~/mkcalc/mksheet` (19731b8) is 137 commits ahead of `~/mksheet` (40ab1a1), and `uQueryBuild` and `uStyles` differ. Start from mkcalc's. For mkgui it is the other way round: `~/mkgui` (05563d0) is ahead of the one in mkcalc (682f219).
+* Every query **connects, runs one statement and disconnects**. The whole result is built in memory. Nothing keeps a connection.
+* The limit of 5,000 rows is mkcalc's default (`DefaultRowLimit`), not a limit of the engine: the functions take a limit, and the catalogue uses 100,000.
+* Everything runs on the window's thread; `cancel` is a function asked now and then. Cancelling works for all three.
+* `LoadLib` in `uQueryPg` and `uQueryMy` is not safe with threads: `Lib` is set before the functions are looked up. Harmless in mkcalc, not in mkdata.
+* PostgreSQL parameters are really sent apart. **For MariaDB they are not**: values are written into the SQL as hexadecimal text, or as numbers. That is safe, but it is not what `docs/DATABASE.md` says ("sent apart from the SQL").
+  Its comment gives the reason: the records for real parameters differ between the MariaDB and MySQL libraries.
+* `uCatalog` lists tables, columns, type names and foreign keys. Missing for mkdata: primary keys, NOT NULL, defaults, automatic numbers, generated columns, enum labels, indexes, and whether something is a table or a view.
+* Ties to the spreadsheet: `uQuery` uses `uSheet`, `uWorkbook`, `uStyles`, `uCellHelper`; values are `THelperValue` with a `Double`. `uQueryPg` and `uQueryMy` use `uFormula` and `uSheet` only to write a number.
+* `uQueryBuild` writes literals into the SQL for values typed in the builder (`Quoted`). Right for SQL that people see and edit; mkdata uses parameters instead.
+* `uDbConn` also holds mkcalc's list of trusted queries; that part stays there. `uKeyring` has mkcalc's schema name built in, and does nothing outside Linux.
+* The server tests take `host|database|user|password` from `MKSHEET_PGTEST` and `MKSHEET_MYTEST`, and are skipped without.
+* `mksheet/tools/check-consumers.sh` calls mkcalc with `MKSHEET=.../src`, but mkcalc's Makefile expects the folder above `src`. By reading, this cannot work for mkcalc; to be tried before M6. `mkgui/tools/check-consumers.sh` does not build mkcalc.
+
+### mkdbf (for DBF, later)
+
+* `AbsIdxObj` is what it is said to be, and the pattern for `TDataSource`: virtual methods that by default say "not supported", descendants, and a factory (`MKIdxOpn`).
+* **No locking anywhere.** Files are opened "deny none". `RLOCK()` and `FLOCK()` in `xb` just answer true. mkrtl has the byte range locks to build on (`MKLockRegion`).
+* `AppendRecord` raises the record count in memory; the header is written by `Done`. A crash loses the count, and two programs overwrite each other's new records. The "last update" date in the header is set only when a table is made.
+* Keeping indexes right is not part of the units: `MKDBF` does not touch them. The interpreter does it (`ComputeKeys`, `UpdateIndexes` in `xbcmds.inc`), without looking at `IdxError`.
+* `SeekRecord` computes the file position in a `LongInt`: 2 GB at most. File names are kept in `String[128]`.
+* `MKExpr` is not re-entrant, by its own comment. `FileMode` is set before each open. Hence one thread for all DBF work.
+* Unique and descending tags: read, but not changed (1050) in CDX, NTX and NSX. MDX refuses unique tags but does not report descending ones, and `MKIdxNdx` does not look at a unique flag at all, so in these two an insert would go through. MDX number keys are only partly understood. FOR conditions: the caller has to evaluate them.
+* `GetFieldText` gives 0 for a blank number, F for a blank logical, and the block number for a memo. Text is raw bytes; no code pages. mksheet's `uCharsets` has code page 437 only.
+* Character fields are at most 255 bytes, so the longer ones of Clipper and FoxPro are not read right.
+
+### xbrowse, the model for the features
+
+| xbrowse | mkdata |
+|---|---|
+| table chooser; grid and form; go to record; find, next; filters, narrowed step by step; order; memo view | step 1 |
+| fields from another table; the records that point at this one | step 1, and further: several steps, numbers, links the database declares |
+| change, add, delete; memo editing; undo and redo (500 steps) | step 2 |
+| save as table, CSV, text | step 4 |
+| report and label forms, printing | step 5 |
+| change or delete every shown record; make an index; change the structure; new table | not planned yet |
+
+xbrowse asks three questions for a related table: which table, "Which field of X points to it?", "It matches which field of Y?", then "Show which field?". Those are good plain words and mkdata's "Link another table..." keeps them. What mkdata adds: with declared keys none of
+them has to be asked.
+
+xbrowse's undo does not look for changes by other users (its TODO says so). mkdata's does.
+
+### mkgui
+
+* `TFlatGrid` with a `TGridModel` fits as it is: only the cells in view are asked for, `OnTitleClick`, `gsRows`, `CellIsFigure`, per-cell colours. Its README names database tables as a use.
+* The number of rows is an `Integer`; larger counts are cut to that.
+* The cell editor is one line. Long text needs the window of its own.
+* There is no event before the selection moves (DESIGN section 13 works round it).
+* The flat look is mkgui's: `uTheme` holds the two palettes and the scale, `StyleBtn` the rounded buttons, `ThemeDialog` the dialogs. mkwrite and mkcalc build their windows in the same way (menu bar, tool row, tabs, content, status strip), and mkdata copies that.
+* Missing for mkdata: a list with ticks and rows that open, and a ▾ in column titles. mkcalc's database windows use the LCL's `TTreeView`, `TCheckListBox`, `TListBox` and `TStringGrid`, which do not follow the look.
+
+### Licences
+
+mkcalc, mksheet, mkgui, mkdbf, mkbtf and mkrtl all carry GPL version 3, "or later" in the files and READMEs looked at. `MKDBF.pas` still has the 1993 note that asks for the author's permission; mkdbf's README says it is kept for history and the GPL applies. Nothing stands in the way.
+
+## Not verified
+
+To be tried when the milestone needs it:
+
+* That a dead line is noticed within a minute (M2): `tools/slowline` can fall silent, but the system goes on answering TCP keepalives for it. Testing those settings needs packets really dropped (a network namespace with a filter, or root); not tried.
+* `pg_current_xact_id_if_assigned` and `pg_xact_status` as used for lost commits: known from PostgreSQL's documentation (13 and later), not tried, nor whether an ordinary user may always call them (M7).
+* The keepalive settings and `tcp_user_timeout`: the installed libpq (17.12) knows the names; how quickly a silent WireGuard line is really noticed has to be measured (M3).
+* That `KILL QUERY`, `PQcancel` and `sqlite3_interrupt` behave as planned with sessions that stay open (M2, M5).
+* That the MariaDB library needs nothing special when used from several threads (`mysql_thread_init`) (M5).
+* That the screens meet V1 to V8: the drawings were checked against them by reading, no more. The rows' share of the height is a sum of planned heights (M1).
+* How well guessing links and "the name" of a record works on real tables (M4). Likewise how quick counts are when the child's column has no index.
+* `CLIENT_FOUND_ROWS`, `INSERT ... RETURNING` with triggers, and strict mode on MariaDB 10.6 (M7). The error numbers in DESIGN come from general knowledge of the databases and are checked by the M7 tests.
+* How quick `OFFSET` jumps are on really large tables (M3), and the grid with tens of millions of rows; its demo uses a million.
+* SQLite files in WAL mode in a folder that cannot be written (M3).
+* What is said about Adminer.
+* For DBF, later: the language byte in the header; which code page unit; whether dBase and FoxPro accept index files after our edits.
+
+## Database fixes in mksheet since mkdb began
+
+(None yet. List them here from M2 to M6, so that they are carried over.)

@@ -1,0 +1,42 @@
+program mkdata;
+{$mode objfpc}{$H+}
+{ mkdata - looking at and changing the data in databases (Lazarus / LCL), with the look of mkwrite and mkcalc.
+  mkdata --selftest [--shot file.png]  checks the window (headless: xvfb-run). }
+uses
+  {$IFDEF UNIX}cthreads,{$ENDIF}
+  Interfaces, Forms, SysUtils, uTheme, uDataMain, uSelfTest, uVersion;
+
+var
+  MainForm: TDataMain;
+  Shot, TestDir: string;
+  Failed: Integer;
+
+begin
+  AppName := 'mkdata';
+  Application.Title := 'mkdata';
+  if ParamStr(1) = '--version' then
+  begin
+    WriteLn('mkdata ', VERSION);
+    Exit;
+  end;
+  if ParamStr(1) = '--selftest' then
+  begin
+    { never the user's own settings: a fresh folder for each run }
+    TestDir := GetTempFileName(GetTempDir(False), 'mkdata-test');
+    SettingsDir := TestDir;
+  end;
+  Application.Initialize;
+  Application.CreateForm(TDataMain, MainForm);
+  if ParamStr(1) = '--selftest' then
+  begin
+    Shot := '';
+    if ParamStr(2) = '--shot' then Shot := ParamStr(3);
+    Failed := RunSelfTest(MainForm, Shot);
+    MainForm.Free;
+    DeleteFile(IncludeTrailingPathDelimiter(TestDir) + 'mkdata.ini');
+    RemoveDir(TestDir);
+    if Failed > 0 then Halt(1);
+    Exit;
+  end;
+  Application.Run;
+end.

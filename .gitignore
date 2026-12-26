@@ -1,0 +1,7 @@
+build/
+*.lps
+*.compiled
+*.res
+backup/
+lib/
+__pycache__/

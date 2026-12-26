@@ -1,0 +1,174 @@
+#!/usr/bin/env -S python3 -I
+"""slowline: a small relay between a program and a test server that makes the line slow, silent or broken.
+
+  tools/slowline --to HOST:PORT [--listen PORT] [--delay MS]
+
+It listens on 127.0.0.1 only, prints "listening PORT", then takes one command a line on its input and answers each with one line:
+
+  delay MS          round trip delay in milliseconds, half each way
+  silent            hold everything, close nothing (a VPN that is gone); new connections get no answer
+  cut               break every connection at once; new ones are refused
+  cut-before TEXT   break a connection when the program sends TEXT, before the server gets it
+  cut-after TEXT    pass TEXT on to the server, then break the connection, so that the answer is lost
+  restore           pass on again what was held; accept connections again
+  count             "count N": round trips so far (times the program spoke first, or again after the server)
+  reset             set the count to 0
+
+It ends when its input ends.  It needs no rights on the system.  The system still answers TCP keepalives for a silent
+relay, so it tests what a program does when no answer comes, not the keepalive settings.
+"""
+import argparse
+import asyncio
+import sys
+
+
+class Line:
+    def __init__(self, host, port, delay):
+        self.host, self.port = host, port
+        self.delay = delay
+        self.count = 0
+        self.cut = False
+        self.cut_before = self.cut_after = None
+        self.open = asyncio.Event()          # clear while silent
+        self.open.set()
+        self.writers = set()
+
+    async def serve(self, client_reader, client_writer):
+        if self.cut:
+            client_writer.transport.abort()
+            return
+        self.writers.add(client_writer)
+        server_writer = None
+        try:
+            await self.open.wait()
+            server_reader, server_writer = await asyncio.open_connection(self.host, self.port)
+            self.writers.add(server_writer)
+            state = {'server_spoke': True}   # so that the first words of the program count
+            await asyncio.gather(
+                self.pump(client_reader, server_writer, client_writer, state, True),
+                self.pump(server_reader, client_writer, server_writer, state, False))
+        except OSError:
+            pass
+        finally:
+            for w in (client_writer, server_writer):
+                if w is not None:
+                    self.writers.discard(w)
+                    w.close()
+
+    async def pump(self, reader, writer, back, state, from_client):
+        """One direction: each piece is passed on half the delay after it came, in order."""
+        loop = asyncio.get_running_loop()
+        queue = asyncio.Queue(maxsize=256)
+
+        async def read():
+            tail = b''
+            try:
+                while True:
+                    data = await reader.read(65536)
+                    if not data:
+                        break
+                    broken = None
+                    if from_client:
+                        if state['server_spoke']:
+                            self.count += 1
+                            state['server_spoke'] = False
+                        seen = tail + data       # TEXT may arrive in two pieces
+                        if self.cut_before and self.cut_before in seen:
+                            broken = 'before'
+                            self.cut_before = None
+                        elif self.cut_after and self.cut_after in seen:
+                            broken = 'after'
+                            self.cut_after = None
+                        tail = seen[-256:]
+                    else:
+                        state['server_spoke'] = True
+                    if broken == 'before':
+                        back.transport.abort()
+                        writer.transport.abort()
+                        break
+                    if broken == 'after':
+                        back.transport.abort()   # the program hears nothing more
+                        await self.open.wait()
+                        writer.write(data)
+                        await writer.drain()
+                        writer.close()
+                        break
+                    await queue.put((loop.time() + self.delay / 2000, data))
+            except OSError:
+                pass
+            await queue.put(None)
+
+        async def write():
+            try:
+                while True:
+                    item = await queue.get()
+                    if item is None:
+                        break
+                    due, data = item
+                    await asyncio.sleep(max(0, due - loop.time()))
+                    await self.open.wait()
+                    writer.write(data)
+                    await writer.drain()
+                if writer.can_write_eof() and not writer.is_closing():
+                    writer.write_eof()
+            except OSError:
+                pass
+            finally:
+                while not queue.empty():         # let the reader finish
+                    queue.get_nowait()
+
+        await asyncio.gather(read(), write())
+
+    def command(self, line):
+        word, _, rest = line.partition(' ')
+        if word == 'delay' and rest.isdigit():
+            self.delay = int(rest)
+        elif word == 'silent' and not rest:
+            self.open.clear()
+        elif word == 'cut' and not rest:
+            self.cut = True
+            for w in list(self.writers):
+                w.transport.abort()
+        elif word == 'cut-before' and rest:
+            self.cut_before = rest.encode()
+        elif word == 'cut-after' and rest:
+            self.cut_after = rest.encode()
+        elif word == 'restore' and not rest:
+            self.cut = False
+            self.cut_before = self.cut_after = None
+            self.open.set()
+        elif word == 'count' and not rest:
+            return 'count %d' % self.count
+        elif word == 'reset' and not rest:
+            self.count = 0
+        else:
+            return 'error: ' + line
+        return 'ok'
+
+
+async def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--to', required=True, help='HOST:PORT of the test server')
+    parser.add_argument('--listen', type=int, default=0, help='port to listen on (default: a free one)')
+    parser.add_argument('--delay', type=int, default=0, help='round trip delay in milliseconds')
+    args = parser.parse_args()
+    host, _, port = args.to.rpartition(':')
+    line = Line(host or '127.0.0.1', int(port), args.delay)
+    server = await asyncio.start_server(line.serve, '127.0.0.1', args.listen)
+    print('listening', server.sockets[0].getsockname()[1], flush=True)
+
+    loop = asyncio.get_running_loop()
+    commands = asyncio.StreamReader()
+    await loop.connect_read_pipe(lambda: asyncio.StreamReaderProtocol(commands), sys.stdin)
+    while True:
+        text = await commands.readline()
+        if not text:
+            break
+        print(line.command(text.decode().rstrip('\r\n')), flush=True)
+
+
+if __name__ == '__main__':
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        pass

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=mkdata
+GenericName=Database Browser
+Comment=Look at and change the data in PostgreSQL, MariaDB and SQLite databases
+Exec=mkdata
+Icon=mkdata
+Terminal=false
+Categories=Office;Database;
+Keywords=database;sql;postgresql;mariadb;sqlite;

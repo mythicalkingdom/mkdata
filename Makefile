@@ -1,0 +1,41 @@
+# mkdata - a database browser and editor in Free Pascal / Lazarus with the widgets of mkgui
+#   make test    unit tests, the test tools' own tests and the window's checks (headless, needs xvfb-run)
+#   make gui     build the program (build/mkdata) with lazbuild
+#   make install   into PREFIX (/usr/local; DESTDIR for packaging) with menu entry and icon
+#   make deb       Debian package build/mkdata_<version>_<arch>.deb
+#   make clean
+# mkgui (widgets) is a git submodule (MKGUI=../mkgui for a sibling checkout).
+MKGUI ?= mkgui
+.DEFAULT_GOAL := test
+
+gui:
+	mkdir -p build
+	lazbuild --ws=gtk2 --opt="-Fu$(abspath $(MKGUI))/src -Fi$(abspath $(MKGUI))/src" gui/mkdata.lpi
+
+test: gui
+	@set -e; for t in $(wildcard tests/*_test.pas); do n=$$(basename $$t .pas); mkdir -p build/tests; \
+	  fpc -v0 -l- -FEbuild/tests -FUbuild/tests -Fusrc $$t; build/tests/$$n; done
+	python3 -I tests/slowline_test.py
+	tests/testdb_test.sh
+	xvfb-run -a -s "-screen 0 1400x900x24" ./build/mkdata --selftest
+
+clean:          # the packages stay (tools/mkdeb.sh keeps the last 3)
+	if [ -d build ]; then find build -mindepth 1 -maxdepth 1 ! -name '*.deb' -exec rm -rf {} +; fi
+
+PREFIX ?= /usr/local
+DESTDIR ?=
+install: gui
+	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/share/doc/mkdata $(DESTDIR)$(PREFIX)/share/applications $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps
+	install -m 755 build/mkdata $(DESTDIR)$(PREFIX)/bin/mkdata
+	install -m 644 tools/mkdata.desktop $(DESTDIR)$(PREFIX)/share/applications/mkdata.desktop
+	install -m 644 icons/mkdata.svg $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/mkdata.svg
+	install -m 644 README.md LICENSE $(DESTDIR)$(PREFIX)/share/doc/mkdata/
+
+uninstall:
+	rm -f $(PREFIX)/bin/mkdata $(PREFIX)/share/applications/mkdata.desktop $(PREFIX)/share/icons/hicolor/scalable/apps/mkdata.svg
+	rm -rf $(PREFIX)/share/doc/mkdata
+
+deb: gui
+	tools/mkdeb.sh
+
+.PHONY: gui test clean install uninstall deb
