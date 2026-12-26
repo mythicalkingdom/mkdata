@@ -54,8 +54,8 @@
       <Filename Value="../build/mkdata"/>
     </Target>
     <SearchPaths>
-      <IncludeFiles Value="../mkgui/src;../src;../../mkdb/src"/>
-      <OtherUnitFiles Value="../mkgui/src;../src;../../mkdb/src"/>
+      <IncludeFiles Value="../mkgui/src;../src;../mkdb/src"/>
+      <OtherUnitFiles Value="../mkgui/src;../src;../mkdb/src"/>
       <UnitOutputDirectory Value="../build/gui-units"/>
     </SearchPaths>
     <Parsing>

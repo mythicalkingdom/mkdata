@@ -1,3 +1,6 @@
 [submodule "mkgui"]
 	path = mkgui
 	url = https://github.com/mythicalkingdom/mkgui
+[submodule "mkdb"]
+	path = mkdb
+	url = https://github.com/mythicalkingdom/mkdb

@@ -6,8 +6,8 @@
 #   make clean
 # mkgui (widgets) is a git submodule (MKGUI=../mkgui for a sibling checkout).
 MKGUI ?= mkgui
-# mkdb (databases) is the checkout next door until it becomes a submodule
-MKDB ?= ../mkdb
+# mkdb (databases) is a git submodule too (MKDB=../mkdb for a sibling checkout)
+MKDB ?= mkdb
 .DEFAULT_GOAL := test
 
 gui:

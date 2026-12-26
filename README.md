@@ -9,7 +9,7 @@ Mainly for **PostgreSQL**, then **MariaDB**; also SQLite files. Free Pascal, Laz
 
 ## Building
 
-Needs Free Pascal, Lazarus with BGRABitmap and BGRAControls; for the tests also xvfb, python3, and (else skipped) the PostgreSQL and MariaDB server programs. Get the submodule with `git submodule update --init`, put [mkdb](https://github.com/mythicalkingdom/mkdb) beside this folder (`MKDB=../mkdb`), then `make gui` or `make test`.
+Needs Free Pascal, Lazarus with BGRABitmap and BGRAControls; for the tests also xvfb, python3, and (else skipped) the PostgreSQL and MariaDB server programs. Get the submodules ([mkgui](https://github.com/mythicalkingdom/mkgui), [mkdb](https://github.com/mythicalkingdom/mkdb)) with `git submodule update --init`, then `make gui` or `make test`.
 
 ## Steps
 

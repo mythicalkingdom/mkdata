@@ -4,7 +4,7 @@
 
 * **M0, M2 and M3 are done. M1 is built** but round 1 with people ([ROUND1.md](ROUND1.md)) has not been held.
 * **M3:** PostgreSQL databases and SQLite files are browsed, read-only. `make test` runs the window on both, on throwaway servers, and the 1,000,000-row source test.
-* The database library is `../mkdb`, found by `MKDB` in the Makefile and by a relative path in `gui/mkdata.lpi`. It is **not yet a submodule**: its M3 commits are not pushed to GitHub. Push them first, then add the submodule.
+* The database library is the submodule `mkdb`. To work on it in `../mkdb`, use `MKDB=../mkdb`; `gui/mkdata.lpi` (opening in the Lazarus IDE) points at the submodule. After pushing mkdb, move the submodule and commit it here.
 * mkdata is local only.
 * The owner asked for Claude Opus to write the design plan, and it did.
 
