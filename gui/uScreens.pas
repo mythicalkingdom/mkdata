@@ -34,7 +34,7 @@ const
   cmDateWords = 23;         { S }
   cmOnly = 24;              { Ref, S, N = 1: NULL }
   cmNot = 25;
-  cmOpenLink = 26;          { Ref: the foreign key column }
+  cmOpenLink = 26;          { S: the link's key }
   cmOpenRows = 27;          { Ref.Path }
   cmCopy = 28;              { S }
   cmShowAll = 29;           { S }
@@ -73,6 +73,7 @@ const
   cmOfferAgain = 64;        { S: the link's key }
   cmLinkByHand = 66;
   cmOnlyWith = 67;          { a related table; ArgRef: the value that is there when there is one; N 1: the lines without }
+  cmHandAlso = 68;          { S: a column of the key there; S2: the column here that holds it }
   cmDropLink = 54;          { S: the link's key }
   cmMoveSort = 53;          { a drag: N from, DropAt to }
 
@@ -840,10 +841,10 @@ begin
     if st.LinkAt(ref, l) then
     begin
       if l.Origin = loDeclared then s := 'foreign key: points to ' else s := 'a link you accepted, not declared: points to ';
-      Note(s + TableLabel(st.Source, l.ToTable) + '.' + l.ToCol);
+      Note(s + EndSaid(st.Source, l.ToTable, l.ToCols));
     end
     else if (Length(ref.Path) > 0) and st.Source.FindLink(ref.Path[0].Link, l1) then
-      Note('from ' + PathTable(st.Source, st.View.Table, ref.Path) + ', through ' + l1.FromTable + '.' + l1.FromCol);
+      Note('from ' + PathTable(st.Source, st.View.Table, ref.Path) + ', through ' + EndSaid(st.Source, l1.FromTable, l1.FromCols));
   end;
   p.NewLine(24);
   if (ref.Summary = suCount) and (v.Text <> '0') then
@@ -864,13 +865,13 @@ begin
     Put('Not ' + Cut(shown, 24), cmNot, 0, v.Text);
   end;
   if st.LinkAt(ref, l) and (v.State <> dsNull) and st.FindTarget(l, st.Row, key, name) then
-    Put('Open ' + TableLabel(st.Source, l.ToTable) + ' ' + Cut(name, 30) + ' ›', cmOpenLink, 0, '')
+    Put('Open ' + TableLabel(st.Source, l.ToTable) + ' ' + Cut(name, 30) + ' ›', cmOpenLink, 0, LinkKey(l))
   else if (Length(ref.Path) > 0) and (ref.Summary = suNone) and PathIsOne(st.Source, ref.Path) and
     (Length(ref.Path) = 1) and ref.Path[0].Forward and st.Source.FindLink(ref.Path[0].Link, l) and st.FindTarget(l, st.Row, key, name) then
   begin
     Room(p.WidthOf(ikButton, 'Open ' + TableLabel(st.Source, l.ToTable) + ' ' + Cut(name, 30) + ' ›'));
     i := p.Add(ikButton, 'Open ' + TableLabel(st.Source, l.ToTable) + ' ' + Cut(name, 30) + ' ›', cmOpenLink);
-    p.ArgRef(i, ColRef(l.FromCol));
+    p.Arg(i, 0, LinkKey(l));
     p.Gap(6);
   end;
   if v.State <> dsNull then

@@ -59,7 +59,6 @@ type
     procedure ListFindChanged(Sender: TObject);
     procedure ApplyLook(ADark: Boolean);
     procedure OpenFilter(const ref: TColRef);
-    procedure OpenCell;
     procedure SaveLinks;
     procedure LoadLinks;
     procedure BuildBelow;
@@ -102,6 +101,7 @@ type
     property RecordPage: TPage read FRecordP;
     property DefPage: TPage read FDefP;
     property FindField: TEdit read FFind;
+    procedure OpenCell;                  { what Enter does on a cell that leads somewhere }
     property ValueField: TEdit read FField;
     property PanelFind: TEdit read FPanelFind;
   end;
@@ -924,7 +924,7 @@ begin
     cmNot:
       if Item.N = 1 then FState.SetFilter(Item.Ref, foNotEmpty, []) else FState.SetFilter(Item.Ref, foIsNot, [v]);
     cmOpenLink:
-      if FState.LinkAt(Item.Ref, l) then FState.OpenRecordAt(l, FState.Row);
+      if FState.Source.FindLink(Item.S, l) then FState.OpenRecordAt(l, FState.Row);
     cmOpenRows:
       begin
         path := Item.Ref.Path;
@@ -981,6 +981,7 @@ begin
     cmHandColumn: FState.HandColumn(Item.S);
     cmHandTable: FState.HandTable(Item.S);
     cmHandTarget: FState.HandTarget(Item.S);
+    cmHandAlso: FState.HandAlso(Item.S, Item.S2);
     cmHandUse:
       begin
         FState.HandUse;

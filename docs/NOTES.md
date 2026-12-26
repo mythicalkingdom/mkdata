@@ -246,8 +246,9 @@ To be tried when the milestone needs it:
 * "Link another table..." and "All links..." open one page: the link being made on top (column here, table, column there; what cannot match is greyed with the reason; examples of both and the check), then links in use, suggestions best first, and the ones said "Not related", which can be suggested again. DESIGN has a separate window and an ordinary tab; one page serves both.
 * Counts and totals from related rows are a sub-select for each line when the linking column is indexed. When it is not (PostgreSQL does not index a foreign key by itself) the related table is grouped once and joined: with 200,000 unindexed rows, 1.5 s for a page became 0.05 s, and sorting by the count went from over a minute to 0.05 s. Still not measured: millions of rows.
 * A database that declares no foreign keys is said to declare none, at the top of the panel. "All links..." is a button there, not a tab offered at the first opening.
-* By hand only one column, and only onto a column that is unique. A kept hand link has `*` before its key in the settings.
-* Not yet: links of several columns (declared ones too: they stay sentences in the definition), go-between tables as one step, "Only" filters in the panel, remembered column widths.
+* Links of several columns (2026-12-26). All pairs are matched together; a NULL in any of them means there is no related row. Declared ones are read from the foreign keys of both databases. By hand: when the column chosen there is only a part of that table's primary key, the other parts are asked for; a unique index of several columns that is not the primary key cannot be chosen. By name: suggested when a table has all the columns of another table's primary key, same names and kinds (keys with `id` or `name` in them are left alone). A record with a key of several columns is named "3/2 bolts".
+* By hand a single column only onto a column that is unique. A kept hand link has `*` before its key in the settings.
+* Not yet: go-between tables as one step, "Only" filters in the panel, remembered column widths.
 
 ## Database fixes in mksheet since mkdb began
 

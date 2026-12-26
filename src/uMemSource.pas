@@ -18,12 +18,19 @@ type
     Rows: array of TMemRow;
   end;
 
+  TIntList = class
+    N: Integer;
+    Items: array of Integer;
+    procedure Add(v: Integer);
+  end;
+
   TMemSource = class(TDataSource)
   private
     FTables: TFPObjectList;
     FLinks: TLinks;
     FIndexes: TFPHashObjectList;      { 'table.column' -> the rows of each value }
     function Tbl(const name: string): TMemTable;
+    function Matches(const table: string; const there: TStringArray; const row: TMemRow; const here: array of Integer): TIntList;
     function IndexOf(const table, column: string): TFPHashObjectList;
     procedure Load;
   public
@@ -46,12 +53,6 @@ implementation
 {$I shopdata.inc}
 
 type
-  TIntList = class
-    N: Integer;
-    Items: array of Integer;
-    procedure Add(v: Integer);
-  end;
-
   TIntArray = array of Integer;
 
   TMemRowset = class(TRowset)
@@ -206,9 +207,9 @@ begin
           begin
             l := Default(TLink);
             l.FromTable := t.Info.Name;
-            l.FromCol := c.Name;
+            l.FromCols := [c.Name];
             l.ToTable := Copy(ref, 1, Pos('.', ref) - 1);
-            l.ToCol := Copy(ref, Pos('.', ref) + 1, MaxInt);
+            l.ToCols := [Copy(ref, Pos('.', ref) + 1, MaxInt)];
             l.ToUnique := True;           { the sample's foreign keys point at primary keys }
             l.FromUnique := c.Unique;
             l.Origin := loDeclared;
@@ -341,14 +342,79 @@ end;
 procedure TMemSource.CheckLink(const link: TLink; limit: Integer; out found, tried: Integer);
 var
   from, target: TFPHashObjectList;
-  i: Integer;
+  t: TMemTable;
+  hits: TIntList;
+  seen: TStringList;
+  i, k, row: Integer;
+  cols: array of Integer;
+  values: string;
 begin
-  from := IndexOf(link.FromTable, link.FromCol);
-  target := IndexOf(link.ToTable, link.ToCol);
-  tried := Min(limit, from.Count);
   found := 0;
-  for i := 0 to tried - 1 do
-    if target.Find(from.NameOfIndex(i)) <> nil then Inc(found);
+  if Length(link.FromCols) = 1 then
+  begin
+    from := IndexOf(link.FromTable, link.FromCols[0]);
+    target := IndexOf(link.ToTable, link.ToCols[0]);
+    tried := Min(limit, from.Count);
+    for i := 0 to tried - 1 do
+      if target.Find(from.NameOfIndex(i)) <> nil then Inc(found);
+    exit;
+  end;
+  { several columns: the different combinations, none with a NULL }
+  t := Tbl(link.FromTable);
+  cols := nil;
+  SetLength(cols, Length(link.FromCols));
+  for k := 0 to High(cols) do cols[k] := ColumnIndex(link.FromTable, link.FromCols[k]);
+  seen := TStringList.Create;
+  try
+    seen.Sorted := True;
+    seen.Duplicates := dupIgnore;
+    for row := 0 to High(t.Rows) do
+    begin
+      if seen.Count >= limit then break;
+      values := '';
+      for k := 0 to High(cols) do
+      begin
+        if t.Rows[row][cols[k]].State <> dsFull then break;
+        values := values + t.Rows[row][cols[k]].Text + #31;
+        if (k = High(cols)) and (seen.IndexOf(values) < 0) then
+        begin
+          seen.Add(values);
+          hits := Matches(link.ToTable, link.ToCols, t.Rows[row], cols);
+          if hits.N > 0 then Inc(found);
+          hits.Free;
+        end;
+      end;
+    end;
+    tried := seen.Count;
+  finally
+    seen.Free;
+  end;
+end;
+
+{ the rows of a table whose columns hold what these cells of a row hold; the caller frees it }
+function TMemSource.Matches(const table: string; const there: TStringArray; const row: TMemRow; const here: array of Integer): TIntList;
+var
+  first: TIntList;
+  target: TMemTable;
+  i, k, r, c: Integer;
+  ok: Boolean;
+begin
+  Result := TIntList.Create;
+  if row[here[0]].State = dsNull then exit;
+  first := TIntList(IndexOf(table, there[0]).Find(row[here[0]].Text));
+  if first = nil then exit;
+  target := Tbl(table);
+  for i := 0 to first.N - 1 do
+  begin
+    r := first.Items[i];
+    ok := True;
+    for k := 1 to High(there) do
+    begin
+      c := ColumnIndex(table, there[k]);
+      ok := ok and (row[here[k]].State = dsFull) and (target.Rows[r][c].State = dsFull) and (target.Rows[r][c].Text = row[here[k]].Text);
+    end;
+    if ok then Result.Add(r);
+  end;
 end;
 
 { ---- the rows of a view ---- }
@@ -402,11 +468,11 @@ var
   cur, next: TIntList;
   step: TLinkStep;
   link: TLink;
-  i, j, c: Integer;
-  here, there: string;
+  i, j, k: Integer;
+  here, there: TStringArray;
+  cols: array of Integer;
   hits: TIntList;
   target: TMemTable;
-  index: TFPHashObjectList;
 begin
   last := from;
   cur := TIntList.Create;
@@ -422,26 +488,26 @@ begin
       end;
       if step.Forward then
       begin
-        here := link.FromCol;
-        there := link.ToCol;
+        here := link.FromCols;
+        there := link.ToCols;
         target := FSource.Tbl(link.ToTable);
       end
       else
       begin
-        here := link.ToCol;
-        there := link.FromCol;
+        here := link.ToCols;
+        there := link.FromCols;
         target := FSource.Tbl(link.FromTable);
       end;
-      c := FSource.ColumnIndex(last.Info.Name, here);
-      index := FSource.IndexOf(target.Info.Name, there);
+      cols := nil;
+      SetLength(cols, Length(here));
+      for k := 0 to High(here) do cols[k] := FSource.ColumnIndex(last.Info.Name, here[k]);
       next.N := 0;
       for i := 0 to cur.N - 1 do
-        if last.Rows[cur.Items[i]][c].State <> dsNull then
-        begin
-          hits := TIntList(index.Find(last.Rows[cur.Items[i]][c].Text));
-          if hits <> nil then
-            for j := 0 to hits.N - 1 do next.Add(hits.Items[j]);
-        end;
+      begin
+        hits := FSource.Matches(target.Info.Name, there, last.Rows[cur.Items[i]], cols);
+        for j := 0 to hits.N - 1 do next.Add(hits.Items[j]);
+        hits.Free;
+      end;
       cur.N := 0;
       for i := 0 to next.N - 1 do cur.Add(next.Items[i]);
       last := target;

@@ -68,6 +68,7 @@ type
     function RowName(const table: string; const source_: TRowset; r: Integer): string;   { "102 Birch Ltd" }
     function LinkAt(const ref: TColRef; out link: TLink): Boolean;    { the link a column of the table itself is the start of }
     { the one record a foreign key in row r points to }
+    function LinkValues(const link: TLink; r: Integer; out values: TDbValueList): Boolean;
     function FindTarget(const link: TLink; r: Integer; out key, name: string): Boolean;
     procedure OpenRecordAt(const link: TLink; r: Integer);
     procedure OpenRelated(r: Integer; const path: TLinkPath);
@@ -96,6 +97,7 @@ type
     procedure HandColumn(const column: string);
     procedure HandTable(const table: string);
     procedure HandTarget(const column: string);
+    procedure HandAlso(const target, column: string);
     function HandReady: Boolean;
     procedure HandUse;
     procedure OnlyWith(const ref: TColRef; without: Boolean);   { has one / has none; again: all rows }
@@ -313,62 +315,101 @@ begin
   else Row := r;
 end;
 
+{ the whole key, then the name: "102 Birch Ltd", or "3/2 bolts" for a key of two }
 function TAppState.RowName(const table: string; const source_: TRowset; r: Integer): string;
 var
   t: TTableInfo;
   v: TDbValue;
+  k: Integer;
+  inKey: Boolean;
 begin
   t := Source.Info(table);
   Result := '';
-  if Length(t.Key) > 0 then Result := source_.ValueOf(r, ColRef(t.Columns[t.Key[0]].Name)).Text;
-  if (t.NameColumn >= 0) and ((Length(t.Key) = 0) or (t.NameColumn <> t.Key[0])) then
+  inKey := False;
+  for k := 0 to High(t.Key) do
+  begin
+    if k > 0 then Result := Result + '/';
+    Result := Result + source_.ValueOf(r, ColRef(t.Columns[t.Key[k]].Name)).Text;
+    inKey := inKey or (t.Key[k] = t.NameColumn);
+  end;
+  if (t.NameColumn >= 0) and not inKey then
   begin
     v := source_.ValueOf(r, ColRef(t.Columns[t.NameColumn].Name));
     if v.State <> dsNull then Result := Trim(Result + ' ' + v.Text);
   end;
 end;
 
+{ a link of one column first; else one of several that this column is part of }
 function TAppState.LinkAt(const ref: TColRef; out link: TLink): Boolean;
 var
   l: TLink;
+  several: Boolean;
 begin
   if Length(ref.Path) = 0 then
-    for l in Source.Links do
-      if (l.FromTable = View.Table) and (l.FromCol = ref.Column) and l.ToUnique then
-      begin
-        link := l;
-        exit(True);
-      end;
+    for several in Boolean do
+      for l in Source.Links do
+        if (l.FromTable = View.Table) and (Length(l.FromCols) > 1 = several) and InCols(l.FromCols, ref.Column) and l.ToUnique then
+        begin
+          link := l;
+          exit(True);
+        end;
   link := Default(TLink);
   Result := False;
 end;
 
+{ what a row holds in a link's columns; False: one of them holds nothing, so there is no related row }
+function TAppState.LinkValues(const link: TLink; r: Integer; out values: TDbValueList): Boolean;
+var
+  i: Integer;
+begin
+  values := nil;
+  SetLength(values, Length(link.FromCols));
+  Result := True;
+  for i := 0 to High(values) do
+  begin
+    values[i] := Rows.ValueOf(r, ColRef(link.FromCols[i]));
+    if values[i].State <> dsFull then Result := False;
+  end;
+end;
+
+{ the other side of a link, as filters }
+function TargetFilter(const link: TLink; const values: TDbValueList): TFilterItems;
+var
+  i: Integer;
+  f: TFilterItem;
+begin
+  Result := nil;
+  SetLength(Result, Length(values));
+  for i := 0 to High(values) do
+  begin
+    f := Default(TFilterItem);
+    f.Ref := ColRef(link.ToCols[i]);
+    f.Op := foIs;
+    f.Values := [values[i]];
+    Result[i] := f;
+  end;
+end;
+
 function TAppState.FindTarget(const link: TLink; r: Integer; out key, name: string): Boolean;
 var
-  v: TDbValue;
+  values: TDbValueList;
   w: TView;
   target: TRowset;
-  f: TFilterItem;
   pending: Boolean;
 begin
   key := '';
   name := '';
   LookPending := False;
-  v := Rows.ValueOf(r, ColRef(link.FromCol));
-  if v.State <> dsFull then exit(False);
+  if not LinkValues(link, r, values) then exit(False);
   if Source.Deferred then
   begin
-    Result := Source.LookUp(link, v, key, name, pending);
+    Result := Source.LookUp(link, values, key, name, pending);
     LookPending := pending;
     exit;
   end;
   w := Default(TView);
   w.Table := link.ToTable;
-  f := Default(TFilterItem);
-  f.Ref := ColRef(link.ToCol);
-  f.Op := foIs;
-  f.Values := [v];
-  w.Filter := [f];
+  w.Filter := TargetFilter(link, values);
   target := Source.Rows(w);
   try
     Result := target.Count > 0;
@@ -385,23 +426,22 @@ end;
 procedure TAppState.OpenRecordAt(const link: TLink; r: Integer);
 var
   key, name: string;
-  v: TDbValue;
-  f: TFilterItem;
+  values: TDbValueList;
+  i: Integer;
 begin
   { a database is not waited for: the record is opened as the rows with that value, and the filter says so }
   if Source.Deferred then
   begin
-    v := Rows.ValueOf(r, ColRef(link.FromCol));
-    if v.State <> dsFull then exit;
-    if not FindTarget(link, r, key, name) then name := v.Text;
+    if not LinkValues(link, r, values) then exit;
+    if not FindTarget(link, r, key, name) then
+    begin
+      name := values[0].Text;
+      for i := 1 to High(values) do name := name + ' ' + values[i].Text;
+    end;
     Push;
     SavedName := '';
     View := DefaultView(Source, link.ToTable);
-    f := Default(TFilterItem);
-    f.Ref := ColRef(link.ToCol);
-    f.Op := foIs;
-    f.Values := [v];
-    View.Filter := [f];
+    View.Filter := TargetFilter(link, values);
     Crumb := TableLabel(Source, link.ToTable) + ' › ' + name;
     Face := faRecord;
     Pane := pnNone;
@@ -774,25 +814,44 @@ begin
   Refresh_;
 end;
 
-{ 'table.column>table.column', where a table's name may itself hold a dot }
+{ are rows of the table told apart by these columns: one that is unique, or the whole primary key among them }
+function TellsApart(src: TDataSource; const table: string; const cols: TStringArray): Boolean;
+var
+  t: TTableInfo;
+  k, i: Integer;
+begin
+  t := src.Info(table);
+  if Length(cols) = 1 then
+  begin
+    i := src.ColumnIndex(table, cols[0]);
+    if (i >= 0) and t.Columns[i].Unique then exit(True);
+  end;
+  Result := (Length(t.Key) > 0) and (Length(t.Key) = Length(cols));
+  for k := 0 to High(t.Key) do
+    Result := Result and InCols(cols, t.Columns[t.Key[k]].Name);
+end;
+
+{ 'table.column>table.column', or lists of columns with commas; a table's name may itself hold a dot }
 function TAppState.LinkFromKey(const key: string; out l: TLink): Boolean;
 
-  function Side(const s: string; out table, column: string; out unique: Boolean): Boolean;
+  function Side(const s: string; out table: string; out cols: TStringArray; out unique: Boolean): Boolean;
   var
-    name: string;
-    t: TTableInfo;
-    i: Integer;
+    name, rest, c: string;
+    all: Boolean;
   begin
     unique := False;
+    cols := nil;
     for name in Source.Tables do
       if Copy(s, 1, Length(name) + 1) = name + '.' then
       begin
         table := name;
-        column := Copy(s, Length(name) + 2, MaxInt);
-        i := Source.ColumnIndex(name, column);
-        if i < 0 then continue;
-        t := Source.Info(name);
-        unique := t.Columns[i].Unique or ((Length(t.Key) = 1) and (t.Key[0] = i));
+        rest := Copy(s, Length(name) + 2, MaxInt);
+        { a column's own name may hold a comma }
+        if Source.ColumnIndex(name, rest) >= 0 then cols := [rest] else cols := rest.Split(',');
+        all := Length(cols) > 0;
+        for c in cols do all := all and (Source.ColumnIndex(name, c) >= 0);
+        if not all then continue;
+        unique := TellsApart(Source, name, cols);
         exit(True);
       end;
     Result := False;
@@ -804,8 +863,8 @@ begin
   l := Default(TLink);
   l.Origin := loUser;
   p := Pos('>', key);
-  Result := (p > 0) and Side(Copy(key, 1, p - 1), l.FromTable, l.FromCol, l.FromUnique) and
-    Side(Copy(key, p + 1, MaxInt), l.ToTable, l.ToCol, l.ToUnique);
+  Result := (p > 0) and Side(Copy(key, 1, p - 1), l.FromTable, l.FromCols, l.FromUnique) and
+    Side(Copy(key, p + 1, MaxInt), l.ToTable, l.ToCols, l.ToUnique) and (Length(l.FromCols) = Length(l.ToCols));
 end;
 
 { used: keys, a '*' before those made by hand }
@@ -892,40 +951,65 @@ end;
 
 procedure TAppState.HandColumn(const column: string);
 begin
-  Hand.FromCol := column;
+  Hand.FromCols := [column];
   Hand.ToTable := '';
-  Hand.ToCol := '';
+  Hand.ToCols := nil;
   Why := '';
 end;
 
 procedure TAppState.HandTable(const table: string);
 begin
   Hand.ToTable := table;
-  Hand.ToCol := '';
+  Hand.ToCols := nil;
+  if Length(Hand.FromCols) > 1 then Hand.FromCols := [Hand.FromCols[0]];
   Why := '';
 end;
 
+{ the column there that the first one matches; with a key of several, the rest of it is asked for after }
 procedure TAppState.HandTarget(const column: string);
-var
-  l: TLink;
 begin
-  Hand.ToCol := column;
+  if Length(Hand.FromCols) = 0 then exit;
+  Hand.FromCols := [Hand.FromCols[0]];
+  Hand.ToCols := [column];
   Why := '';
-  if LinkFromKey(LinkKey(Hand), l) then Hand := l;
+end;
+
+{ which column here holds another column of that key }
+procedure TAppState.HandAlso(const target, column: string);
+var
+  from, to_: TStringArray;
+  i: Integer;
+begin
+  from := Copy(Hand.FromCols);
+  to_ := Copy(Hand.ToCols);
+  i := 0;
+  while (i <= High(to_)) and (to_[i] <> target) do Inc(i);
+  if i > High(to_) then
+  begin
+    Insert(target, to_, Length(to_));
+    Insert(column, from, Length(from));
+  end
+  else from[i] := column;
+  Hand.FromCols := from;
+  Hand.ToCols := to_;
+  Why := '';
 end;
 
 function TAppState.HandReady: Boolean;
 var
   l: TLink;
 begin
-  Result := (Hand.FromCol <> '') and (Hand.ToCol <> '') and not Source.FindLink(LinkKey(Hand), l);
+  Result := (Length(Hand.ToCols) > 0) and (Length(Hand.ToCols) = Length(Hand.FromCols)) and (Hand.ToTable <> '') and
+    TellsApart(Source, Hand.ToTable, Hand.ToCols) and not Source.FindLink(LinkKey(Hand), l);
 end;
 
 procedure TAppState.HandUse;
 var
   i: Integer;
+  l: TLink;
 begin
   if not HandReady then exit;
+  if LinkFromKey(LinkKey(Hand), l) then Hand := l;
   Source.UseLink(Hand);
   for i := High(Suggested) downto 0 do
     if LinkKey(Suggested[i]) = LinkKey(Hand) then Delete(Suggested, i, 1);

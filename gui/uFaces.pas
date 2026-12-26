@@ -81,7 +81,7 @@ begin
     role := LinkRole(b.Link);
     if (role <> b.Table) and (role <> Result) and (role <> One(Result)) or (b.Table = from) then Result := Result + ', as ' + role;
   end
-  else if (same > 1) or (b.Table = from) then Result := Result + ', by ' + b.Link.FromCol;
+  else if (same > 1) or (b.Table = from) then Result := Result + ', by ' + StringReplace(ColList(b.Link.FromCols), ',', ', ', [rfReplaceAll]);
 end;
 
 { the name of the record at the end of a path of "one" steps, seen from the row one is on }
@@ -92,22 +92,37 @@ var
   l: TLink;
   key, name: string;
   pending: Boolean;
+  values: TDbValueList;
+  hidden: Boolean;
+  k: Integer;
 begin
   t := st.Source.Info(table);
   Result := '';
-  if st.Source.Deferred and ((Length(t.Key) = 0) or (FindColumn(st.View, PathRef(path, t.Columns[t.Key[0]].Name)) < 0)) then
+  { the key's columns that are not shown would have to be waited for: the record is looked up instead }
+  hidden := Length(t.Key) = 0;
+  for k := 0 to High(t.Key) do
+    hidden := hidden or (FindColumn(st.View, PathRef(path, t.Columns[t.Key[k]].Name)) < 0);
+  if st.Source.Deferred and hidden then
   begin
     if (Length(path) <> 1) or not path[0].Forward or not st.Source.FindLink(path[0].Link, l) then exit('…');
-    v := st.Rows.ValueOf(st.Row, ColRef(l.FromCol));
-    if v.State = dsNull then exit('none (NULL)');
-    if st.Source.LookUp(l, v, key, name, pending) then exit(Cut(name, 30));
+    if st.LinkValues(l, st.Row, values) then
+    begin
+      if st.Source.LookUp(l, values, key, name, pending) then exit(Cut(name, 30));
+    end
+    else
+      for v in values do
+        if v.State = dsNull then exit('none (NULL)');
     exit('…');
   end;
   if Length(t.Key) > 0 then
   begin
-    v := st.Rows.ValueOf(st.Row, PathRef(path, t.Columns[t.Key[0]].Name));
-    if v.State = dsNull then exit('none (NULL)');
-    Result := v.Text;
+    for k := 0 to High(t.Key) do
+    begin
+      v := st.Rows.ValueOf(st.Row, PathRef(path, t.Columns[t.Key[k]].Name));
+      if v.State = dsNull then exit('none (NULL)');
+      if k > 0 then Result := Result + '/';
+      Result := Result + v.Text;
+    end;
   end;
   if t.NameColumn >= 0 then
   begin
@@ -214,7 +229,7 @@ var
     for k in t.Key do
       if k = index then exit(False);        { a line's number, say, means nothing summed }
     for l in st.Source.Links do
-      if (l.FromTable = b.Table) and (l.FromCol = col.Name) then Result := False;
+      if (l.FromTable = b.Table) and InCols(l.FromCols, col.Name) then Result := False;
   end;
 
   procedure Only;
@@ -225,8 +240,8 @@ var
     on_: Boolean;
   begin
     if not b.One then ref := PathRef(path, '', suCount)
-    else if b.Forward then ref := PathRef(path, b.Link.ToCol)
-    else ref := PathRef(path, b.Link.FromCol);
+    else if b.Forward then ref := PathRef(path, b.Link.ToCols[0])
+    else ref := PathRef(path, b.Link.FromCols[0]);
     at := st.FilterOn(ref);
     p.NewLine(4);
     p.Add(ikText, 'Only rows', 0, [isMuted, isSmall]);
@@ -259,8 +274,7 @@ begin
   begin
     if st.Rows.Count > 0 then Muted(p, One(TableLabel(st.Source, st.View.Table)) + ' ' + st.Rows.RowKey(st.Row) + ' → ' + ExampleOf(st, path, b.Table));
     if b.Link.Origin = loDeclared then words := 'foreign key ' else words := 'your link: ';
-    Muted(p, words + TableLabel(st.Source, b.Link.FromTable) + '.' + b.Link.FromCol + ' → ' +
-      TableLabel(st.Source, b.Link.ToTable) + '.' + b.Link.ToCol);
+    Muted(p, words + LinkSaid(st.Source, b.Link));
     ColumnTicks(p, st, b.Table, path, 4);
   end
   else
@@ -320,8 +334,7 @@ begin
   if b.Link.Origin <> loDeclared then
   begin
     if not b.One then
-      Muted(p, 'your link: ' + TableLabel(st.Source, b.Link.FromTable) + '.' + b.Link.FromCol + ' → ' +
-        TableLabel(st.Source, b.Link.ToTable) + '.' + b.Link.ToCol);
+      Muted(p, 'your link: ' + LinkSaid(st.Source, b.Link));
     i := p.Add(ikButton, 'Stop using this link', cmDropLink, [isSmall]);
     p.Arg(i, 0, LinkKey(b.Link));
     p.NewLine(24);
@@ -365,7 +378,7 @@ begin
   end
   else
   begin
-    words := 'through ' + TableLabel(st.Source, b.Link.FromTable) + '.' + b.Link.FromCol;
+    words := 'through ' + EndSaid(st.Source, b.Link.FromTable, b.Link.FromCols);
     if p.X + p.WidthOf(ikLink, mark + head + ', ' + words, [isSmall]) <= p.Width - S_(8) then
     begin
       k := p.Add(ikLink, mark + head + ', ' + words, cmNode, [isSmall]);
@@ -498,7 +511,7 @@ begin
       if l.FromTable = root then s := l.ToTable else s := l.FromTable;
       p.Add(ikText, TableLabel(st.Source, s) + ',', 0, [isSmall]);
       p.NewLine(18);
-      Muted(p, 'by ' + TableLabel(st.Source, l.FromTable) + '.' + l.FromCol + ' = ' + TableLabel(st.Source, l.ToTable) + '.' + l.ToCol);
+      Muted(p, 'by ' + EndSaid(st.Source, l.FromTable, l.FromCols) + ' = ' + EndSaid(st.Source, l.ToTable, l.ToCols));
       st.Source.CheckLink(l, 1000, found_, tried);
       if tried < 0 then s := 'checking against the data…'
       else if tried = 0 then s := 'not checked against the data'
@@ -564,7 +577,7 @@ var
 
   function Said(const l: TLink): string;
   begin
-    Result := TableLabel(st.Source, l.FromTable) + '.' + l.FromCol + ' → ' + TableLabel(st.Source, l.ToTable) + '.' + l.ToCol;
+    Result := LinkSaid(st.Source, l);
   end;
 
   procedure Line(const text: string; style: TItemStyle = []);
@@ -601,53 +614,108 @@ var
     Result := k in [dkInteger, dkDecimal];
   end;
 
-  procedure ByHand;
+  { which column here matches the column 'target' of the other table's key }
+  procedure Also(const target: string; kind: TDbKind; const t: TTableInfo; const chosen: string);
   var
-    i, f: Integer;
+    c: TDbColumn;
+    j: Integer;
+    no: string;
   begin
-    Heading(p, 'LINK BY HAND');
-  t := st.Source.Info(st.Hand.FromTable);
-  Line('1. Which column of ' + TableLabel(st.Source, st.Hand.FromTable) + ' holds the number (or code)?');
-  for c in t.Columns do
-  begin
-    s := '';
-    for l in st.Source.Links do
-      if (l.FromTable = st.Hand.FromTable) and (l.FromCol = c.Name) then s := 'it has a link already';
-    Pick(c.Name, cmHandColumn, c.Name, st.Hand.FromCol = c.Name, s);
-  end;
-  p.NewLine(30);
-  f := st.Source.ColumnIndex(st.Hand.FromTable, st.Hand.FromCol);
-  if f < 0 then exit;
-  here := t.Columns[f];
-  Line('2. A row of which table does it mean?');
-  for name in st.Source.Tables do
-    if st.Source.Info(name).Kind = tkTable then
-      Pick(TableLabel(st.Source, name), cmHandTable, name, st.Hand.ToTable = name, '');
-  p.NewLine(30);
-  if st.Hand.ToTable <> '' then
-  begin
-    o := st.Source.Info(st.Hand.ToTable);
-    Line('3. Which column there holds the same?');
-    for i := 0 to High(o.Columns) do
+    Line('And which column of ' + TableLabel(st.Source, st.Hand.FromTable) + ' holds ' +
+      EndSaid(st.Source, st.Hand.ToTable, [target]) + '?');
+    for c in t.Columns do
     begin
-      c := o.Columns[i];
-      if not ((c.Kind = here.Kind) or (Numeric(c.Kind) and Numeric(here.Kind))) then s := 'it holds another kind of value than ' + here.Name
-      else if not (c.Unique or ((Length(o.Key) = 1) and (o.Key[0] = i))) then s := 'the same value can be there twice'
-      else if (st.Hand.ToTable = st.Hand.FromTable) and (c.Name = st.Hand.FromCol) then s := 'it is the same column'
-      else s := '';
-      Pick(c.Name, cmHandTarget, c.Name, st.Hand.ToCol = c.Name, s);
+      if not ((c.Kind = kind) or (Numeric(c.Kind) and Numeric(kind))) then no := 'it holds another kind of value'
+      else if InCols(st.Hand.FromCols, c.Name) and (c.Name <> chosen) then no := 'it is used for another column already'
+      else no := '';
+      if p.X + p.WidthOf(ikButton, c.Name, [isSmall]) > p.Width - S_(16) then p.NewLine(26);
+      if c.Name = chosen then j := p.Add(ikButton, c.Name, cmHandAlso, [isSmall, isOn]) else j := p.Add(ikButton, c.Name, cmHandAlso, [isSmall]);
+      p.Arg(j, 0, target, c.Name);
+      if no <> '' then p.Refuse(j, c.Name + ': ' + no);
+      p.Gap(3);
     end;
     p.NewLine(30);
   end;
-  s := st.Source.Examples(st.Hand.FromTable, st.Hand.FromCol, pending);
-  if pending then s := '…';
-  Line('for example  ' + here.Name + ' holds  ' + Cut(s, 80), [isMuted]);
-  if st.Hand.ToCol <> '' then
+
+  procedure Show(const table, column: string);
+  var
+    s: string;
+    pending: Boolean;
   begin
-    s := st.Source.Examples(st.Hand.ToTable, st.Hand.ToCol, pending);
+    s := st.Source.Examples(table, column, pending);
     if pending then s := '…';
-    Line('and  ' + TableLabel(st.Source, st.Hand.ToTable) + '.' + st.Hand.ToCol + ' holds  ' + Cut(s, 80), [isMuted]);
+    Line('for example  ' + TableLabel(st.Source, table) + '.' + column + ' holds  ' + Cut(s, 80), [isMuted]);
+  end;
+
+  procedure ByHand;
+  var
+    i, k, at, f: Integer;
+    t, o: TTableInfo;
+    c, here: TDbColumn;
+    name, from, chosen, s: string;
+    l: TLink;
+    key: Boolean;
+  begin
+    Heading(p, 'LINK BY HAND');
+    t := st.Source.Info(st.Hand.FromTable);
+    from := '';
+    if Length(st.Hand.FromCols) > 0 then from := st.Hand.FromCols[0];
+    Line('1. Which column of ' + TableLabel(st.Source, st.Hand.FromTable) + ' holds the number (or code)?');
+    for c in t.Columns do
+    begin
+      s := '';
+      for l in st.Source.Links do
+        if (l.FromTable = st.Hand.FromTable) and (Length(l.FromCols) = 1) and (l.FromCols[0] = c.Name) then s := 'it has a link already';
+      Pick(c.Name, cmHandColumn, c.Name, from = c.Name, s);
+    end;
+    p.NewLine(30);
+    f := st.Source.ColumnIndex(st.Hand.FromTable, from);
+    if f < 0 then exit;
+    here := t.Columns[f];
+    Line('2. A row of which table does it mean?');
+    for name in st.Source.Tables do
+      if st.Source.Info(name).Kind = tkTable then
+        Pick(TableLabel(st.Source, name), cmHandTable, name, st.Hand.ToTable = name, '');
+    p.NewLine(30);
+    chosen := '';
+    if Length(st.Hand.ToCols) > 0 then chosen := st.Hand.ToCols[0];
+    if st.Hand.ToTable <> '' then
+    begin
+      o := st.Source.Info(st.Hand.ToTable);
+      Line('3. Which column there holds the same?');
+      for i := 0 to High(o.Columns) do
+      begin
+        c := o.Columns[i];
+        key := False;
+        for k := 0 to High(o.Key) do key := key or (o.Key[k] = i);
+        if not ((c.Kind = here.Kind) or (Numeric(c.Kind) and Numeric(here.Kind))) then s := 'it holds another kind of value than ' + here.Name
+        else if not (c.Unique or key) then s := 'the same value can be there twice'
+        else if (st.Hand.ToTable = st.Hand.FromTable) and (c.Name = from) then s := 'it is the same column'
+        else s := '';
+        Pick(c.Name, cmHandTarget, c.Name, chosen = c.Name, s);
+      end;
+      p.NewLine(30);
+    end;
+    Show(st.Hand.FromTable, from);
+    if chosen = '' then exit;
+    Show(st.Hand.ToTable, chosen);
     p.NewLine(6);
+    { one of a key of several is not enough to tell a row: the others are asked for }
+    at := st.Source.ColumnIndex(st.Hand.ToTable, chosen);
+    if (at >= 0) and not o.Columns[at].Unique and (Length(o.Key) > 1) then
+    begin
+      Line(chosen + ' alone can mean several rows of ' + TableLabel(st.Source, st.Hand.ToTable) + ': its key has ' +
+        IntToStr(Length(o.Key)) + ' columns.');
+      for k := 0 to High(o.Key) do
+      begin
+        c := o.Columns[o.Key[k]];
+        if c.Name = chosen then continue;
+        s := '';
+        for i := 0 to High(st.Hand.ToCols) do
+          if st.Hand.ToCols[i] = c.Name then s := st.Hand.FromCols[i];
+        Also(c.Name, c.Kind, t, s);
+      end;
+    end;
     if st.HandReady then
     begin
       Line(Said(st.Hand) + ':  ' + Fit(st.Hand));
@@ -655,8 +723,6 @@ var
       p.NewLine(30);
       Line('kept on this computer; nothing is written into the database', [isMuted, isSmall]);
     end;
-  end;
-  if st.Why <> '' then Line(st.Why, [isAccent]);
     p.NewLine(20);
   end;
 
@@ -826,7 +892,7 @@ begin
         p.Add(ikText, Cut(name, 18), 0);
         p.Gap;
         k := p.Add(ikButton, 'Open ›', cmOpenLink, [isSmall]);
-        p.ArgRef(k, ColRef(c.Name));
+        p.Arg(k, 0, LinkKey(l));
       end
       else
       begin
@@ -856,7 +922,7 @@ begin
       begin
         p.Add(ikText, 'ONE', 0, [isSmall, isMuted]);
         p.X := right + S_(240);
-        if st.LinkAt(ColRef(b[i].Link.FromCol), l) and st.FindTarget(b[i].Link, st.Row, key, name) then
+        if b[i].Forward and st.FindTarget(b[i].Link, st.Row, key, name) then
         begin
           Delete(name, 1, Length(key) + 1);
           p.Add(ikText, Cut(name, 14), 0);
@@ -864,7 +930,7 @@ begin
           k := p.Add(ikButton, 'Open ›', cmOpenRows, [isSmall]);
           p.ArgRef(k, PathRef(path, ''));
         end
-        else if st.Source.Deferred and (st.Rows.ValueOf(st.Row, ColRef(b[i].Link.FromCol)).State <> dsNull) then
+        else if st.Source.Deferred and st.LookPending then
           p.Add(ikText, '…', 0, [isMuted, isSmall])
         else p.Add(ikText, 'none', 0, [isMuted, isSmall]);
       end
@@ -897,7 +963,7 @@ begin
     end;
     Inc(k);
     if l.FromTable = st.View.Table then s := l.ToTable else s := l.FromTable;
-    p.Add(ikText, TableLabel(st.Source, s) + ', by ' + TableLabel(st.Source, l.FromTable) + '.' + l.FromCol, 0);
+    p.Add(ikText, TableLabel(st.Source, s) + ', by ' + EndSaid(st.Source, l.FromTable, l.FromCols), 0);
     p.Gap(12);
     n := p.Add(ikButton, 'Look at this link', cmLookLink, [isSmall]);
     p.Arg(n, i);
@@ -969,8 +1035,8 @@ begin
     for k := 0 to High(t.Key) do
       if t.Key[k] = col then s := Trim('primary key  ' + s);
     for l in st.Source.Links do
-      if (l.Origin = loDeclared) and (l.FromTable = t.Name) and (l.FromCol = c.Name) then
-        s := Trim('→ ' + TableLabel(st.Source, l.ToTable) + '.' + l.ToCol + '  ' + s);
+      if (l.Origin = loDeclared) and (l.FromTable = t.Name) and InCols(l.FromCols, c.Name) then
+        s := Trim('→ ' + EndSaid(st.Source, l.ToTable, l.ToCols) + '  ' + s);
     cell[4] := s;
     cell[5] := inRow;
     for i := 0 to 5 do
@@ -1014,7 +1080,7 @@ begin
   for l in st.Source.Links do
     if (l.FromTable = t.Name) and (l.Origin = loDeclared) then
     begin
-      Other(l.ToTable, l.FromCol + ' → ' + TableLabel(st.Source, l.ToTable) + '.' + l.ToCol);
+      Other(l.ToTable, StringReplace(ColList(l.FromCols), ',', ', ', [rfReplaceAll]) + ' → ' + EndSaid(st.Source, l.ToTable, l.ToCols));
       Inc(k);
     end;
   for s in d.ForeignKeys do
@@ -1031,7 +1097,7 @@ begin
   for l in st.Source.Links do
     if (l.ToTable = t.Name) and (l.Origin = loDeclared) then
     begin
-      Other(l.FromTable, TableLabel(st.Source, l.FromTable) + '.' + l.FromCol);
+      Other(l.FromTable, EndSaid(st.Source, l.FromTable, l.FromCols));
       Inc(k);
     end;
   for s in d.ReferencedBy do

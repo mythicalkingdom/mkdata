@@ -47,7 +47,8 @@ type
 
   TLinkOrigin = (loDeclared, loUser, loSuggested);
   TLink = record
-    FromTable, FromCol, ToTable, ToCol: string;   { orders.customer_id -> customers.id; compound keys come in M4 }
+    FromTable, ToTable: string;
+    FromCols, ToCols: TStringArray;              { pair by pair: orders.customer_id -> customers.id; more for a compound key }
     ToUnique, FromUnique: Boolean;
     Origin: TLinkOrigin;
   end;
@@ -71,12 +72,14 @@ type
 
   TFilterOp = (foIs, foIsNot, foLess, foAtMost, foMore, foAtLeast, foBetween, foOneOf,
     foContains, foNotContains, foStarts, foEmpty, foNotEmpty);
+  TDbValueList = array of TDbValue;
   TFilterItem = record
     Ref: TColRef;
     Op: TFilterOp;
-    Values: array of TDbValue;
+    Values: TDbValueList;
     Words: string;               { 'this month': said in place of the values }
   end;
+  TFilterItems = array of TFilterItem;
 
   TOrderItem = record
     Ref: TColRef;
@@ -87,7 +90,7 @@ type
     Table: string;               { what a line is about }
     Columns: TColRefs;
     Order: array of TOrderItem;
-    Filter: array of TFilterItem;
+    Filter: TFilterItems;
     AnyText: string;             { the find box }
     { set by the program when going there: only the rows reached from one record }
     FromTable, FromKey: string;
@@ -145,8 +148,8 @@ type
     function Notice: string; virtual;                    { '' or what is wrong with the connection }
     { answers come later: nothing may be concluded from what is not here yet }
     function Deferred: Boolean; virtual;
-    { the record a link leads to from this value.  Only for a Deferred source }
-    function LookUp(const link: TLink; const value: TDbValue; out key, name: string; out pending: Boolean): Boolean; virtual;
+    { the record a link leads to from these values, one for each of its columns.  Only for a Deferred source }
+    function LookUp(const link: TLink; const values: array of TDbValue; out key, name: string; out pending: Boolean): Boolean; virtual;
 
     function ColumnIndex(const table, column: string): Integer;
     function FindLink(const key: string; out link: TLink): Boolean;
@@ -154,6 +157,8 @@ type
   end;
 
 function LinkKey(const l: TLink): string;
+function ColList(const cols: TStringArray): string;              { 'order_id,line' }
+function InCols(const cols: TStringArray; const column: string): Boolean;
 function DbValue(const s: string): TDbValue;
 function DbNull: TDbValue;
 { which column is "the name" of a record; -1 none }
@@ -163,7 +168,28 @@ implementation
 
 function LinkKey(const l: TLink): string;
 begin
-  Result := l.FromTable + '.' + l.FromCol + '>' + l.ToTable + '.' + l.ToCol;
+  Result := l.FromTable + '.' + ColList(l.FromCols) + '>' + l.ToTable + '.' + ColList(l.ToCols);
+end;
+
+function ColList(const cols: TStringArray): string;
+var
+  i: Integer;
+begin
+  Result := '';
+  for i := 0 to High(cols) do
+  begin
+    if i > 0 then Result := Result + ',';
+    Result := Result + cols[i];
+  end;
+end;
+
+function InCols(const cols: TStringArray; const column: string): Boolean;
+var
+  s: string;
+begin
+  for s in cols do
+    if s = column then exit(True);
+  Result := False;
 end;
 
 function DbValue(const s: string): TDbValue;
@@ -243,7 +269,7 @@ begin
   Result := False;
 end;
 
-function TDataSource.LookUp(const link: TLink; const value: TDbValue; out key, name: string; out pending: Boolean): Boolean;
+function TDataSource.LookUp(const link: TLink; const values: array of TDbValue; out key, name: string; out pending: Boolean): Boolean;
 begin
   key := '';
   name := '';

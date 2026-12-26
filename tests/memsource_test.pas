@@ -23,9 +23,9 @@ var
   l: TLink;
 begin
   for l in src.Links do
-    if (l.FromTable = ft) and (l.FromCol = fc) then exit(l);
+    if (l.FromTable = ft) and (l.FromCols[0] = fc) then exit(l);
   for l in SuggestLinks(src) do
-    if (l.FromTable = ft) and (l.FromCol = fc) then exit(l);
+    if (l.FromTable = ft) and (l.FromCols[0] = fc) then exit(l);
   raise Exception.Create('no link ' + ft + '.' + fc);
 end;
 
@@ -179,7 +179,7 @@ var
     x: TLink;
   begin
     for x in s do
-      if (x.FromTable = ft) and (x.FromCol = fc) and (x.ToTable = tt) then exit(True);
+      if (x.FromTable = ft) and (x.FromCols[0] = fc) and (x.ToTable = tt) then exit(True);
     Result := False;
   end;
 

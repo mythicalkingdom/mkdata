@@ -313,10 +313,10 @@ begin
   Click(M.DefPage, 'ref');
   Click(M.DefPage, 'orders', '2. A row of which table does it mean?');
   Settle;
-  Check(kind + ': what cannot match is refused with its reason', Has(M.DefPage, 'for example ref holds'));
+  Check(kind + ': what cannot match is refused with its reason', Has(M.DefPage, 'for example shipments.ref holds'));
   Click(M.DefPage, 'id', '3. Which column there holds the same?');
   Settle;
-  Check(kind + ': examples of both and the check', Has(M.DefPage, 'and orders.id holds') and Has(M.DefPage, 'all of 6 values tried are there'));
+  Check(kind + ': examples of both and the check', Has(M.DefPage, 'for example orders.id holds') and Has(M.DefPage, 'all of 6 values tried are there'));
   Snap('byhand-' + kind);
   Click(M.DefPage, 'Use this link');
   Settle;
@@ -632,6 +632,81 @@ begin
   Settle;
 end;
 
+{ links made of two columns: declared, opened from a row, and made by hand }
+procedure SeveralColumns(const dir: string);
+var
+  fileName: string;
+  conn: TDbConn;
+  db: TDbSession;
+  c, i: Integer;
+begin
+  fileName := dir + 'pairs.sqlite';
+  FileClose(FileCreate(fileName));
+  conn := Default(TDbConn);
+  conn.Kind := skSqlite;
+  conn.Database := fileName;
+  db := TLiteSession.Create;
+  db.Connect(conn, '', False);
+  db.Exec('create table lines(order_id integer not null, line integer not null, name text, primary key (order_id, line))');
+  db.Exec('create table checks(id integer primary key, order_id integer, line integer, foreign key (order_id, line) references lines(order_id, line))');
+  db.Exec('create table stock(id integer primary key, o integer, l integer)');
+  for i := 1 to 4 do db.Exec(Format('insert into lines values (%d, %d, ''item %d'')', [(i + 1) div 2, 2 - i mod 2, i]));
+  db.Exec('insert into checks values (1, 1, 2), (2, 2, 1), (3, 2, null)');
+  db.Exec('insert into stock values (1, 1, 1), (2, 2, 2)');
+  db.Free;
+  Fresh;
+  M.OpenFile(fileName);
+  Settle;
+
+  Click(M.SidePage, 'checks');
+  Settle;
+  Check('two columns: both show that they lead on', (CellAt(1, Column('order_id')) = '1 ›') and (CellAt(1, Column('line')) = '2 ›')
+    and (CellAt(3, Column('order_id')) = '2 ›'));
+  Click(M.LinesPage, '+ Columns, related tables');
+  Settle;
+  Check('the panel names both', Has(M.PanelPage, 'checks (order_id, line) → lines (order_id, line)'));
+  { declared, and the other table has a name column: it is there from the start }
+  Settle;
+  c := Column('lines › name');
+  Check('it follows both of the columns it comes by', (c > Column('order_id')) and (c > Column('line')));
+  Check('the related column, matched on both', (c >= 0) and (CellAt(1, c) = 'item 2') and (CellAt(2, c) = 'item 3') and (CellAt(3, c) = 'NULL'));
+  Check('a row with a key of two is named by both', Has(M.PanelPage, '1/2 item 2'));
+  Snap('pairs');
+  M.State.Col := Column('line');
+  M.ShowAll;
+  Settle;
+  Check('the value pane says where it leads', Has(M.ValuePage, 'points to lines (order_id, line)'));
+  M.OpenCell;
+  Settle;
+  Check('and opens that one line', (M.State.View.Table = 'lines') and (M.State.Rows.Count = 1) and Has(M.RecordPage, 'item 2'));
+
+  { by hand: the first column does not tell a row apart, so the other is asked for }
+  Click(M.SidePage, 'stock');
+  Settle;
+  Click(M.LinesPage, '+ Columns, related tables');
+  Settle;
+  Click(M.PanelPage, 'Link another table...');
+  Settle;
+  Click(M.DefPage, 'o');
+  Click(M.DefPage, 'lines', '2. A row of which table does it mean?');
+  Click(M.DefPage, 'order_id', '3. Which column there holds the same?');
+  Settle;
+  Check('by hand: one of two is not enough, and the other is asked for', Has(M.DefPage, 'order_id alone can mean several rows of lines')
+    and Has(M.DefPage, 'holds lines.line?') and (ItemOf(M.DefPage, 'Use this link') < 0));
+  Click(M.DefPage, 'l', 'And which column of stock holds lines.line?');
+  Settle;
+  Check('then it can be checked and used', Has(M.DefPage, 'stock (o, l) → lines (order_id, line): all of 2 values tried are there'));
+  Snap('pairs-byhand');
+  Click(M.DefPage, 'Use this link');
+  Settle;
+  Check('it is kept as one link', M.State.UsedLinkKeys = '*stock.o,l>lines.order_id,line');
+  M.State.Source.DropLink('stock.o,l>lines.order_id,line');
+  M.State.LoadLinkChoices('*stock.o,l>lines.order_id,line', '');
+  Check('and read back', M.State.UsedLinkKeys = '*stock.o,l>lines.order_id,line');
+  Fresh;
+  DeleteFile(fileName);
+end;
+
 procedure Databases;
 var
   dir, fileName: string;
@@ -688,6 +763,7 @@ begin
   Check('no declared keys: said, with what is done instead', Has(M.PanelPage, 'declares no foreign keys') and Has(M.PanelPage, 'SUGGESTED'));
   Fresh;
   DeleteFile(fileName);
+  SeveralColumns(dir);
   RemoveDir(dir);
 
   p := GetEnvironmentVariable('MKDATA_PGTEST').Split('|');

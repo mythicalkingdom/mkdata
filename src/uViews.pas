@@ -6,7 +6,7 @@ unit uViews;
 interface
 
 uses
-  Classes, SysUtils, uDataSource;
+  Classes, SysUtils, Math, uDataSource;
 
 const
   { an operator in words, with the sign where it is well known }
@@ -39,10 +39,25 @@ function FilterText(src: TDataSource; const table: string; const f: TFilterItem)
 { links the database does not declare, judged by the names alone; nothing is checked or used here }
 function SuggestLinks(src: TDataSource): TLinks;
 
+{ 'orders.customer_id → customers.id', 'returns (order_id, line) → lines (order_id, line)' }
+function LinkSaid(source: TDataSource; const link: TLink): string;
+function EndSaid(source: TDataSource; const table: string; const cols: TStringArray): string;
+
 { a table as the screen names it: without its schema, unless another table has the same name }
 function TableLabel(source: TDataSource; const table: string): string;
 
 implementation
+
+function EndSaid(source: TDataSource; const table: string; const cols: TStringArray): string;
+begin
+  if Length(cols) = 1 then Result := TableLabel(source, table) + '.' + cols[0]
+  else Result := TableLabel(source, table) + ' (' + StringReplace(ColList(cols), ',', ', ', [rfReplaceAll]) + ')';
+end;
+
+function LinkSaid(source: TDataSource; const link: TLink): string;
+begin
+  Result := EndSaid(source, link.FromTable, link.FromCols) + ' → ' + EndSaid(source, link.ToTable, link.ToCols);
+end;
 
 function CopyView(const v: TView): TView;
 begin
@@ -102,7 +117,7 @@ end;
 
 procedure ToggleColumn(src: TDataSource; var v: TView; const ref: TColRef);
 var
-  i, at, j: Integer;
+  i, at, j, n: Integer;
   link: TLink;
 begin
   i := FindColumn(v, ref);
@@ -114,7 +129,8 @@ begin
   at := Length(v.Columns);
   if (Length(ref.Path) > 0) and ref.Path[0].Forward and src.FindLink(ref.Path[0].Link, link) then
   begin
-    j := FindColumn(v, ColRef(link.FromCol));
+    j := -1;
+    for n := 0 to High(link.FromCols) do j := Max(j, FindColumn(v, ColRef(link.FromCols[n])));
     if j >= 0 then
     begin
       at := j + 1;       { after the others that already came the same way }
@@ -123,6 +139,16 @@ begin
     end;
   end;
   Insert(ref, v.Columns, at);
+end;
+
+{ is this the one of a link's columns that stands furthest along in the table: what comes by the link goes after it }
+function LastOf(const t: TTableInfo; const cols: TStringArray; const column: string): Boolean;
+var
+  i: Integer;
+begin
+  for i := High(t.Columns) downto 0 do
+    if InCols(cols, t.Columns[i].Name) then exit(t.Columns[i].Name = column);
+  Result := False;
 end;
 
 function DefaultView(src: TDataSource; const table: string): TView;
@@ -142,7 +168,7 @@ begin
   begin
     Insert(ColRef(c.Name), Result.Columns, Length(Result.Columns));
     for l in links do
-      if (added < 3) and (l.Origin = loDeclared) and (l.FromTable = table) and (l.FromCol = c.Name) and l.ToUnique then
+      if (added < 3) and (l.Origin = loDeclared) and (l.FromTable = table) and LastOf(t, l.FromCols, c.Name) and l.ToUnique then
       begin
         other := src.Info(l.ToTable);
         if other.NameColumn < 0 then continue;
@@ -189,7 +215,8 @@ var
   e: string;
   n: Integer;
 begin
-  Result := link.FromCol;
+  if Length(link.FromCols) > 1 then exit(link.ToTable);
+  Result := link.FromCols[0];
   for e in Ends do
   begin
     n := Length(Result) - Length(e) - 1;
@@ -310,7 +337,7 @@ const
     l: TLink;
   begin
     for l in src.Links do
-      if (l.Origin = loDeclared) and (l.FromTable = table) and (l.FromCol = column) then exit(True);
+      if (l.Origin = loDeclared) and (l.FromTable = table) and InCols(l.FromCols, column) then exit(True);
     Result := False;
   end;
 
@@ -319,19 +346,19 @@ const
     l, x: TLink;
   begin
     for x in Result do
-      if (x.FromTable = ft) and (x.FromCol = fc) and (x.ToTable = tt) then exit;
+      if (x.FromTable = ft) and (ColList(x.FromCols) = fc) and (x.ToTable = tt) then exit;
     l := Default(TLink);
     l.FromTable := ft;
-    l.FromCol := fc;
+    l.FromCols := fc.Split(',');
     l.ToTable := tt;
-    l.ToCol := tc;
+    l.ToCols := tc.Split(',');
     l.ToUnique := True;
     l.Origin := loSuggested;
     Insert(l, Result, Length(Result));
   end;
 
 var
-  tn, other, e, stem, low: string;
+  tn, other, e, stem, low, here, there: string;
   t, o: TTableInfo;
   c, d: TDbColumn;
   j, n, code: Integer;
@@ -383,6 +410,31 @@ begin
           unique := d.Unique and (o.Kind = tkTable);
           if unique and SameText(d.Name, c.Name) and (d.Kind = c.Kind) then Offer(tn, c.Name, other, d.Name);
         end;
+      end;
+    end;
+    { all the columns of another table's key of several, by the same names }
+    for other in src.Tables do
+    begin
+      if other = tn then continue;
+      o := src.Info(other);
+      if (o.Kind <> tkTable) or (Length(o.Key) < 2) then continue;
+      here := '';
+      there := '';
+      for code := 0 to High(o.Key) do
+      begin
+        d := o.Columns[o.Key[code]];
+        j := src.ColumnIndex(tn, d.Name);
+        { 'id' and 'name' are in many tables without meaning the same }
+        if SameText(d.Name, 'id') or SameText(d.Name, 'name') or (j < 0) or (t.Columns[j].Kind <> d.Kind) or
+          Declared(tn, t.Columns[j].Name) then break;
+        if code > 0 then
+        begin
+          here := here + ',';
+          there := there + ',';
+        end;
+        here := here + t.Columns[j].Name;
+        there := there + d.Name;
+        if code = High(o.Key) then Offer(tn, here, other, there);
       end;
     end;
   end;

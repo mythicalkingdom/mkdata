@@ -175,7 +175,7 @@ var
   l: TLink;
 begin
   for l in src.Links do
-    if (l.FromTable = table) and (l.FromCol = column) then exit(l);
+    if (l.FromTable = table) and (l.FromCols[0] = column) then exit(l);
   raise Exception.Create('no link from ' + table + '.' + column);
 end;
 
@@ -196,6 +196,10 @@ begin
   Db.Exec('create table pays(id integer primary key, order_id integer references orders(id), amount numeric(8,2))');
   Db.Exec('create table tags(id integer primary key, name text)');
   Db.Exec('create table order_tags(order_id integer not null references orders(id), tag_id integer not null references tags(id), primary key (order_id, tag_id))');
+  { a link of two columns, declared; some rows point nowhere and some hold only half }
+  Db.Exec('create table checks(id integer primary key, order_id integer, line integer, grade integer, foreign key (order_id, line) references lines(order_id, line))');
+  { the same two names and no declaration: to be suggested }
+  Db.Exec('create table parcels(id integer primary key, order_id integer, line integer)');
   Db.BeginWrite;
   for i := 1 to 4 do Db.Exec(Format('insert into regions values (%d, ''region %d'')', [i, i]));
   for i := 1 to 30 do Db.Exec(Format('insert into people values (%d, ''person %d'', %s, %s)', [i, i, N(1 + i div 7, i < 7), N(1 + i mod 4, i mod 11 = 0)]));
@@ -207,8 +211,110 @@ begin
     for k := 1 to i mod 3 do Db.Exec(Format('insert into pays values (%d, %d, %d.50)', [i * 10 + k, i, k * 3 + i mod 4]));
     if i mod 2 = 0 then Db.Exec(Format('insert into order_tags values (%d, %d)', [i, 1 + i mod 3]));
   end;
+  k := 0;
+  for i := 1 to Orders do
+    if i mod 4 >= 2 then
+    begin
+      Inc(k);
+      Db.Exec(Format('insert into checks values (%d, %d, 2, %d)', [k, i, i mod 5]));
+      if i mod 3 = 0 then
+      begin
+        Inc(k);
+        Db.Exec(Format('insert into checks values (%d, %d, 2, %d)', [k, i, 9]));
+      end;
+    end;
+  Db.Exec(Format('insert into checks values (%d, 1, null, 1)', [k + 1]));
+  Db.Exec(Format('insert into checks values (%d, null, 1, 1)', [k + 2]));
+  for i := 1 to 40 do Db.Exec(Format('insert into parcels values (%d, %d, %d)', [i, i, 1 + Ord(i > 30) * 8]));
   Db.Commit;
   if pg then Db.Exec('analyze');
+end;
+
+{ a link of two columns: both are matched together, everywhere }
+procedure Compound(src: TSqlSource; const name: string);
+var
+  two, l: TLink;
+  links: TLinks;
+  view: TView;
+  got, truth, shown: TStringList;
+  grades, count_, buyerOfLine: TColRef;
+  i, wrong, found_, tried: Integer;
+  key, rowName: string;
+  pending: Boolean;
+  until_: QWord;
+  values: TDbValueList;
+begin
+  two := LinkFrom(src, 'checks', 'order_id');
+  Check((ColList(two.FromCols) = 'order_id,line') and (ColList(two.ToCols) = 'order_id,line') and two.ToUnique and not two.FromUnique,
+    name + ': a foreign key of two columns is one link: ' + LinkKey(two));
+
+  { from the two-column side: the line's quantity, and from there the order's buyer }
+  view := DefaultView(src, 'checks');
+  buyerOfLine := PathRef(AddStep(AddStep(AddStep(nil, two, True), LinkFrom(src, 'lines', 'order_id'), True), LinkFrom(src, 'orders', 'buyer'), True), 'name');
+  Insert(PathRef(AddStep(nil, two, True), 'qty'), view.Columns, Length(view.Columns));
+  Insert(buyerOfLine, view.Columns, Length(view.Columns));
+  got := Walk(src, view, ['id'], [view.Columns[High(view.Columns) - 1], buyerOfLine]);
+  truth := Ask('select c.id, l.qty, p.name from checks c left join lines l on l.order_id = c.order_id and l.line = c.line ' +
+    'left join orders o on o.id = l.order_id left join people p on p.id = o.buyer order by c.id');
+  Check(got.Text = truth.Text, name + ': one relative by two columns, and on from it; none where a half is NULL');
+  shown := Ask(src.SqlText(view));
+  Check(shown.Count = got.Count, name + ': and the statement shown gives those rows');
+  got.Free;
+  truth.Free;
+  shown.Free;
+
+  { from the key's side: how many, and their total; checks has no index on the pair }
+  view := DefaultView(src, 'lines');
+  count_ := PathRef(AddStep(nil, two, False), '', suCount);
+  grades := PathRef(AddStep(nil, two, False), 'grade', suSum);
+  Insert(count_, view.Columns, Length(view.Columns));
+  Insert(grades, view.Columns, Length(view.Columns));
+  got := Walk(src, view, ['order_id', 'line'], [count_, grades]);
+  truth := Ask('select l.order_id || ''/'' || l.line, (select count(*) from checks c where c.order_id = l.order_id and c.line = l.line), ' +
+    '(select sum(grade) from checks c where c.order_id = l.order_id and c.line = l.line) from lines l order by l.order_id, l.line');
+  Check(got.Text = truth.Text, name + ': how many and their total, matched on both columns');
+  got.Free;
+  truth.Free;
+
+  { going there from one line }
+  view := DefaultView(src, 'checks');
+  view.FromTable := 'lines';
+  view.FromKey := '6' + #31 + '2';
+  view.FromPath := AddStep(nil, two, False);
+  got := Walk(src, view, ['order_id', 'line'], []);
+  Check((got.Count = 2) and (got[0] = '6/2') and (Ask(src.SqlText(view)).Count = 2), name + ': the rows behind one line');
+  got.Free;
+
+  { looking up one record by both values, and not by half }
+  values := [uDataSource.DbValue('6'), uDataSource.DbValue('2')];
+  until_ := GetTickCount64 + 10000;
+  repeat
+    src.Pump;
+    pending := False;
+    if src.LookUp(two, values, key, rowName, pending) then break;
+    Sleep(1);
+  until not pending and (GetTickCount64 > until_);
+  Check(key = '6' + #31 + '2', name + ': the record is found by both');
+  values[1] := uDataSource.DbNull;
+  Check(not src.LookUp(two, values, key, rowName, pending) and not pending, name + ': and nothing for a NULL half');
+
+  { suggested by the names of the whole key, and checked on both columns together }
+  links := SuggestLinks(src);
+  l := Default(TLink);
+  for i := 0 to High(links) do
+    if (links[i].FromTable = 'parcels') and (links[i].ToTable = 'lines') then l := links[i];
+  Check(ColList(l.FromCols) = 'order_id,line', name + ': two columns named as another table''s key are suggested');
+  if l.FromTable = '' then exit;
+  wrong := 0;
+  repeat
+    src.CheckLink(l, 1000, found_, tried);
+    src.Pump;
+    Sleep(1);
+    Inc(wrong);
+  until (tried >= 0) or (wrong > 10000);
+  truth := Ask('select count(*) from parcels p where exists (select 1 from lines l where l.order_id = p.order_id and l.line = p.line)');
+  Check((tried = 40) and (found_ = StrToInt(truth[0])) and (found_ < 40), Format('%s: checked on the pair: %d of %d, truly %s', [name, found_, tried, truth[0]]));
+  truth.Free;
 end;
 
 procedure Run(const conn: TDbConn; const password, name: string);
@@ -235,7 +341,7 @@ begin
   Make(conn.Kind = skPostgres);
   src := TSqlSource.Create(name, conn, password);
   Settle(src);
-  Check(src.Ready and (Length(src.Links) = 8), Format('%s: the eight foreign keys are links (%d)', [name, Length(src.Links)]));
+  Check(src.Ready and (Length(src.Links) = 9), Format('%s: the nine foreign keys are links (%d)', [name, Length(src.Links)]));
   truth := nil;
 
   { 1: whatever is added, the same lines }
@@ -345,6 +451,8 @@ begin
   Load_('select count(*) from orders where buyer is null');
   Check(got.Count = StrToInt(truth[0]), name + ': "has no buyer" by the related name');
   got.Free;
+
+  Compound(src, name);
 
   { going there: only the rows reached from one record }
   v := DefaultView(src, 'lines');

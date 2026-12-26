@@ -4,7 +4,7 @@
 
 * **M0, M2 and M3 are done. M1 is built** but round 1 with people ([ROUND1.md](ROUND1.md)) has not been held.
 * **M3:** PostgreSQL databases and SQLite files are browsed, read-only.
-* **M4 is mostly built** on real databases: columns, counts and totals from related tables; going there and back; suggested links checked against the data; linking by hand; the page of all links; "only rows with / without"; named views; the SQL of it all.
+* **M4 is mostly built** on real databases: columns, counts and totals from related tables; going there and back; suggested links checked against the data; linking by hand; links of several columns; the page of all links; "only rows with / without"; named views; the SQL of it all.
 * `make test` runs everything on throwaway servers. `tests/related_test.pas` holds most of M4's conditions from [PLAN.md](PLAN.md): the same lines whatever is added, totals equal to those counted apart, paging by related columns, the shown SQL, the sample shop with its foreign keys taken away.
 * The database library is the submodule `mkdb`. To work on it in `../mkdb`, use `MKDB=../mkdb`; `gui/mkdata.lpi` (opening in the Lazarus IDE) points at the submodule. After pushing mkdb, move the submodule and commit it here.
 * mkdata is local only.
@@ -14,9 +14,8 @@
 
 Left of M4:
 
-* Links of several columns (declared ones too: they are only sentences in the definition).
 * Go-between tables shown as one step ("Products (through lines)").
-* The sample shop's awkward cases are only partly in the tests: a link to a target that is not unique is refused, compound keys are not handled.
+* The sample shop's awkward cases are only partly in the tests: a link to a target that is not unique is refused.
 * The owner looks through the suggestions on their own databases without declared keys; the rules for names are then adjusted.
 * A1 to A13 and V1 to V8 as one run on PostgreSQL (the tasks are checked on the sample shop, the features on PostgreSQL), and round 2 with people.
 

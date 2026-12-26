@@ -81,7 +81,7 @@ type
     procedure Forget; override;
     function Notice: string; override;
     function Deferred: Boolean; override;
-    function LookUp(const link: TLink; const value: uDataSource.TDbValue; out key, name: string; out pending: Boolean): Boolean; override;
+    function LookUp(const link: TLink; const values: array of uDataSource.TDbValue; out key, name: string; out pending: Boolean): Boolean; override;
   end;
 
 implementation
@@ -405,7 +405,8 @@ const
   Head = 'FOREIGN KEY (';
   Mid = ') REFERENCES ';
 var
-  i, j, c, at: Integer;
+  i, j, c, k, at: Integer;
+  fit: Boolean;
   from, to_, x: TSqlTable;
   text, target: string;
   cols, refs: TStringArray;
@@ -424,6 +425,16 @@ var
   function Unique(t: TSqlTable; k: Integer): Boolean;
   begin
     Result := t.Info.Columns[k].Unique or (Length(t.Info.Key) = 1) and (t.Info.Key[0] = k);
+  end;
+
+  { are these columns the whole primary key? }
+  function IsKey(t: TSqlTable; const names: TStringArray): Boolean;
+  var
+    k: Integer;
+  begin
+    Result := Length(t.Info.Key) = Length(names);
+    for k := 0 to High(t.Info.Key) do
+      Result := Result and InCols(names, t.Info.Columns[t.Info.Key[k]].Name);
   end;
 
 begin
@@ -469,16 +480,27 @@ begin
       end;
       if (to_ <> nil) and (Length(refs) = 0) and (Length(to_.Info.Key) = 1) then
         refs := [to_.Info.Columns[to_.Info.Key[0]].Name];
-      if (to_ <> nil) and (Length(cols) = 1) and (Length(refs) = 1) and (Column(from, cols[0]) >= 0) and (Column(to_, refs[0]) >= 0)
-        and Unique(to_, Column(to_, refs[0])) then
+      { the columns as the catalogue names them; a link of several needs no look at what is unique, the database has }
+      fit := (to_ <> nil) and (Length(cols) > 0) and (Length(cols) = Length(refs));
+      if fit then
+        for k := 0 to High(cols) do
+        begin
+          c := Column(from, cols[k]);
+          fit := fit and (c >= 0) and (Column(to_, refs[k]) >= 0);
+          if not fit then break;
+          cols[k] := from.Info.Columns[c].Name;
+          refs[k] := to_.Info.Columns[Column(to_, refs[k])].Name;
+        end;
+      if fit and (Length(cols) = 1) then fit := Unique(to_, Column(to_, refs[0]));
+      if fit then
       begin
-        c := Column(from, cols[0]);
         l.FromTable := from.Info.Name;
-        l.FromCol := from.Info.Columns[c].Name;
+        l.FromCols := cols;
         l.ToTable := to_.Info.Name;
-        l.ToCol := to_.Info.Columns[Column(to_, refs[0])].Name;
+        l.ToCols := refs;
         l.ToUnique := True;
-        l.FromUnique := Unique(from, c);
+        if Length(cols) = 1 then l.FromUnique := Unique(from, Column(from, cols[0]))
+        else l.FromUnique := IsKey(from, cols);
         l.Origin := loDeclared;
         Insert(l, FLinks, Length(FLinks));
       end
@@ -527,7 +549,7 @@ var
   end;
 
   { where a step leads: the table there, its column and the column here that match }
-  function Step(const s: TLinkStep; out there: TSqlTable; out thereCol, hereCol: string): Boolean;
+  function Step(const s: TLinkStep; out there: TSqlTable; out thereCols, hereCols: TStringArray): Boolean;
   var
     l: TLink;
   begin
@@ -536,14 +558,28 @@ var
     if s.Forward then
     begin
       there := Tbl(l.ToTable);
-      thereCol := l.ToCol;
-      hereCol := l.FromCol;
+      thereCols := l.ToCols;
+      hereCols := l.FromCols;
     end
     else
     begin
       there := Tbl(l.FromTable);
-      thereCol := l.FromCol;
-      hereCol := l.ToCol;
+      thereCols := l.FromCols;
+      hereCols := l.ToCols;
+    end;
+  end;
+
+  { each column there equal to its partner here }
+  function Equal(const a: string; there: TSqlTable; const thereCols: TStringArray; const b: string; here: TSqlTable;
+    const hereCols: TStringArray): string;
+  var
+    k: Integer;
+  begin
+    Result := '';
+    for k := 0 to High(thereCols) do
+    begin
+      if k > 0 then Result := Result + ' and ';
+      Result := Result + Named(a, there.Browse, thereCols[k]) + ' = ' + Named(b, here.Browse, hereCols[k]);
     end;
   end;
 
@@ -565,7 +601,8 @@ var
   var
     i, k, c: Integer;
     here, there: TSqlTable;
-    alias, key, thereCol, hereCol, from, on_, a, what, group, match: string;
+    alias, key, from, on_, a, what, group, groupBy, match: string;
+    thereCols, hereCols: TStringArray;
     byKey: Boolean;
   begin
     Result := '';
@@ -577,15 +614,15 @@ var
     i := 0;
     while (i <= High(r.Path)) and StepIsOne(Self, r.Path[i]) do
     begin
-      if not Step(r.Path[i], there, thereCol, hereCol) then exit;
+      if not Step(r.Path[i], there, thereCols, hereCols) then exit;
       key := key + r.Path[i].Link + IntToStr(Ord(r.Path[i].Forward)) + #1;
       k := aliases.IndexOfName(key);
       if k >= 0 then alias := aliases.ValueFromIndex[k]
       else
       begin
         a := 'j' + IntToStr(aliases.Count + 1);
-        joins := joins + #10' left join ' + there.Browse.Table + ' ' + a + ' on ' + Named(a, there.Browse, thereCol) + ' = ' +
-          Named(alias, here.Browse, hereCol);
+        joins := joins + #10' left join ' + there.Browse.Table + ' ' + a + ' on ' +
+          Equal(a, there, thereCols, alias, here, hereCols);
         aliases.Add(key + '=' + a);
         alias := a;
       end;
@@ -605,23 +642,34 @@ var
     from := '';
     on_ := '';
     group := '';
+    groupBy := '';
     match := '';
-    byKey := True;
+    byKey := False;
     while i <= High(r.Path) do
     begin
-      if not Step(r.Path[i], there, thereCol, hereCol) then exit('');
+      if not Step(r.Path[i], there, thereCols, hereCols) then exit('');
       Inc(subs);
       a := 's' + IntToStr(subs);
       if from = '' then
       begin
         from := there.Browse.Table + ' ' + a;
-        group := Named(a, there.Browse, thereCol);
-        match := Named(alias, here.Browse, hereCol);
-        on_ := group + ' = ' + match;
-        byKey := Indexed(there, thereCol);
+        on_ := Equal(a, there, thereCols, alias, here, hereCols);
+        { for the other way of writing it: grouped by the columns there, joined on those here }
+        for k := 0 to High(thereCols) do
+        begin
+          if k > 0 then
+          begin
+            group := group + ', ';
+            groupBy := groupBy + ', ';
+            match := match + ' and ';
+          end;
+          group := group + Named(a, there.Browse, thereCols[k]) + ' as k' + IntToStr(k + 1);
+          groupBy := groupBy + Named(a, there.Browse, thereCols[k]);
+          match := match + #1 + '.k' + IntToStr(k + 1) + ' = ' + Named(alias, here.Browse, hereCols[k]);
+          byKey := byKey or Indexed(there, thereCols[k]);
+        end;
       end
-      else from := from + ' join ' + there.Browse.Table + ' ' + a + ' on ' + Named(a, there.Browse, thereCol) + ' = ' +
-        Named(alias, here.Browse, hereCol);
+      else from := from + ' join ' + there.Browse.Table + ' ' + a + ' on ' + Equal(a, there, thereCols, alias, here, hereCols);
       here := there;
       alias := a;
       Inc(i);
@@ -647,8 +695,8 @@ var
     if byKey then exit('(select ' + what + ' from ' + from + ' where ' + on_ + ')');
     Inc(subs);
     a := 'g' + IntToStr(subs);
-    joins := joins + #10' left join (select ' + group + ' as k, ' + what + ' as n from ' + from + ' group by ' + group + ') ' + a +
-      ' on ' + a + '.k = ' + match;
+    joins := joins + #10' left join (select ' + group + ', ' + what + ' as n from ' + from + ' group by ' + groupBy + ') ' + a +
+      ' on ' + StringReplace(match, #1, a, [rfReplaceAll]);
     if r.Summary = suCount then Result := 'coalesce(' + a + '.n, 0)' else Result := a + '.n';
   end;
 
@@ -658,8 +706,8 @@ var
     i, k, c: Integer;
     here, there: TSqlTable;
     s: TLinkStep;
-    alias, a, from, on_, thereCol, hereCol, one: string;
-    values: TStringArray;
+    alias, a, from, on_, one: string;
+    values, thereCols, hereCols: TStringArray;
   begin
     Result := '1 = 0';
     here := t;
@@ -670,9 +718,9 @@ var
     begin
       s := view.FromPath[i];
       s.Forward := not s.Forward;
-      if not Step(s, there, thereCol, hereCol) then exit;
+      if not Step(s, there, thereCols, hereCols) then exit;
       a := 'f' + IntToStr(i + 1);
-      one := Named(a, there.Browse, thereCol) + ' = ' + Named(alias, here.Browse, hereCol);
+      one := Equal(a, there, thereCols, alias, here, hereCols);
       if from = '' then
       begin
         from := there.Browse.Table + ' ' + a;
@@ -801,7 +849,7 @@ begin
   Result := True;
 end;
 
-function TSqlSource.LookUp(const link: TLink; const value: uDataSource.TDbValue; out key, name: string; out pending: Boolean): Boolean;
+function TSqlSource.LookUp(const link: TLink; const values: array of uDataSource.TDbValue; out key, name: string; out pending: Boolean): Boolean;
 var
   t: TSqlTable;
   e: TAskEntry;
@@ -810,20 +858,27 @@ var
   f: TFilterItem;
   c, i: Integer;
   w: string;
+  inKey: Boolean;
 begin
   key := '';
   name := '';
   pending := False;
   Result := False;
-  if value.State <> uDataSource.dsFull then exit;
+  if Length(values) <> Length(link.ToCols) then exit;
+  for i := 0 to High(values) do
+    if values[i].State <> uDataSource.dsFull then exit;
   t := Tbl(link.ToTable);
   view := Default(TView);
   view.Table := link.ToTable;
-  f := Default(TFilterItem);
-  f.Ref := ColRef(link.ToCol);
-  f.Op := foIs;
-  f.Values := [value];
-  view.Filter := [f];
+  SetLength(view.Filter, Length(values));
+  for i := 0 to High(values) do
+  begin
+    f := Default(TFilterItem);
+    f.Ref := ColRef(link.ToCols[i]);
+    f.Op := foIs;
+    f.Values := [values[i]];
+    view.Filter[i] := f;
+  end;
   binder := TBinder.Create;
   try
     binder.Dialect := FDialect;
@@ -839,9 +894,15 @@ begin
     if key <> '' then key := key + #31;
     key := key + e.Rows[0][c].Text;
   end;
-  if Length(t.Info.Key) > 0 then name := e.Rows[0][t.Info.Key[0]].Text;
+  inKey := False;
+  for c := 0 to High(t.Info.Key) do
+  begin
+    if c > 0 then name := name + '/';
+    name := name + e.Rows[0][t.Info.Key[c]].Text;
+    inKey := inKey or (t.Info.Key[c] = t.Info.NameColumn);
+  end;
   i := t.Info.NameColumn;
-  if (i >= 0) and ((Length(t.Info.Key) = 0) or (i <> t.Info.Key[0])) and (e.Rows[0][i].State <> uDbTypes.dsNull) then
+  if (i >= 0) and not inKey and (e.Rows[0][i].State <> uDbTypes.dsNull) then
     name := Trim(name + ' ' + e.Rows[0][i].Text);
 end;
 
@@ -1135,7 +1196,7 @@ end;
 procedure TSqlSource.CheckLink(const link: TLink; limit: Integer; out found, tried: Integer);
 var
   from, to_: TSqlTable;
-  a, b, sql, key: string;
+  a, v, on_, notNull, sql, key: string;
   i: Integer;
   e: TAskEntry;
   job: TCheckJob;
@@ -1145,10 +1206,24 @@ begin
   if (FTables.IndexOf(link.FromTable) < 0) or (FTables.IndexOf(link.ToTable) < 0) then exit;
   from := Tbl(link.FromTable);
   to_ := Tbl(link.ToTable);
-  a := SqlName(FDialect, link.FromCol);
-  b := SqlName(FDialect, link.ToCol);
-  sql := 'select count(*), sum(case when exists (select 1 from ' + to_.Browse.Table + ' y where y.' + b + ' = x.v) then 1 else 0 end) ' +
-    'from (select distinct ' + a + ' as v from ' + from.Browse.Table + ' where ' + a + ' is not null limit ' + IntToStr(limit) + ') x';
+  a := '';
+  on_ := '';
+  notNull := '';
+  for i := 0 to High(link.FromCols) do
+  begin
+    v := SqlName(FDialect, link.FromCols[i]);
+    if i > 0 then
+    begin
+      a := a + ', ';
+      on_ := on_ + ' and ';
+      notNull := notNull + ' and ';
+    end;
+    a := a + v + ' as v' + IntToStr(i + 1);
+    notNull := notNull + v + ' is not null';
+    on_ := on_ + 'y.' + SqlName(FDialect, link.ToCols[i]) + ' = x.v' + IntToStr(i + 1);
+  end;
+  sql := 'select count(*), sum(case when exists (select 1 from ' + to_.Browse.Table + ' y where ' + on_ + ') then 1 else 0 end) ' +
+    'from (select distinct ' + a + ' from ' + from.Browse.Table + ' where ' + notNull + ' limit ' + IntToStr(limit) + ') x';
   key := sql;
   i := FAsked.IndexOf(key);
   if i < 0 then
