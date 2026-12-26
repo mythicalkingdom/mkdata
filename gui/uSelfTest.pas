@@ -207,6 +207,27 @@ end;
 
 procedure WholeAndWorded(const what: string); forward;
 
+function Keys3: string;
+var
+  i: Integer;
+begin
+  Result := '';
+  for i := 0 to High(M.State.View.Order) do Result := Result + ' ' + ColTitle(M.State.Source, M.State.View.Order[i].Ref);
+  Result := Trim(Result);
+end;
+
+procedure Drag(const what, onto: string; after: Boolean);
+var
+  i, k: Integer;
+begin
+  i := M.LinesPage.Find(what);
+  k := M.LinesPage.Find(onto);
+  Check('there is "' + what + '" to drag onto "' + onto + '"', (i >= 0) and (k >= 0));
+  if (i < 0) or (k < 0) then exit;
+  M.LinesPage.DragItem(i, k, after);
+  Application.ProcessMessages;
+end;
+
 procedure Tasks;
 var
   c, r, i, n: Integer;
@@ -288,11 +309,25 @@ begin
   ClickCell(0, Column('paid'));
   Check('a third time takes out that one only', (Length(M.State.View.Order) = 1) and Has(M.LinesPage, 'ordered, oldest first'));
   ClickCell(0, Column('total'));
-  WholeAndWorded('two sorts');
+  { the order of precedence is changed by dragging on the Sort line }
+  ClickCell(0, Column('paid'));
+  Check('three to start with', Keys3 = 'ordered total paid');
+  Drag('then paid, smallest first', 'ordered, oldest first', False);
+  Check('dragged to the front', (Keys3 = 'paid ordered total') and Has(M.LinesPage, 'paid, smallest first then ordered, oldest first'));
+  Drag('paid, smallest first', 'then total, smallest first', True);
+  Check('dragged to the end', Keys3 = 'ordered total paid');
+  Drag('ordered, oldest first', 'then total, smallest first', True);
+  Check('dragged one place on', Keys3 = 'total ordered paid');
+  Drag('then ordered, oldest first', 'then ordered, oldest first', True);
+  Check('let go where it was: nothing moves, nothing turns', (Keys3 = 'total ordered paid') and not M.State.View.Order[1].Desc);
+  Click(M.ToolsPage, '‹ Back');
+  Check('Back undoes a drag', Keys3 = 'ordered total paid');
+  WholeAndWorded('three sorts');
+  Snap('dragged');
   Click(M.LinesPage, 'Clear sort');
   Check('Clear sort takes all away', (Length(M.State.View.Order) = 0) and Has(M.LinesPage, 'the order of the key'));
   Click(M.ToolsPage, '‹ Back');
-  Check('and Back brings them again', Length(M.State.View.Order) = 2);
+  Check('and Back brings them again', Length(M.State.View.Order) = 3);
   Click(M.LinesPage, 'Clear sort');
   Click(M.LinesPage, 'Filter (WHERE)');
   Check('so does the name of the Filter line', Has(M.PanePage, 'Filter by which column?'));

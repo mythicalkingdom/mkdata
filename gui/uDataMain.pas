@@ -816,6 +816,7 @@ begin
       end;
     cmSortWay: FState.AddSort(Item.Ref, Item.N = 1);
     cmClearSort: FState.ClearSort;
+    cmMoveSort: FState.MoveSort(Item.N, Item.DropAt);
     cmSortUp, cmSortDown:
       begin
         FState.AddSort(Item.Ref, Cmd = cmSortDown);

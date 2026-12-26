@@ -230,6 +230,7 @@ To be tried when the milestone needs it:
 
 * The owner found that clicking a title threw away a sort of several columns. Now a title, the ▾ menu and "+ Sort" all add to the sort; "Clear sort" (shown for two or more) or each × takes away. To sort by another column instead, clear first.
 * Not Ctrl+click or Shift+click for adding: nothing on the screen would show it.
+* The order of precedence is changed by dragging the sorts on the Sort line, shown by a grip of dots when there are two or more. No keyboard way yet.
 
 ## Database fixes in mksheet since mkdb began
 

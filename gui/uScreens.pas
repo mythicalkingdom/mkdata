@@ -61,6 +61,7 @@ const
   cmStop = 50;
   cmRetry = 51;
   cmClearSort = 52;
+  cmMoveSort = 53;          { a drag: N from, DropAt to }
 
   NotYet = 'comes with a later version';
 
@@ -444,10 +445,12 @@ begin
     else
       for i := 0 to High(st.View.Order) do
       begin
-        if p.X + p.WidthOf(ikChip, SortWords(st, i)) > p.Width then p.NewLine(26);
+        if p.X + p.WidthOf(ikChip, SortWords(st, i)) + p.GripWidth > p.Width then p.NewLine(26);
         k := p.Add(ikChip, SortWords(st, i), cmRemoveSort);
         p.Arg(k, i);
         p.Words(k, cmFlipSort);
+        { with one column there is nothing to put in another order }
+        if Length(st.View.Order) > 1 then p.Draggable(k, cmMoveSort);
         p.Gap(6);
       end;
     if p.X + p.WidthOf(ikButton, '+ Sort') > p.Width then p.NewLine(26);

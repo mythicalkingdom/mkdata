@@ -73,6 +73,7 @@ type
     procedure RemoveSort(i: Integer);
     procedure AddSort(const ref: TColRef; desc: Boolean);    { after the others; a column already there is turned }
     procedure FlipSort(i: Integer);
+    procedure MoveSort(from, to_: Integer);                  { to another place in the order of precedence }
     procedure RemoveFilter(i: Integer);
     function FilterOn(const ref: TColRef): Integer;
     { one filter for each column; values empty (where values are needed) takes it away }
@@ -430,6 +431,35 @@ procedure TAppState.FlipSort(i: Integer);
 begin
   Push;
   View.Order[i].Desc := not View.Order[i].Desc;
+  Refresh_;
+end;
+
+procedure TAppState.MoveSort(from, to_: Integer);
+var
+  keys: array of record Ref: TColRef; Desc: Boolean; end;
+  i, k: Integer;
+begin
+  if (from = to_) or (from < 0) or (from > High(View.Order)) or (to_ < 0) or (to_ > High(View.Order)) then exit;
+  Push;
+  SetLength(keys, Length(View.Order));
+  for i := 0 to High(keys) do
+  begin
+    { the place in the old order of what goes to place i }
+    if i = to_ then k := from
+    else
+    begin
+      k := i;
+      if i > to_ then Dec(k);
+      if k >= from then Inc(k);
+    end;
+    keys[i].Ref := View.Order[k].Ref;
+    keys[i].Desc := View.Order[k].Desc;
+  end;
+  for i := 0 to High(keys) do
+  begin
+    View.Order[i].Ref := keys[i].Ref;
+    View.Order[i].Desc := keys[i].Desc;
+  end;
   Refresh_;
 end;
 

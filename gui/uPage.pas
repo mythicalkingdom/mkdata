@@ -23,6 +23,8 @@ type
     Ref: TColRef;
     WhyNot: string;             { not possible now: grey, and a click says why }
     Style: TItemStyle;
+    DragCmd: Integer;           { it can be dragged among its like (N is its place); what a drop asks for; 0 not }
+    DropAt: Integer;            { in what a drop asks for: the new place }
   end;
 
   TPage = class;
@@ -37,7 +39,15 @@ type
     function ItemAt(X, Y: Integer): Integer;
     function FontSize(const style: TItemStyle): Integer;
     function GetItem(i: Integer): TPageItem;
+  private
+    FPress, FSlot: Integer;             { the draggable item held down (-1 none); where it would land }
+    FPressText: string;
+    FPressAt: TPoint;
+    FDragging: Boolean;
+    function SlotAt(X, Y: Integer): Integer;
+    function Held: Boolean;
   protected
+    procedure MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer); override;
     procedure MouseMove(Shift: TShiftState; X, Y: Integer); override;
     procedure MouseUp(Button: TMouseButton; Shift: TShiftState; X, Y: Integer); override;
     procedure MouseLeave; override;
@@ -57,6 +67,11 @@ type
     procedure Words(i, cmd2: Integer);
     procedure ClickWords(i: Integer);             { left of the × of a removable item }
     procedure Refuse(i: Integer; const why: string);
+    { call straight after Add: the item gets a grip and can be dragged among the others that have one }
+    procedure Draggable(i, cmd: Integer);
+    function GripWidth: Integer;
+    { through the mouse: from its middle to the middle of item onto, left or right of that middle }
+    procedure DragItem(i, onto: Integer; after: Boolean);
     procedure NewLine(h: Integer = 24);          { 96 dpi pixels }
     procedure Gap(w: Integer = 8);
     procedure Done;                              { draw what was added }
@@ -82,6 +97,7 @@ constructor TPage.Create(AOwner: TComponent);
 begin
   inherited Create(AOwner);
   FHover := -1;
+  FPress := -1;
   OnRedraw := @DoRedraw;
 end;
 
@@ -175,6 +191,70 @@ begin
   FItems[i].WhyNot := why;
 end;
 
+function TPage.GripWidth: Integer;
+begin
+  Result := S_(10);
+end;
+
+procedure TPage.Draggable(i, cmd: Integer);
+begin
+  FItems[i].DragCmd := cmd;
+  Inc(FItems[i].R.Right, GripWidth);
+  Inc(X, GripWidth);
+end;
+
+{ the page may have been built anew while the button was down }
+function TPage.Held: Boolean;
+begin
+  Result := (FPress >= 0) and (FPress < FCount) and (FItems[FPress].DragCmd <> 0) and (FItems[FPress].Text = FPressText);
+end;
+
+{ how many of the draggable ones come before the pointer, reading line by line }
+function TPage.SlotAt(X, Y: Integer): Integer;
+var
+  i: Integer;
+  r: TRect;
+begin
+  Result := 0;
+  for i := 0 to FCount - 1 do
+    if FItems[i].DragCmd <> 0 then
+    begin
+      r := FItems[i].R;
+      OffsetRect(r, 0, -FScroll);
+      if (Y >= r.Bottom) or ((Y >= r.Top) and (X > (r.Left + r.Right) div 2)) then Inc(Result);
+    end;
+end;
+
+procedure TPage.MouseDown(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+var
+  i: Integer;
+begin
+  inherited MouseDown(Button, Shift, X, Y);
+  FPress := -1;
+  FDragging := False;
+  if Button <> mbLeft then exit;
+  i := ItemAt(X, Y);
+  if (i < 0) or (FItems[i].DragCmd = 0) then exit;
+  FPress := i;
+  FPressText := FItems[i].Text;
+  FPressAt := Point(X, Y);
+end;
+
+procedure TPage.DragItem(i, onto: Integer; after: Boolean);
+var
+  from, to_: TPoint;
+  r: TRect;
+begin
+  r := FItems[i].R;
+  from := Point((r.Left + r.Right) div 2, (r.Top + r.Bottom) div 2 - FScroll);
+  r := FItems[onto].R;
+  to_ := Point((r.Left + r.Right) div 2 - S_(6), (r.Top + r.Bottom) div 2 - FScroll);
+  if after then Inc(to_.X, S_(12));
+  MouseDown(mbLeft, [ssLeft], from.X, from.Y);
+  MouseMove([ssLeft], to_.X, to_.Y);
+  MouseUp(mbLeft, [], to_.X, to_.Y);
+end;
+
 procedure TPage.NewLine(h: Integer);
 begin
   X := Left_;
@@ -214,6 +294,7 @@ begin
       else if i = FHover then col := Theme.Hover
       else if OnPanel then col := Theme.Bg
       else col := Theme.Panel;
+      if FDragging and (i = FPress) then col := Theme.AccentSoft;
       B.FillRoundRectAntialias(r.Left, r.Top, r.Right, r.Bottom, S_(10), S_(10), Pix(col));
     end
     else if (i = FHover) and (it.Cmd <> 0) then B.FillRoundRectAntialias(r.Left, r.Top, r.Right, r.Bottom, S_(6), S_(6), Pix(Theme.Hover));
@@ -228,6 +309,15 @@ begin
     cx := r.Left;
     if (it.Kind in [ikButton, ikRow]) or (isBox in it.Style) then Inc(cx, S_(10));
     if it.Kind = ikChip then Inc(cx, S_(9));
+    if it.DragCmd <> 0 then
+    begin
+      for cy := -1 to 1 do
+      begin
+        B.FillEllipseAntialias(cx + S_(1), r.Top + r.Height / 2 + cy * S_(4), S_(1), S_(1), Pix(Theme.Muted));
+        B.FillEllipseAntialias(cx + S_(5), r.Top + r.Height / 2 + cy * S_(4), S_(1), S_(1), Pix(Theme.Muted));
+      end;
+      Inc(cx, GripWidth);
+    end;
     if it.Kind = ikCheck then
     begin
       cy := r.Top + (r.Height - S_(14)) div 2;
@@ -242,6 +332,29 @@ begin
     end;
     B.TextOut(cx, ty, it.Text, Pix(col));
     if it.Kind = ikChip then B.TextOut(r.Right - S_(17), ty, '×', Pix(Theme.Muted));
+  end;
+  { where the dragged one would land: a bar before the one there, or after the last }
+  if FDragging and Held then
+  begin
+    cx := 0;
+    for i := 0 to FCount - 1 do
+      if FItems[i].DragCmd <> 0 then
+      begin
+        r := FItems[i].R;
+        OffsetRect(r, 0, -FScroll);
+        if cx = FSlot then
+        begin
+          B.FillRectAntialias(r.Left - S_(4), r.Top, r.Left - S_(1), r.Bottom, Pix(Theme.Accent));
+          break;
+        end;
+        Inc(cx);
+        if cx = FSlot then
+          if (i = FCount - 1) or (FItems[i + 1].DragCmd = 0) then
+          begin
+            B.FillRectAntialias(r.Right + S_(1), r.Top, r.Right + S_(4), r.Bottom, Pix(Theme.Accent));
+            break;
+          end;
+      end;
   end;
   if FContent > Height then
   begin
@@ -265,6 +378,17 @@ var
   i: Integer;
 begin
   inherited MouseMove(Shift, X, Y);
+  if (ssLeft in Shift) and Held then
+  begin
+    if not FDragging and (Abs(X - FPressAt.X) + Abs(Y - FPressAt.Y) > S_(5)) then FDragging := True;
+    if FDragging then
+    begin
+      Cursor := crDrag;
+      FSlot := SlotAt(X, Y);
+      DiscardBitmap;
+      exit;
+    end;
+  end;
   i := ItemAt(X, Y);
   if (i >= 0) and (FItems[i].Cmd = 0) and (FItems[i].WhyNot = '') then i := -1;
   if i >= 0 then Cursor := crHandPoint else Cursor := crDefault;
@@ -287,11 +411,32 @@ end;
 
 procedure TPage.MouseUp(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
 var
-  i: Integer;
+  i, slot: Integer;
   it: TPageItem;
+  was: Boolean;
 begin
   inherited MouseUp(Button, Shift, X, Y);
   if Button <> mbLeft then exit;
+  was := FDragging;
+  FDragging := False;
+  if was then
+  begin
+    DiscardBitmap;
+    { let go outside the page: nothing moves }
+    if Held and (X >= 0) and (Y >= 0) and (X < Width) and (Y < Height) then
+    begin
+      it := FItems[FPress];
+      slot := SlotAt(X, Y);
+      if slot > it.N then Dec(slot);
+      it.Cmd := it.DragCmd;
+      it.DropAt := slot;
+      FPress := -1;
+      if (slot <> it.N) and Assigned(FOnItem) then FOnItem(Self, it);
+    end;
+    FPress := -1;
+    exit;                                      { a drag is never a click }
+  end;
+  FPress := -1;
   i := ItemAt(X, Y);
   if (i < 0) or ((FItems[i].Cmd = 0) and (FItems[i].WhyNot = '')) then exit;
   it := FItems[i];               { a copy: the handler builds the page anew }
