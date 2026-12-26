@@ -244,6 +244,7 @@ begin
   Click(M.PanelPage, 'Use this link', 'SUGGESTED');
   Settle;
   Check(kind + ': taken into use', Has(M.PanelPage, 'your link: payments.order_id → orders.id'));
+  Check(kind + ': no word about missing keys where one is declared', not Has(M.PanelPage, 'declares no foreign keys'));
   Click(M.PanelPage, 'how many (COUNT)', '▾ payments');
   Settle;
   c := Column('payments: how many');
@@ -664,6 +665,28 @@ begin
   Settle;
   Check('a file that is not there is said so', (M.State.Source = nil) and Has(M.StartPage, 'There is no database file'));
   db.Free;
+  DeleteFile(fileName);
+
+  { a database that declares nothing says so, where the columns are chosen }
+  fileName := dir + 'bare.sqlite';
+  FileClose(FileCreate(fileName));
+  conn.Database := fileName;
+  db := TLiteSession.Create;
+  db.Connect(conn, '', False);
+  db.Exec('create table authors(id integer primary key, name text)');
+  db.Exec('create table books(id integer primary key, author_id integer)');
+  db.Exec('insert into authors values (1, ''A'')');
+  db.Exec('insert into books values (1, 1)');
+  db.Free;
+  Fresh;
+  M.OpenFile(fileName);
+  Settle;
+  Click(M.SidePage, 'books');
+  Settle;
+  Click(M.LinesPage, '+ Columns, related tables');
+  Settle;
+  Check('no declared keys: said, with what is done instead', Has(M.PanelPage, 'declares no foreign keys') and Has(M.PanelPage, 'SUGGESTED'));
+  Fresh;
   DeleteFile(fileName);
   RemoveDir(dir);
 

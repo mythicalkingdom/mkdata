@@ -425,6 +425,15 @@ begin
   if not any then Muted(p, 'No column with "' + find + '" within two steps.');
 end;
 
+function NoneDeclared(st: TAppState): Boolean;
+var
+  l: TLink;
+begin
+  for l in st.Source.Links do
+    if l.Origin = loDeclared then exit(False);
+  Result := True;
+end;
+
 procedure BuildPanel(p: TPage; st: TAppState; const find: string);
 var
   root: string;
@@ -446,6 +455,11 @@ begin
     Found(p, st, find);
     p.Done;
     exit;
+  end;
+  if st.Source.Related and NoneDeclared(st) then
+  begin
+    Muted(p, 'This database declares no foreign keys. mkdata suggests links from names and checks them against the data.');
+    p.NewLine(8);
   end;
   p.Add(ikText, TableLabel(st.Source, root), 0);
   p.Gap;
