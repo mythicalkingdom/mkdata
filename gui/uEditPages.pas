@@ -6,7 +6,7 @@ unit uEditPages;
 interface
 
 uses
-  Classes, SysUtils, Math, Types, uPage, uTheme, uDataSource, uViews, uState, uScreens, uEdit;
+  Classes, SysUtils, StrUtils, Math, Types, uPage, uTheme, uDataSource, uViews, uState, uScreens, uEdit;
 
 { field: where a one-line field is wanted; memo: where a taller one is; empty: none }
 procedure BuildEditPane(p: TPage; st: TAppState; out field, memo: TRect);
@@ -236,12 +236,56 @@ begin
   p.Add(ikButton, 'Back to editing', cmBackEdit);
 end;
 
+{ what becomes of the records that point at these, in a sentence }
+function Consequence(st: TAppState; const all: TReferrers; const r: TReferrer; n: Integer): string;
+var
+  other: TReferrer;
+  l: TLink;
+  links, i: Integer;
+  what, it: string;
+  one, deeper: Boolean;
+begin
+  links := 0;
+  for other in all do
+    if other.Table = r.Table then Inc(links);
+  what := TableLabel(st.Source, r.Table);
+  { two ways from one table: say which }
+  if links > 1 then what := what + ' (by ' + r.Columns + ')';
+  if r.Count < 0 then
+  begin
+    if r.Fate = rfDeleted then exit('Records of ' + what + ' that point here will be deleted too; they could not be counted.');
+    exit('Records of ' + what + ' may point here; they could not be counted.');
+  end;
+  one := r.Count = 1;
+  if one then i := 1 else i := 2;
+  if n = 1 then it := 'it' else it := 'them';
+  if one then Result := '1 record of ' + what else Result := FormatFloat('#,##0', r.Count) + ' records of ' + what;
+  case r.Fate of
+    rfDeleted:
+      begin
+        Result := Result + ' will be deleted too';
+        deeper := False;
+        for l in st.Source.Links do
+          if (l.ToTable = r.Table) and (l.Fate = rfDeleted) then deeper := True;
+        if deeper then Result := Result + ', and what depends on ' + IfThen(one, 'it', 'those');
+      end;
+    rfEmptied: Result := Result + ' will have ' + r.Columns + ' emptied';
+    rfRefused: Result := Result + IfThen(one, ' points', ' point') + ' here: the database will not delete ' + it + ' while ' +
+      IfThen(one, 'it does', 'they do');
+  else
+    Result := Result + IfThen(one, ' points', ' point') + ' here by ' + r.Columns + ' and will be left pointing at nothing';
+  end;
+  Result := Result + '.';
+end;
+
 procedure DeletePane(p: TPage; st: TAppState);
 var
-  i, n: Integer;
-  names, others: string;
-  l: TLink;
+  i, n, k: Integer;
+  names: string;
+  all: TReferrers;
+  r: TReferrer;
   table: string;
+  pending, any, gone: Boolean;
 begin
   n := Length(st.Doomed);
   if n = 0 then exit;
@@ -258,22 +302,42 @@ begin
   p.NewLine(28);
   p.Add(ikText, names, 0);
   p.NewLine(24);
-  others := '';
-  for l in st.Source.Links do
-    if (l.ToTable = table) and (l.Origin = loDeclared) and (l.FromTable <> table)
-      and (Pos(', ' + TableLabel(st.Source, l.FromTable) + ',', ', ' + others + ',') = 0) then
-    begin
-      if others <> '' then others := others + ', ';
-      others := others + TableLabel(st.Source, l.FromTable);
-    end;
-  if others <> '' then
+  all := st.Source.Referrers(st.Doomed, pending);
+  any := False;
+  gone := False;
+  if pending then
   begin
-    p.Add(ikText, 'Records of ' + others + ' can point here. If the database deletes them too, that cannot be undone.', 0, [isMuted]);
+    p.Add(ikText, 'Counting the records that point here…', 0, [isMuted]);
     p.NewLine(24);
+  end
+  else
+  begin
+    for r in all do
+    begin
+      if r.Count = 0 then continue;
+      any := True;
+      gone := gone or (r.Fate in [rfDeleted, rfEmptied]);
+      p.X := p.Left_;
+      p.Add(ikText, Consequence(st, all, r, n), 0, [isAccent]);
+      p.NewLine(22);
+    end;
+    if gone then
+    begin
+      p.X := p.Left_;
+      p.Add(ikText, 'That cannot be undone.', 0, [isAccent]);
+      p.NewLine(22);
+    end;
+    if not any and (Length(all) > 0) then
+    begin
+      p.Add(ikText, 'No other records point here.', 0, [isMuted]);
+      p.NewLine(24);
+    end;
   end;
   p.Gap(4);
   p.X := p.Left_;
-  if n = 1 then p.Add(ikButton, 'Delete it', cmDelYes) else p.Add(ikButton, 'Delete them', cmDelYes);
+  if n = 1 then k := p.Add(ikButton, 'Delete it', cmDelYes) else k := p.Add(ikButton, 'Delete them', cmDelYes);
+  { not before it is known what goes with it }
+  if pending then p.Refuse(k, 'Delete: still counting');
   p.Gap(16);
   p.Add(ikButton, 'Keep', cmPaneClose, [isOn]);
 end;

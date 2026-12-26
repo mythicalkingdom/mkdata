@@ -51,6 +51,7 @@ type
     procedure StartUndo(redo: Boolean); override;
     function CanUndo(redo: Boolean): Boolean; override;
     function TakeReport(out r: TWriteReport): Boolean; override;
+    function Referrers(const shots: TRecordShots; out pending: Boolean): TReferrers; override;
     procedure AllowChanges(yes: Boolean); override;
     { for the tests: someone else changes a value behind one's back }
     procedure Meddle(const table, key, column, text: string);
@@ -246,6 +247,7 @@ begin
             l.ToUnique := True;           { the sample's foreign keys point at primary keys }
             l.FromUnique := c.Unique;
             l.Origin := loDeclared;
+            if l.Origin = loDeclared then l.Fate := rfRefused;
             Insert(l, FLinks, Length(FLinks));
           end;
         end;
@@ -978,6 +980,49 @@ begin
     if (l.Origin <> loDeclared) or (l.ToTable <> t.Info.Name) then continue;
     v := t.Rows[row][ColumnIndex(t.Info.Name, l.ToCols[0])];
     if (v.State <> dsNull) and (IndexOf(l.FromTable, l.FromCols[0]).Find(v.Text) <> nil) then exit(l.FromTable);
+  end;
+end;
+
+function TMemSource.Referrers(const shots: TRecordShots; out pending: Boolean): TReferrers;
+var
+  l: TLink;
+  from: TMemTable;
+  r: TReferrer;
+  row, k, i, fc, tc: Integer;
+  points, doomed, same: Boolean;
+begin
+  Result := nil;
+  pending := False;
+  if Length(shots) = 0 then exit;
+  for l in FLinks do
+  begin
+    if l.ToTable <> shots[0].Table then continue;
+    from := Tbl(l.FromTable);
+    r.Table := l.FromTable;
+    r.Columns := string.Join(', ', l.FromCols);
+    r.Fate := l.Fate;
+    r.Count := 0;
+    for row := 0 to High(from.Rows) do
+    begin
+      points := False;
+      doomed := False;
+      for k := 0 to High(shots) do
+      begin
+        same := True;
+        for i := 0 to High(l.FromCols) do
+        begin
+          fc := ColumnIndex(l.FromTable, l.FromCols[i]);
+          tc := ColumnIndex(l.ToTable, l.ToCols[i]);
+          same := same and (from.Rows[row][fc].State <> dsNull) and (shots[k].Values[tc].State <> dsNull)
+            and (from.Rows[row][fc].Text = shots[k].Values[tc].Text);
+        end;
+        points := points or same;
+        { a record that goes anyway is not counted }
+        if (l.FromTable = l.ToTable) and (KeyOfRow(from, row) = shots[k].Key) then doomed := True;
+      end;
+      if points and not doomed then Inc(r.Count);
+    end;
+    Insert(r, Result, Length(Result));
   end;
 end;
 

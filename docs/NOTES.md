@@ -333,7 +333,8 @@ Decided:
 
 Short of DESIGN:
 
-* The delete question names the tables that can point at the records, not how many of their records would go.
+* The delete question counts, for each link to the table (declared or accepted), the records that point at those chosen, and says whether the database will delete them, empty the column, refuse,
+  or leave them pointing at nothing. Only the first level is counted; a cascade going further is said in words. Delete waits for the counts. Links from tables not in the catalogue are not seen.
 * No "no transactions" note for Aria and MyISAM; no `has_table_privilege` check (the server's refusal is shown); no warning beforehand that a record over 16 MB has no undo (it is said after).
 * Bytes (binary columns) cannot be changed. There is no new row at the end of the grid; a new record has its form.
 * The connection's colour strip is not built.

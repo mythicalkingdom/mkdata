@@ -120,6 +120,97 @@ begin
   else Other.Exec('update customers set ' + field + ' = ''' + value + ''' where id = ' + key);
 end;
 
+procedure CheckReferrers(shot: TRecordShot);
+var
+  all: TReferrers;
+  x: TReferrer;
+  pending: Boolean;
+  i, orders: Integer;
+begin
+  for i := 1 to 5000 do
+  begin
+    all := Source.Referrers([shot], pending);
+    if not pending then break;
+    Pump;
+  end;
+  orders := 0;
+  for x in all do
+    if x.Table = 'orders' then
+    begin
+      orders := x.Count;
+      Check(x.Fate = rfRefused, 'and that the database will refuse');
+    end;
+  Check(not pending and (orders > 0), 'the orders pointing at it are counted: ' + IntToStr(orders));
+end;
+
+{ cascading and emptying links, on the databases }
+procedure Fates(kind: TDbServerKind);
+var
+  tail: string;
+begin
+  tail := '';
+  if kind = skMysql then tail := ' engine=InnoDB';
+  Other.Exec('create table folder (id integer primary key, parent integer, foreign key (parent) references folder (id) on delete cascade)' + tail);
+  Other.Exec('create table paper (id integer primary key, folder_id integer, other_id integer, ' +
+    'foreign key (folder_id) references folder (id) on delete cascade, foreign key (other_id) references folder (id) on delete set null)' + tail);
+  Other.Exec('insert into folder values (1, null), (2, 1), (3, 1), (4, null)');
+  Other.Exec('insert into paper values (1, 1, null), (2, 1, 1), (3, 4, 1), (4, 4, null)');
+end;
+
+procedure CheckFates;
+var
+  shot, second_: TRecordShot;
+  all: TReferrers;
+  x: TReferrer;
+  pending: Boolean;
+  i, seen: Integer;
+  v: TView;
+  r: TRowset;
+
+  procedure Count_(const shots: TRecordShots);
+  var
+    i: Integer;
+  begin
+    for i := 1 to 5000 do
+    begin
+      all := Source.Referrers(shots, pending);
+      if not pending then break;
+      Pump;
+    end;
+  end;
+
+begin
+  v := Default(TView);
+  v.Table := 'folder';
+  v.Columns := [ColRef('id'), ColRef('parent')];
+  r := Source.Rows(v);
+  try
+    for i := 1 to 5000 do
+    begin
+      if (r.Count = 4) and (r.Value(0, 0).State <> dsPending) then break;
+      Pump;
+    end;
+    shot := r.Shot(0);
+    second_ := r.Shot(1);
+    Count_([shot]);
+    seen := 0;
+    for x in all do
+    begin
+      if (x.Table = 'folder') and (x.Fate = rfDeleted) and (x.Count = 2) then Inc(seen);
+      if (x.Table = 'paper') and (x.Columns = 'folder_id') and (x.Fate = rfDeleted) and (x.Count = 2) then Inc(seen);
+      if (x.Table = 'paper') and (x.Columns = 'other_id') and (x.Fate = rfEmptied) and (x.Count = 2) then Inc(seen);
+    end;
+    Check((seen = 3) and (Length(all) = 3), 'what goes and what is emptied: ' + IntToStr(seen) + ' of ' + IntToStr(Length(all)));
+    Count_([shot, second_]);
+    for x in all do
+      if x.Table = 'folder' then Check(x.Count = 1, 'one that is deleted anyway is not counted: ' + IntToStr(x.Count));
+    shot.Free;
+    second_.Free;
+  finally
+    r.Free;
+  end;
+end;
+
 procedure Scenario;
 var
   r: TWriteReport;
@@ -198,8 +289,9 @@ begin
   Read_;
   Check((r.State = wsSaved) and (Text_(key, 'name') = 'Zed & Co'), 'a deletion undone, with its number: ' + r.Said);
 
-  { one that orders point at has to stay }
+  { one that orders point at has to stay, and it is said beforehand how many }
   shot := Rows.Shot(0);
+  CheckReferrers(shot);
   Source.StartDelete([shot]);
   r := Report;
   Check(r.State = wsRefused, 'a customer with orders: ' + r.Said);
@@ -246,10 +338,14 @@ begin
   try
     Other.Connect(conn, password, False);
     MakeTables(conn.Kind);
+    Other.Exec('drop table if exists paper');
+    Other.Exec('drop table if exists folder');
+    Fates(conn.Kind);
     Source := TSqlSource.Create(aLabel, conn, password);
     Ready;
     Check(TSqlSource(Source).Ready, 'opened: ' + TSqlSource(Source).Failure);
     Scenario;
+    CheckFates;
   except
     on e: Exception do Check(False, e.ClassName + ': ' + e.Message);
   end;

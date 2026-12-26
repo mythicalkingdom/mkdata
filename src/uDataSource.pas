@@ -46,11 +46,14 @@ type
   end;
 
   TLinkOrigin = (loDeclared, loUser, loSuggested);
+  { what becomes of the records that point at one that is deleted.  rfLeft: nothing is declared, they stay as they are }
+  TFate = (rfLeft, rfRefused, rfDeleted, rfEmptied);
   TLink = record
     FromTable, ToTable: string;
     FromCols, ToCols: TStringArray;              { pair by pair: orders.customer_id -> customers.id; more for a compound key }
     ToUnique, FromUnique: Boolean;
     Origin: TLinkOrigin;
+    Fate: TFate;                                 { of FromTable's records when ToTable's is deleted }
   end;
   TLinks = array of TLink;
 
@@ -162,6 +165,14 @@ type
     function Values(const ref: TColRef; limit: Integer; out more: Boolean): TValueCounts; virtual; abstract;
   end;
 
+  { the records that point, through one link, at those about to be deleted }
+  TReferrer = record
+    Table, Columns: string;          { the table that points, and by which of its columns }
+    Fate: TFate;
+    Count: Int64;                    { -1: could not be counted }
+  end;
+  TReferrers = array of TReferrer;
+
   TDataSource = class
   public
     function Title: string; virtual; abstract;
@@ -187,6 +198,8 @@ type
     function Notice: string; virtual;                    { '' or what is wrong with the connection }
     { answers come later: nothing may be concluded from what is not here yet }
     function Deferred: Boolean; virtual;
+    { one for each link that leads to the table of these records (all of one table).  pending: not all counted yet }
+    function Referrers(const shots: TRecordShots; out pending: Boolean): TReferrers; virtual;
 
     { '' the table's records can be changed; else why not, to follow "READ-ONLY ·" }
     function WhyNotWritable(const table: string): string; virtual;
@@ -373,6 +386,12 @@ end;
 function TDataSource.Notice: string;
 begin
   Result := '';
+end;
+
+function TDataSource.Referrers(const shots: TRecordShots; out pending: Boolean): TReferrers;
+begin
+  Result := nil;
+  pending := False;
 end;
 
 function TDataSource.Deferred: Boolean;

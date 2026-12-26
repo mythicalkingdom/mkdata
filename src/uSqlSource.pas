@@ -103,6 +103,7 @@ type
     function Writing: Boolean; override;
     function TakeReport(out r: TWriteReport): Boolean; override;
     function Deferred: Boolean; override;
+    function Referrers(const shots: TRecordShots; out pending: Boolean): TReferrers; override;
     function LookUp(const link: TLink; const values: array of uDataSource.TDbValue; out key, name: string; out pending: Boolean): Boolean; override;
   end;
 
@@ -503,7 +504,7 @@ begin
             Inc(at);
           end
         else
-          while (at <= Length(text)) and (Copy(text, at, 2) <> ' (') do
+          while (at <= Length(text)) and (Copy(text, at, 2) <> ' (') and (Copy(text, at, 4) <> ' ON ') do
           begin
             target := target + text[at];
             Inc(at);
@@ -545,6 +546,9 @@ begin
         if Length(cols) = 1 then l.FromUnique := Unique(from, Column(from, cols[0]))
         else l.FromUnique := IsKey(from, cols);
         l.Origin := loDeclared;
+        if Pos(' ON DELETE CASCADE', text) > 0 then l.Fate := rfDeleted
+        else if (Pos(' ON DELETE SET NULL', text) > 0) or (Pos(' ON DELETE SET DEFAULT', text) > 0) then l.Fate := rfEmptied
+        else l.Fate := rfRefused;
         Insert(l, FLinks, Length(FLinks));
       end
       else
@@ -913,6 +917,85 @@ begin
   else e := TAskEntry(FAsked.Objects[i]);
   pending := e.Pending;
   if pending then Result := nil else Result := e;
+end;
+
+{ counted on the server, on the side; each is asked once and remembered until Forget }
+function TSqlSource.Referrers(const shots: TRecordShots; out pending: Boolean): TReferrers;
+var
+  l: TLink;
+  t, from: TSqlTable;
+  r: TReferrer;
+  binder: TBinder;
+  e: TAskEntry;
+  sql, one, gone: string;
+  k, i, c, col: Integer;
+  whole, wait: Boolean;
+begin
+  Result := nil;
+  pending := False;
+  if Length(shots) = 0 then exit;
+  t := Tbl(shots[0].Table);
+  for l in Links do
+  begin
+    if (l.ToTable <> t.Info.Name) or (FTables.IndexOf(l.FromTable) < 0) then continue;
+    from := Tbl(l.FromTable);
+    r.Table := l.FromTable;
+    r.Columns := string.Join(', ', l.FromCols);
+    r.Fate := l.Fate;
+    r.Count := 0;
+    binder := TBinder.Create;
+    try
+      binder.Dialect := FDialect;
+      sql := '';
+      for k := 0 to High(shots) do
+      begin
+        one := '';
+        whole := True;
+        for i := 0 to High(l.FromCols) do
+        begin
+          c := ColumnIndex(l.ToTable, l.ToCols[i]);
+          if TSqlShot(shots[k]).Raw[c].State <> uDbTypes.dsFull then
+          begin
+            whole := False;       { NULL: nothing can point at it }
+            break;
+          end;
+          if one <> '' then one := one + ' and ';
+          one := one + SqlName(FDialect, l.FromCols[i]) + ' = ' + binder.Put(TSqlShot(shots[k]).Raw[c]);
+        end;
+        if not whole then continue;
+        if sql <> '' then sql := sql + ' or ';
+        sql := sql + '(' + one + ')';
+      end;
+      if sql <> '' then
+      begin
+        sql := 'select count(*) from ' + from.Browse.Table + ' where (' + sql + ')';
+        { a record that goes anyway is not counted }
+        if from = t then
+        begin
+          gone := '';
+          for k := 0 to High(shots) do
+          begin
+            one := '';
+            for col in t.Info.Key do
+            begin
+              if one <> '' then one := one + ' and ';
+              one := one + SqlName(FDialect, t.Info.Columns[col].Name) + ' = ' + binder.Put(TSqlShot(shots[k]).Raw[col]);
+            end;
+            if gone <> '' then gone := gone + ' or ';
+            gone := gone + '(' + one + ')';
+          end;
+          if gone <> '' then sql := sql + ' and not (' + gone + ')';
+        end;
+        e := TAskEntry(Ask(sql, binder.Params, wait));
+        if wait then pending := True
+        else if (Length(e.Rows) > 0) then r.Count := StrToInt64Def(e.Rows[0][0].Text, -1)
+        else r.Count := -1;
+      end;
+    finally
+      binder.Free;
+    end;
+    Insert(r, Result, Length(Result));
+  end;
 end;
 
 function TSqlSource.Deferred: Boolean;

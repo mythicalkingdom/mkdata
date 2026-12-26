@@ -285,6 +285,7 @@ begin
     { deleting it: asked first, and Enter does not say yes }
     Put_(M.ToolsPage, 'Delete record');
     Check('it names what goes', (M.State.Pane = pnDelete) and Has(M.PanePage, 'Zed & Co'));
+    Check('nothing points at a new one', Has(M.PanePage, 'No other records point here.'));
     WholeAndWorded('asking to delete');
     Menu(VK_RETURN, []);
     Check('Enter does not delete', M.State.Rows.Count = n + 1);
@@ -299,6 +300,10 @@ begin
     { one that is pointed at stays }
     Goto_(0, cName);
     Menu(VK_DELETE, [ssCtrl]);
+    Check('it says how many point here, and what that means', Has(M.PanePage, 'records of orders') and
+      Has(M.PanePage, 'will not delete it'));
+    WholeAndWorded('asking to delete one that is pointed at');
+    Snap('delete');
     Put_(M.PanePage, 'Delete it');
     Check('a customer with orders is not deleted', (M.State.Rows.Count = n) and (M.State.Why <> ''));
 

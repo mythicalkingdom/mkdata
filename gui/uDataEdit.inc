@@ -478,6 +478,7 @@ begin
     end;
     Insert(shot, FState.Doomed, Length(FState.Doomed));
   end;
+  FState.Source.Forget;             { the counts are taken anew }
   FState.Pane := pnDelete;
   FState.Why := '';
 end;
