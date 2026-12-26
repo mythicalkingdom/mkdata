@@ -290,9 +290,12 @@ const
   function Names(const stem, table: string): Boolean;
   var
     s, t: string;
+    i: Integer;
   begin
     s := LowerCase(stem);
     t := LowerCase(table);
+    i := Pos('.', t);
+    if i > 0 then Delete(t, 1, i);                        { the schema is no part of the name }
     Result := (s = t) or (s + 's' = t) or (s + 'es' = t) or (s = t + 's')
       or ((s <> '') and (s[Length(s)] = 'y') and (Copy(s, 1, Length(s) - 1) + 'ies' = t));
   end;

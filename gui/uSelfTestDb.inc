@@ -71,7 +71,11 @@ begin
     s.Exec('create table extra.parts(id integer primary key, label text)');
     s.Exec('create table extra.orders(id integer primary key)');
     s.Exec('insert into extra.parts values (1, ''bolt'')');
+    s.Exec('create table extra.bins(id integer primary key, part_id integer)');
   end;
+  { no foreign key declared: two of the ten have no order }
+  s.Exec('create table payments(id integer primary key, order_id integer, amount integer)');
+  for i := 1 to 10 do s.Exec(Format('insert into payments values (%d, %d, %d)', [i, IfThen(i > 8, 999000 + i, i), 10 * i]));
   s.Exec('create view big_orders as select * from orders where total > 400');
   if pg then s.Exec('create view slow as select pg_sleep(30)::text as waited')
   else s.Exec('create view slow as with recursive n(i) as (select 1 union all select i + 1 from n where i < 2000000000) select count(*) as waited from n');
@@ -222,6 +226,33 @@ begin
   Check(kind + ': back to the orders', (M.State.View.Table = 'orders') and (M.State.Face = faTable));
 end;
 
+{ a link the database does not declare: offered, checked against the data, used on a click, and given up again }
+procedure Suggestions(const kind: string);
+var
+  c: Integer;
+begin
+  Click(M.SidePage, 'orders');
+  Settle;
+  Check(kind + ': nothing guessed is used unasked', Column('payments: how many') < 0);
+  Click(M.LinesPage, '+ Columns, related tables');
+  Settle;
+  Check(kind + ': suggested, and checked against the data', Has(M.PanelPage, 'SUGGESTED') and Has(M.PanelPage, 'payments.order_id = orders.id')
+    and Has(M.PanelPage, '8 of 10 payments tried have such order row'));
+  Click(M.PanelPage, 'Use this link', 'SUGGESTED');
+  Settle;
+  Check(kind + ': taken into use', Has(M.PanelPage, 'your link: payments.order_id → orders.id'));
+  Click(M.PanelPage, 'how many (COUNT)', '▾ payments');
+  Settle;
+  c := Column('payments: how many');
+  Check(kind + ': its numbers', (c >= 0) and (CellAt(1, c) = '1 ›') and (CellAt(9, c) = '0') and (M.State.Rows.Count = 5000));
+  Check(kind + ': remembered', Pos('payments.order_id', M.State.UsedLinkKeys) > 0);
+  Click(M.PanelPage, 'Stop using this link');
+  Settle;
+  Check(kind + ': given up: the column goes and it is suggested again', (Column('payments: how many') < 0) and Has(M.PanelPage, 'SUGGESTED')
+    and (M.State.UsedLinkKeys = ''));
+  Click(M.PanelHead, '×');
+end;
+
 { what both databases must do in the window.  The database is open }
 procedure Browse(db: TDbSession; const conn: TDbConn; const password, kind: string);
 var
@@ -335,6 +366,7 @@ begin
   Click(M.ToolsPage, 'Table');
 
   Related(conn, password, kind);
+  Suggestions(kind);
 
   { a view: read in one go }
   Click(M.SidePage, 'big_orders');
@@ -456,6 +488,14 @@ begin
   end;
 end;
 
+function Suggested_: string;
+var
+  l: TLink;
+begin
+  Result := '';
+  for l in SuggestLinks(M.State.Source) do Result := Result + LinkKey(l) + ';';
+end;
+
 { tables of another schema are under its name, and go without it elsewhere unless that would be unclear }
 procedure Schemas;
 begin
@@ -472,6 +512,7 @@ begin
   Click(M.ToolsPage, 'Table');
   Click(M.SidePage, 'orders', 'extra  (schema)');
   Settle;
+  Check('a name in another schema is still recognised', Pos('extra.bins.part_id>extra.parts.id', Suggested_) > 0);
   Check('a name that two have keeps its schema', Has(M.LinesPage, 'extra.orders: 1 of 1'));
   Click(M.SidePage, 'orders');
   Settle;

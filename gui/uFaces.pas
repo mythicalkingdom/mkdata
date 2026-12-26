@@ -200,15 +200,18 @@ var
   i, n, j: Integer;
   sub: TBranches;
   s: TSummary;
-  key, sum: string;
+  key, sum, words: string;
   plain: Boolean;
 
   { a number that means something summed: not a key, not a pointer }
   function Addable(const col: TDbColumn; index: Integer): Boolean;
   var
     l: TLink;
+    k: Integer;
   begin
-    Result := (col.Kind in [dkInteger, dkDecimal]) and ((Length(t.Key) = 0) or (t.Key[0] <> index));
+    Result := col.Kind in [dkInteger, dkDecimal];
+    for k in t.Key do
+      if k = index then exit(False);        { a line's number, say, means nothing summed }
     for l in st.Source.Links do
       if (l.FromTable = b.Table) and (l.FromCol = col.Name) then Result := False;
   end;
@@ -218,7 +221,8 @@ begin
   if b.One then
   begin
     if st.Rows.Count > 0 then Muted(p, One(TableLabel(st.Source, st.View.Table)) + ' ' + st.Rows.RowKey(st.Row) + ' → ' + ExampleOf(st, path, b.Table));
-    Muted(p, 'foreign key ' + TableLabel(st.Source, b.Link.FromTable) + '.' + b.Link.FromCol + ' → ' +
+    if b.Link.Origin = loDeclared then words := 'foreign key ' else words := 'your link: ';
+    Muted(p, words + TableLabel(st.Source, b.Link.FromTable) + '.' + b.Link.FromCol + ' → ' +
       TableLabel(st.Source, b.Link.ToTable) + '.' + b.Link.ToCol);
     ColumnTicks(p, st, b.Table, path, 4);
   end
@@ -272,6 +276,16 @@ begin
       p.ArgRef(i, PathRef(path, ''));
       p.NewLine(24);
     end;
+  end;
+  { a link that was guessed can be wrong: there is always a way back }
+  if b.Link.Origin <> loDeclared then
+  begin
+    if not b.One then
+      Muted(p, 'your link: ' + TableLabel(st.Source, b.Link.FromTable) + '.' + b.Link.FromCol + ' → ' +
+        TableLabel(st.Source, b.Link.ToTable) + '.' + b.Link.ToCol);
+    i := p.Add(ikButton, 'Stop using this link', cmDropLink, [isSmall]);
+    p.Arg(i, 0, LinkKey(b.Link));
+    p.NewLine(24);
   end;
   if Length(path) < 3 then
   begin
@@ -394,7 +408,7 @@ begin
     p.Done;
     exit;
   end;
-  p.Add(ikText, root, 0);
+  p.Add(ikText, TableLabel(st.Source, root), 0);
   p.Gap;
   p.Add(ikText, 'this table', 0, [isMuted, isSmall]);
   p.NewLine(24);
@@ -412,7 +426,8 @@ begin
     l := st.Suggested[i];
     if (l.FromTable <> root) and (l.ToTable <> root) then continue;
     st.Source.CheckLink(l, 1000, found_, tried);
-    if tried > 0 then share[i] := found_ / tried else share[i] := -1;
+    { not known yet keeps its place in the middle }
+    if tried > 0 then share[i] := found_ / tried else if tried < 0 then share[i] := 0.5 else share[i] := -1;
     j := 0;
     while (j < Length(order)) and (share[order[j]] >= share[i]) do Inc(j);
     Insert(i, order, j);
@@ -428,14 +443,16 @@ begin
       i := order[n];
       l := st.Suggested[i];
       if l.FromTable = root then s := l.ToTable else s := l.FromTable;
-      p.Add(ikText, s + ',', 0, [isSmall]);
+      p.Add(ikText, TableLabel(st.Source, s) + ',', 0, [isSmall]);
       p.NewLine(18);
-      Muted(p, 'by ' + l.FromTable + '.' + l.FromCol + ' = ' + l.ToTable + '.' + l.ToCol);
+      Muted(p, 'by ' + TableLabel(st.Source, l.FromTable) + '.' + l.FromCol + ' = ' + TableLabel(st.Source, l.ToTable) + '.' + l.ToCol);
       st.Source.CheckLink(l, 1000, found_, tried);
-      if tried = 0 then s := 'not checked: no values to try'
+      if tried < 0 then s := 'checking against the data…'
+      else if tried = 0 then s := 'not checked against the data'
       else
       begin
-        s := Thousands(found_) + ' of ' + Thousands(tried) + ' ' + l.FromTable + ' tried have such ' + One(l.ToTable) + ' row';
+        s := Thousands(found_) + ' of ' + Thousands(tried) + ' ' + TableLabel(st.Source, l.FromTable) + ' tried have such ' +
+          One(TableLabel(st.Source, l.ToTable)) + ' row';
         if found_ * 2 < tried then
         begin
           Muted(p, 'the names fit, the data does not:');
@@ -564,7 +581,7 @@ begin
       begin
         p.Gap;
         { a database keeps its declared keys: what is not here yet is on its way }
-        if st.Source.Deferred then p.Add(ikText, '…', 0, [isMuted])
+        if st.LookPending then p.Add(ikText, '…', 0, [isMuted])
         else p.Add(ikText, '(not in ' + l.ToTable + ')', 0, [isMuted]);
       end;
     p.NewLine(26);

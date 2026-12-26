@@ -71,6 +71,7 @@ type
     function Details(const table: string): TTableDetails; override;
     function Links: TLinks; override;
     procedure UseLink(const link: TLink); override;
+    procedure DropLink(const key: string); override;
     function Rows(const view: TView): TRowset; override;
     procedure CheckLink(const link: TLink; limit: Integer; out found, tried: Integer); override;
     function SqlText(const view: TView): string; override;
@@ -118,6 +119,9 @@ type
 
   TAskJob = class(TQueryJob)
     Key: string;
+  end;
+
+  TCheckJob = class(TAskJob)           { a suggestion against the data: given up after two seconds }
   end;
 
   TAskEntry = class
@@ -857,7 +861,8 @@ begin
   begin
     i := FAsked.IndexOf(TAskJob(job).Key);
     if i < 0 then exit;
-    if job.Dropped or (job.ErrClass = ecLost) then FAsked.Delete(i)     { asked again when wanted }
+    { a check that was given up stays given up; else: asked again when wanted }
+    if (job.Dropped or (job.ErrClass = ecLost)) and not (job is TCheckJob) then FAsked.Delete(i)
     else
     begin
       TAskEntry(FAsked.Objects[i]).Pending := False;          { a failed one is not asked again: no rows }
@@ -958,6 +963,7 @@ begin
       job.Free;
     until False;
   end;
+  if (FSideWorker.BusyMs > 2000) and (FSideWorker.CurrentJob is TCheckJob) then FSideWorker.Forget(FSideWorker.CurrentJob.Owner);
   if (FSideWorker.BusyMs > CountLimitMs) and (FSideWorker.CurrentJob is TCountJob) then FSideWorker.Forget(FSideWorker.CurrentJob.Owner);
   if Lost and not FPinged and (GetTickCount64 >= RetryAt) then
   begin
@@ -1037,13 +1043,67 @@ begin
 end;
 
 procedure TSqlSource.UseLink(const link: TLink);
+var
+  l, x: TLink;
 begin
+  l := link;
+  l.Origin := loSuggested;
+  { a remembered choice about tables that are gone says nothing }
+  if (FTables.IndexOf(l.FromTable) < 0) or (FTables.IndexOf(l.ToTable) < 0) then exit;
+  for x in FLinks do
+    if LinkKey(x) = LinkKey(l) then exit;
+  Insert(l, FLinks, Length(FLinks));
+end;
+
+procedure TSqlSource.DropLink(const key: string);
+var
+  i: Integer;
+begin
+  for i := High(FLinks) downto 0 do
+    if (FLinks[i].Origin <> loDeclared) and (LinkKey(FLinks[i]) = key) then Delete(FLinks, i, 1);
 end;
 
 procedure TSqlSource.CheckLink(const link: TLink; limit: Integer; out found, tried: Integer);
+var
+  from, to_: TSqlTable;
+  a, b, sql, key: string;
+  i: Integer;
+  e: TAskEntry;
+  job: TCheckJob;
 begin
   found := 0;
   tried := 0;
+  if (FTables.IndexOf(link.FromTable) < 0) or (FTables.IndexOf(link.ToTable) < 0) then exit;
+  from := Tbl(link.FromTable);
+  to_ := Tbl(link.ToTable);
+  a := SqlName(FDialect, link.FromCol);
+  b := SqlName(FDialect, link.ToCol);
+  sql := 'select count(*), sum(case when exists (select 1 from ' + to_.Browse.Table + ' y where y.' + b + ' = x.v) then 1 else 0 end) ' +
+    'from (select distinct ' + a + ' as v from ' + from.Browse.Table + ' where ' + a + ' is not null limit ' + IntToStr(limit) + ') x';
+  key := sql;
+  i := FAsked.IndexOf(key);
+  if i < 0 then
+  begin
+    e := TAskEntry.Create;
+    e.Pending := True;
+    FAsked.AddObject(key, e);
+    job := TCheckJob.Create;
+    job.Key := key;
+    job.Sql := sql;
+    { a number of its own, so that giving one up leaves the others }
+    Inc(FSerial);
+    job.Owner := FSerial;
+    FSideWorker.Add(job);
+    tried := -1;
+    exit;
+  end;
+  e := TAskEntry(FAsked.Objects[i]);
+  if e.Pending then tried := -1
+  else if Length(e.Rows) > 0 then
+  begin
+    tried := StrToIntDef(e.Rows[0][0].Text, 0);
+    found := StrToIntDef(e.Rows[0][1].Text, 0);
+  end;
 end;
 
 function TSqlSource.Related: Boolean;

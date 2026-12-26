@@ -61,6 +61,7 @@ const
   cmStop = 50;
   cmRetry = 51;
   cmClearSort = 52;
+  cmDropLink = 54;          { S: the link's key }
   cmMoveSort = 53;          { a drag: N from, DropAt to }
 
   NotYet = 'comes with a later version';

@@ -64,7 +64,8 @@ begin
   else if state.LinkAt(ref, l) then
   begin
     { nothing guarantees the other row of a link the database does not declare }
-    if (l.Origin = loSuggested) and not state.FindTarget(l, r, key, name) then Result := Result + ' (not in ' + l.ToTable + ')'
+    { on a database this would be a question for every cell: it is said where one clicks instead }
+    if (l.Origin = loSuggested) and not state.Source.Deferred and not state.FindTarget(l, r, key, name) then Result := Result + ' (not in ' + l.ToTable + ')'
     else Result := Result + ' ›';
   end;
 end;

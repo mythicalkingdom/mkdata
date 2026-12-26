@@ -45,6 +45,7 @@ type
     Expanded, Shut, AllColumns: TStringList;   { nodes of the column panel, by path }
     Suggested: TLinks;                   { offered, not yet used or refused }
     Refused: TStringList;
+    LookPending: Boolean;                { the last FindTarget has not been answered yet }
     constructor Create;
     destructor Destroy; override;
     procedure Open(src: TDataSource);    { takes it over }
@@ -85,6 +86,7 @@ type
 
     procedure UseSuggestion(i: Integer);
     procedure RefuseSuggestion(i: Integer);
+    procedure DropLink(const key: string);       { stop using a link that was taken into use; it is suggested again }
     procedure LoadLinkChoices(const used, notRelated: string);
     function UsedLinkKeys: string;
     function WhyReadOnly: string;
@@ -127,8 +129,7 @@ procedure TAppState.Open(src: TDataSource);
 begin
   CloseSource;
   Source := src;
-  { guessing for a database waits for the check against its data to be possible there }
-  if src.Related and not src.Deferred then Suggested := SuggestLinks(src);
+  if src.Related then Suggested := SuggestLinks(src);
 end;
 
 { the row one is on stays within the rows, once it is known how many there are }
@@ -275,9 +276,15 @@ var
 begin
   key := '';
   name := '';
+  LookPending := False;
   v := Rows.ValueOf(r, ColRef(link.FromCol));
   if v.State <> dsFull then exit(False);
-  if Source.Deferred then exit(Source.LookUp(link, v, key, name, pending));
+  if Source.Deferred then
+  begin
+    Result := Source.LookUp(link, v, key, name, pending);
+    LookPending := pending;
+    exit;
+  end;
   w := Default(TView);
   w.Table := link.ToTable;
   f := Default(TFilterItem);
@@ -621,6 +628,38 @@ begin
   Refused.Add(LinkKey(Suggested[i]));
   Delete(Suggested, i, 1);
   Why := '';
+end;
+
+procedure TAppState.DropLink(const key: string);
+
+  function Through(const ref: TColRef): Boolean;
+  var
+    s: TLinkStep;
+  begin
+    for s in ref.Path do
+      if s.Link = key then exit(True);
+    Result := False;
+  end;
+
+var
+  i: Integer;
+  offered: TLinks;
+  l: TLink;
+begin
+  Why := '';
+  { what was shown through it goes, and so does the way back to views that used it }
+  for i := High(View.Columns) downto 0 do
+    if Through(View.Columns[i]) then Delete(View.Columns, i, 1);
+  for i := High(View.Order) downto 0 do
+    if Through(View.Order[i].Ref) then Delete(View.Order, i, 1);
+  for i := High(View.Filter) downto 0 do
+    if Through(View.Filter[i].Ref) then Delete(View.Filter, i, 1);
+  FHistory := nil;
+  Source.DropLink(key);
+  offered := SuggestLinks(Source);
+  for l in offered do
+    if LinkKey(l) = key then Insert(l, Suggested, Length(Suggested));
+  Refresh_;
 end;
 
 procedure TAppState.LoadLinkChoices(const used, notRelated: string);

@@ -240,7 +240,9 @@ To be tried when the milestone needs it:
 * Where mkdata would wait for an answer (the record a key leads to, how many rows a record has) it asks a worker and shows "…". On a database, › on a key shows the rows with that value, and the filter line says so.
 * Averages are rounded to two places.
 * SQLite compares a number sent as text as text beside a column without a declared type (a total, a computed column of a view): decimals are now bound as numbers.
-* Not yet: suggested links, linking by hand, the list of links, named views.
+* Suggested links are offered on databases too: by name (the schema is no part of it), then up to 1,000 different values are looked up, given up after 2 s. "Use this link" and "Not related" are kept per database in `mkdata.ini`. A used link has "Stop using this link" beside it: a wrong one shows wrong data, so there is a way back.
+* On a database a number without its row is not marked "(not in …)" in the grid: it would be a question for every cell.
+* Not yet: linking by hand, the list of all links.
 
 ## Database fixes in mksheet since mkdb began
 

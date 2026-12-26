@@ -37,6 +37,7 @@ type
     FGuessOp: Boolean;                   { the filter's way of choosing waits for the values }
     FWasBusy: Boolean;
     FSaved: TDbSavedList;
+    FLinkStore: string;                  { the open database, in the settings file }
     FQuiet: Boolean;
     procedure Tick(Sender: TObject);
     function StartList: TStartList;
@@ -60,6 +61,7 @@ type
     procedure OpenFilter(const ref: TColRef);
     procedure OpenCell;
     procedure SaveLinks;
+    procedure LoadLinks;
     procedure KeepScroll;                { before anything that Back should undo }
   public
     constructor Create(AOwner: TComponent); override;
@@ -309,6 +311,16 @@ begin
   ShowAll;
 end;
 
+{ where the choices about links are kept: by database, not by the name it was given here }
+function LinkStoreOf(const c: TDbConn): string;
+var
+  ch: Char;
+begin
+  if c.Kind = skSqlite then Result := 'sqlite ' + c.Database
+  else Result := 'pg ' + c.Host + ' ' + IntToStr(c.Port) + ' ' + c.Database;
+  for ch in ['=', '[', ']', #10, #13] do Result := StringReplace(Result, ch, '_', [rfReplaceAll]);
+end;
+
 { the database being opened has said how it went }
 procedure TDataMain.OpenOpened;
 var
@@ -324,6 +336,8 @@ begin
       KeyringStore(AccountOf(FOpeningSaved.Conn), 'mkdata: ' + FOpeningSaved.Name, FOpeningPassword, why);
     FOpeningPassword := '';
     FState.Open(src);
+    FLinkStore := LinkStoreOf(FOpeningSaved.Conn);
+    LoadLinks;
     Caption := 'mkdata — ' + FOpeningSaved.Name;
     ShowAll;
   end
@@ -722,6 +736,11 @@ begin
   ShowAll;
 end;
 
+procedure TDataMain.LoadLinks;
+begin
+  FState.LoadLinkChoices(GetSetting(FLinkStore + '.links.used', ''), GetSetting(FLinkStore + '.links.refused', ''));
+end;
+
 procedure TDataMain.SaveLinks;
 var
   refused: string;
@@ -729,8 +748,8 @@ begin
   FState.Refused.Delimiter := ';';
   FState.Refused.StrictDelimiter := True;
   refused := FState.Refused.DelimitedText;
-  PutSetting('sample.links.used', FState.UsedLinkKeys);
-  PutSetting('sample.links.refused', refused);
+  PutSetting(FLinkStore + '.links.used', FState.UsedLinkKeys);
+  PutSetting(FLinkStore + '.links.refused', refused);
 end;
 
 procedure TDataMain.KeepScroll;
@@ -777,7 +796,8 @@ begin
     cmOpenShop:
       begin
         FState.Open(TMemSource.Create);
-        FState.LoadLinkChoices(GetSetting('sample.links.used', ''), GetSetting('sample.links.refused', ''));
+        FLinkStore := 'sample';
+        LoadLinks;
       end;
     cmTable: FState.OpenTable(Item.S);
     cmBack: FState.Back;
@@ -898,6 +918,11 @@ begin
         key := NodeKey(AddStep(nil, l, l.FromTable = FState.View.Table));
         Toggle(FState.Expanded, key, True);
         Toggle(FState.Shut, key, False);
+        SaveLinks;
+      end;
+    cmDropLink:
+      begin
+        FState.DropLink(Item.S);
         SaveLinks;
       end;
     cmRefuseLink:

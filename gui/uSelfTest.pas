@@ -16,7 +16,7 @@ function RunSelfTest(f: TDataMain; const shot: string): Integer;
 implementation
 
 uses
-  Classes, SysUtils, Types, Forms, Controls, Graphics, StdCtrls, LCLType, uTheme, uGrid, Process, ExtCtrls, uPage, uSqlSource, uDbTypes, uDbSession, uDbPg, uDbLite, uDbConnList, uConnDlg,
+  Classes, SysUtils, Types, Forms, Controls, Graphics, StdCtrls, LCLType, uTheme, uGrid, Process, ExtCtrls, Math, uPage, uSqlSource, uDbTypes, uDbSession, uDbPg, uDbLite, uDbConnList, uConnDlg,
   uDataSource, uViews, uState, uScreens, uRowModel, uVersion;
 
 type

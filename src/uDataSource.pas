@@ -128,8 +128,10 @@ type
     function Details(const table: string): TTableDetails; virtual; abstract;
     function Links: TLinks; virtual; abstract;                  { declared, and those the user has taken into use }
     procedure UseLink(const link: TLink); virtual; abstract;
+    procedure DropLink(const key: string); virtual; abstract;   { one that was taken into use; a declared one stays }
     function Rows(const view: TView): TRowset; virtual; abstract;
-    { of up to limit different values of the link's column: how many have their row on the other side }
+    { of up to limit different values of the link's column: how many have their row on the other side.
+      tried -1: not known yet; 0: could not be tried }
     procedure CheckLink(const link: TLink; limit: Integer; out found, tried: Integer); virtual; abstract;
     { the SQL for what a view shows; '' when the source has none }
     function SqlText(const view: TView): string; virtual;
