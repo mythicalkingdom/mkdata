@@ -11,7 +11,7 @@ uses
 
 type
   TItemKind = (ikText, ikButton, ikChip, ikCheck, ikRow, ikLink);
-  TItemStyle = set of (isMuted, isSmall, isHeading, isAccent, isMono, isOn, isBox);
+  TItemStyle = set of (isMuted, isSmall, isHeading, isAccent, isMono, isOn, isBox, isOpen, isShut);   { isOpen, isShut: a heading that folds }
 
   TPageItem = record
     Kind: TItemKind;
@@ -309,6 +309,14 @@ begin
     cx := r.Left;
     if (it.Kind in [ikButton, ikRow]) or (isBox in it.Style) then Inc(cx, S_(10));
     if it.Kind = ikChip then Inc(cx, S_(9));
+    if [isOpen, isShut] * it.Style <> [] then
+    begin
+      { pointing down: what is under it shows; to the right: it is shut }
+      cy := r.Top + r.Height div 2;
+      if isOpen in it.Style then B.FillPolyAntialias([PointF(cx, cy - S_(2)), PointF(cx + S_(8), cy - S_(2)), PointF(cx + S_(4), cy + S_(3))], Pix(col))
+      else B.FillPolyAntialias([PointF(cx + S_(1), cy - S_(4)), PointF(cx + S_(6), cy), PointF(cx + S_(1), cy + S_(4))], Pix(col));
+      Inc(cx, S_(13));
+    end;
     if it.DragCmd <> 0 then
     begin
       for cy := -1 to 1 do

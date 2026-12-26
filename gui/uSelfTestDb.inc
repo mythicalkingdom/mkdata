@@ -612,6 +612,8 @@ end;
 
 { tables of another schema are under its name, and go without it elsewhere unless that would be unclear }
 procedure Schemas;
+var
+  i: Integer;
 begin
   Check('the other schema has its heading', Has(M.SidePage, 'extra (schema)') and (ItemOf(M.SidePage, 'extra.parts') < 0));
   Click(M.SidePage, 'parts', 'extra  (schema)');
@@ -630,6 +632,23 @@ begin
   Check('a name that two have keeps its schema', Has(M.LinesPage, 'extra.orders: 1 of 1'));
   Click(M.SidePage, 'orders');
   Settle;
+  { a schema shuts and opens }
+  Click(M.SidePage, 'extra  (schema)');
+  i := ItemOf(M.SidePage, 'extra  (schema)  · 3');
+  Check('a shut schema says how much is in it', (i >= 0) and (isShut in M.SidePage.Items[i].Style)
+    and (ItemOf(M.SidePage, 'parts', 'extra  (schema)  · 3') < 0) and (ItemOf(M.SidePage, 'bins') < 0));
+  Check('the other tables stay', ItemOf(M.SidePage, 'orders') >= 0);
+  Snap('db-schema-shut');
+  M.SideFind.Text := 'bins';          { it searches as one types }
+  Application.ProcessMessages;
+  Check('a search finds what is in a shut schema', ItemOf(M.SidePage, 'bins', 'extra  (schema)') >= 0);
+  M.SideFind.Text := '';          { it searches as one types }
+  Application.ProcessMessages;
+  Check('and it is shut again afterwards', ItemOf(M.SidePage, 'bins') < 0);
+  M.LoadLinks;
+  Check('it is remembered for this database', M.State.ShutSchemas.IndexOf('extra') >= 0);
+  Click(M.SidePage, 'extra  (schema)  · 3');
+  Check('a second click opens it', (ItemOf(M.SidePage, 'bins', 'extra  (schema)') >= 0) and (M.State.ShutSchemas.Count = 0));
 end;
 
 { links made of two columns: declared, opened from a row, and made by hand }

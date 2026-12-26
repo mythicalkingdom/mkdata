@@ -62,7 +62,6 @@ type
     procedure ApplyLook(ADark: Boolean);
     procedure OpenFilter(const ref: TColRef);
     procedure SaveLinks;
-    procedure LoadLinks;
     procedure Remember;
     procedure Resume;
     procedure Continue_;
@@ -96,6 +95,8 @@ type
     property Grid: TFlatGrid read FGrid;
     property StartPage: TPage read FStart;
     property SidePage: TPage read FSide;
+    property SideFind: TEdit read FSideFind;
+    procedure LoadLinks;        { what is kept for the open database: its views, links and shut schemas }
     property ToolsPage: TPage read FTools;
     property LinesPage: TPage read FLines;
     property PanePage: TPage read FPaneP;
@@ -867,6 +868,7 @@ procedure TDataMain.LoadLinks;
 begin
   FState.ViewNames := SavedNames(ViewsFile, FLinkStore);
   FState.LoadLinkChoices(GetSetting(FLinkStore + '.links.used', ''), GetSetting(FLinkStore + '.links.refused', ''));
+  FState.ShutSchemas.DelimitedText := GetSetting(FLinkStore + '.shut', '');
 end;
 
 procedure TDataMain.SaveLinks;
@@ -1032,6 +1034,11 @@ begin
       begin
         Toggle(FState.Expanded, Item.S, Item.N = 0);
         Toggle(FState.Shut, Item.S, Item.N = 1);
+      end;
+    cmSchema:
+      begin
+        Toggle(FState.ShutSchemas, Item.S, FState.ShutSchemas.IndexOf(Item.S) < 0);
+        PutSetting(FLinkStore + '.shut', FState.ShutSchemas.DelimitedText);
       end;
     cmMoreColumns: FState.AllColumns.Add(Item.S);
     cmOneRow: FState.OneRowFor(Item.Ref.Path);

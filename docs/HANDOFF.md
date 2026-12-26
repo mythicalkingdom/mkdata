@@ -25,7 +25,7 @@ Also left out: dragging columns, remembered column widths, tabs; see [NOTES.md](
 
 ## Asked for, for later
 
-* The schemas in the list of tables should open and shut (the owner, 2026-12-26).
+* Tabs, so that more than one database or table can be looked at at a time (the owner, 2026-12-26). DESIGN already plans tabs for several open tables; several databases at once is new.
 
 ## To check before building on the sibling projects
 

@@ -44,6 +44,7 @@ type
     PaneText: string;                    { a long value shown whole }
     Why: string;                         { why the last thing asked for is not possible }
     Expanded, Shut, AllColumns: TStringList;   { nodes of the column panel, by path }
+    ShutSchemas: TStringList;             { schemas closed in the list of tables; kept for each database }
     Suggested: TLinks;                   { offered, not yet used or refused }
     Refused: TStringList;
     Hand: TLink;                         { a link being made by hand; '' parts are not chosen yet }
@@ -116,6 +117,10 @@ implementation
 constructor TAppState.Create;
 begin
   Expanded := TStringList.Create;
+  ShutSchemas := TStringList.Create;
+  ShutSchemas.CaseSensitive := True;
+  ShutSchemas.Delimiter := ';';
+  ShutSchemas.StrictDelimiter := True;
   Shut := TStringList.Create;
   AllColumns := TStringList.Create;
   Refused := TStringList.Create;
@@ -125,6 +130,7 @@ destructor TAppState.Destroy;
 begin
   CloseSource;
   Expanded.Free;
+  ShutSchemas.Free;
   Shut.Free;
   AllColumns.Free;
   Refused.Free;

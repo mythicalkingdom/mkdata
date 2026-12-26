@@ -75,6 +75,7 @@ const
   cmOnlyWith = 67;          { a related table; ArgRef: the value that is there when there is one; N 1: the lines without }
   cmHandAlso = 68;          { S: a column of the key there; S2: the column here that holds it }
   cmContinue = 69;          { back to what was looked at last }
+  cmSchema = 70;            { S: the schema whose list is to open or shut }
   cmDropLink = 54;          { S: the link's key }
   cmMoveSort = 53;          { a drag: N from, DropAt to }
 
@@ -223,14 +224,24 @@ procedure BuildSide(p: TPage; st: TAppState; const find: string);
 var
   name: string;
   schemas: array of string;
-  i: Integer;
+  i, k: Integer;
   kind: TTableKind;
   t: TTableInfo;
-  known: Boolean;
+  known, shut: Boolean;
+  title: string;
 
   function Wanted(const t: TTableInfo; const schema: string; kind: TTableKind): Boolean;
   begin
     Result := (t.Schema = schema) and (t.Kind = kind) and ((find = '') or (Pos(LowerCase(find), LowerCase(t.Name)) > 0));
+  end;
+
+  function Count(const schema: string; kind: TTableKind): Integer;
+  var
+    name: string;
+  begin
+    Result := 0;
+    for name in st.Source.Tables do
+      if Wanted(st.Source.Info(name), schema, kind) then Inc(Result);
   end;
 
   function Any(const schema: string; kind: TTableKind): Boolean;
@@ -311,12 +322,29 @@ begin
   for i := 0 to High(schemas) do
     if Any(schemas[i], tkTable) or Any(schemas[i], tkView) then
     begin
-      Head(schemas[i] + '  (schema)', [isHeading, isSmall]);
-      List(schemas[i], tkTable);
-      if Any(schemas[i], tkView) then
+      { what is searched for shows whether its schema is shut or not }
+      shut := (find = '') and (st.ShutSchemas.IndexOf(schemas[i]) >= 0);
+      title := schemas[i] + '  (schema)';
+      if shut then
       begin
-        Head('  views', [isMuted, isSmall]);
-        List(schemas[i], tkView);
+        { shut: say what is inside, and mark it when the table one is looking at is }
+        title := title + '  · ' + IntToStr(Count(schemas[i], tkTable) + Count(schemas[i], tkView));
+        if st.HasTable and (st.SavedName = '') and (st.Source.Info(st.View.Table).Schema = schemas[i]) then
+          k := p.Add(ikRow, title, cmSchema, [isHeading, isSmall, isShut, isOn])
+        else k := p.Add(ikRow, title, cmSchema, [isHeading, isSmall, isShut]);
+      end
+      else if find = '' then k := p.Add(ikRow, title, cmSchema, [isHeading, isSmall, isOpen])
+      else k := p.Add(ikRow, title, 0, [isHeading, isSmall, isOpen]);
+      p.Arg(k, 0, schemas[i]);
+      p.NewLine(22);
+      if not shut then
+      begin
+        List(schemas[i], tkTable);
+        if Any(schemas[i], tkView) then
+        begin
+          Head('  views', [isMuted, isSmall]);
+          List(schemas[i], tkView);
+        end;
       end;
       p.NewLine(8);
     end;

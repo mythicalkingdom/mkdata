@@ -260,3 +260,10 @@ To be tried when the milestone needs it:
 ## Database fixes in mksheet since mkdb began
 
 (None yet. List them here from M2 to M6, so that they are carried over.)
+
+## Schemas that open and shut (2026-12-26)
+
+* Each named schema's heading in the list of tables has a triangle; a click shuts or opens it. All are open at first. The usual schema's TABLES and VIEWS do not fold.
+* A shut heading says how many tables and views are in it, and is marked when the table being looked at is one of them.
+* A search in "find table" looks in shut schemas too.
+* Which are shut is kept in the settings file for each database.
