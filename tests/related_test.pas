@@ -1,0 +1,467 @@
+{ Related columns on a real database, against PLAN's M4: whatever is added, the lines and their number stay; totals from
+  two relatives are what counting one by one gives; sorting and filtering by related columns reaches every line once;
+  the statement that is shown gives the same rows; and links the database does not declare are suggested.
+  SQLite always; PostgreSQL with MKDATA_PGTEST (tools/testdb.sh). }
+program related_test;
+{$mode objfpc}{$H+}
+
+uses
+  {$IFDEF UNIX}cthreads,{$ENDIF}
+  Classes, SysUtils, Math, process, uDbTypes, uDbSession, uDbPg, uDbLite, uDataSource, uViews, uSqlSource;
+
+const
+  Orders = 900;                        { more than a few pages }
+
+type
+  TLines = class
+    List: TStringList;
+    procedure Take(const row: TDbRow; var stop: Boolean);
+  end;
+
+var
+  Checks, Passed: Integer;
+  Db: TDbSession;
+
+procedure Check(ok: Boolean; const what: string);
+begin
+  Inc(Checks);
+  if ok then Inc(Passed) else WriteLn('FAILED: ', what);
+end;
+
+procedure TLines.Take(const row: TDbRow; var stop: Boolean);
+var
+  i: Integer;
+  s: string;
+begin
+  s := '';
+  for i := 0 to High(row) do
+  begin
+    if i > 0 then s := s + '|';
+    if row[i].State <> uDbTypes.dsNull then s := s + row[i].Text;
+  end;
+  List.Add(s);
+end;
+
+function Ask(const sql: string): TStringList;
+var
+  t: TLines;
+  cols: TDbResultColumns;
+  s: string;
+begin
+  t := TLines.Create;
+  t.List := TStringList.Create;
+  s := Trim(sql);
+  if (s <> '') and (s[Length(s)] = ';') then Delete(s, Length(s), 1);
+  Db.Run(s, nil, @t.Take, cols);
+  Result := t.List;
+  t.Free;
+end;
+
+procedure Settle(src: TSqlSource);
+var
+  until_: QWord;
+begin
+  until_ := GetTickCount64 + 60000;
+  repeat
+    src.Pump;
+    if src.Idle then break;
+    Sleep(1);
+  until GetTickCount64 > until_;
+  src.Pump;
+end;
+
+function At(src: TSqlSource; rows: TRowset; row: Integer; const ref: TColRef): string;
+var
+  v: uDataSource.TDbValue;
+  until_: QWord;
+begin
+  until_ := GetTickCount64 + 60000;
+  repeat
+    v := rows.ValueOf(row, ref);
+    if v.State <> uDataSource.dsPending then break;
+    src.Pump;
+    Sleep(0);
+  until (GetTickCount64 > until_) or (rows.Problem <> '');
+  if v.State = uDataSource.dsPending then raise Exception.Create('a row never came: ' + rows.Problem);
+  if v.State = uDataSource.dsNull then Result := '' else Result := v.Text;
+end;
+
+{ all rows of a view, the key and then the refs asked for }
+function Walk(src: TSqlSource; const view: TView; const key: array of string; const refs: array of TColRef): TStringList;
+var
+  rows: TRowset;
+  i, k: Integer;
+  s: string;
+begin
+  Result := TStringList.Create;
+  rows := src.Rows(view);
+  Settle(src);
+  i := 0;
+  while i < rows.Count do
+  begin
+    s := '';
+    for k := 0 to High(key) do
+    begin
+      if k > 0 then s := s + '/';
+      s := s + At(src, rows, i, ColRef(key[k]));
+    end;
+    for k := 0 to High(refs) do s := s + '|' + At(src, rows, i, refs[k]);
+    Result.Add(s);
+    Inc(i);
+  end;
+  rows.Free;
+end;
+
+function Once(list: TStringList): Boolean;
+var
+  s: TStringList;
+begin
+  s := TStringList.Create;
+  s.Assign(list);
+  s.Sorted := False;
+  s.Sort;
+  Result := True;
+  while s.Count > 1 do
+  begin
+    if s[0] = s[1] then Result := False;
+    s.Delete(0);
+  end;
+  s.Free;
+end;
+
+{ every column that the panel could add to a table: "one" steps, then "several" steps ending in a number }
+procedure Offered(src: TSqlSource; const table: string; const way: TLinkPath; several: Boolean; var refs: TColRefs);
+var
+  l: TLink;
+  info: TTableInfo;
+  c: TDbColumn;
+
+  procedure Go(const l: TLink; forward, one: Boolean);
+  var
+    next: TLinkPath;
+    target: string;
+    s: TSummary;
+  begin
+    { not straight back }
+    if (Length(way) > 0) and (way[High(way)].Link = LinkKey(l)) and (way[High(way)].Forward <> forward) then exit;
+    if several and one then exit;
+    next := AddStep(way, l, forward);
+    if forward then target := l.ToTable else target := l.FromTable;
+    info := src.Info(target);
+    if one and not several then
+    begin
+      for c in info.Columns do Insert(PathRef(next, c.Name), refs, Length(refs));
+    end
+    else
+    begin
+      Insert(PathRef(next, '', suCount), refs, Length(refs));
+      for c in info.Columns do
+        if c.Kind in [uDataSource.dkInteger, uDataSource.dkDecimal] then
+          for s := suSum to suLargest do Insert(PathRef(next, c.Name, s), refs, Length(refs));
+    end;
+    if Length(next) < 3 then Offered(src, target, next, several or not one, refs);
+  end;
+
+begin
+  for l in src.Links do
+  begin
+    if l.FromTable = table then Go(l, True, l.ToUnique);
+    if l.ToTable = table then Go(l, False, l.FromUnique);
+  end;
+end;
+
+function LinkFrom(src: TSqlSource; const table, column: string): TLink;
+var
+  l: TLink;
+begin
+  for l in src.Links do
+    if (l.FromTable = table) and (l.FromCol = column) then exit(l);
+  raise Exception.Create('no link from ' + table + '.' + column);
+end;
+
+procedure Make(pg: Boolean);
+var
+  i, k: Integer;
+
+  function N(v: Integer; missing: Boolean): string;
+  begin
+    if missing then Result := 'null' else Result := IntToStr(v);
+  end;
+
+begin
+  Db.Exec('create table regions(id integer primary key, name text)');
+  Db.Exec('create table people(id integer primary key, name text, manager_id integer references people(id), region_id integer references regions(id))');
+  Db.Exec('create table orders(id integer primary key, buyer integer references people(id), seller integer references people(id), day date)');
+  Db.Exec('create table lines(order_id integer not null references orders(id), line integer not null, qty integer, price numeric(8,2), primary key (order_id, line))');
+  Db.Exec('create table pays(id integer primary key, order_id integer references orders(id), amount numeric(8,2))');
+  Db.Exec('create table tags(id integer primary key, name text)');
+  Db.Exec('create table order_tags(order_id integer not null references orders(id), tag_id integer not null references tags(id), primary key (order_id, tag_id))');
+  Db.BeginWrite;
+  for i := 1 to 4 do Db.Exec(Format('insert into regions values (%d, ''region %d'')', [i, i]));
+  for i := 1 to 30 do Db.Exec(Format('insert into people values (%d, ''person %d'', %s, %s)', [i, i, N(1 + i div 7, i < 7), N(1 + i mod 4, i mod 11 = 0)]));
+  for i := 1 to 3 do Db.Exec(Format('insert into tags values (%d, ''tag %d'')', [i, i]));
+  for i := 1 to Orders do
+  begin
+    Db.Exec(Format('insert into orders values (%d, %s, %s, ''2026-%.2d-%.2d'')', [i, N(1 + i mod 30, i mod 13 = 0), N(1 + i mod 7, i mod 17 = 0), 1 + i mod 12, 1 + i mod 28]));
+    for k := 1 to i mod 4 do Db.Exec(Format('insert into lines values (%d, %d, %d, %d.25)', [i, k, i mod 5 + k, i mod 9]));
+    for k := 1 to i mod 3 do Db.Exec(Format('insert into pays values (%d, %d, %d.50)', [i * 10 + k, i, k * 3 + i mod 4]));
+    if i mod 2 = 0 then Db.Exec(Format('insert into order_tags values (%d, %d)', [i, 1 + i mod 3]));
+  end;
+  Db.Commit;
+  if pg then Db.Exec('analyze');
+end;
+
+procedure Run(const conn: TDbConn; const password, name: string);
+var
+  src: TSqlSource;
+  view, v: TView;
+  refs: TColRefs;
+  plain, got, truth: TStringList;
+  i, k, wrong, n: Integer;
+  buyer, seller, lines_, pays_, tags_: TLink;
+  count_, sum_, paid, managerRegion, buyerName: TColRef;
+  f: TFilterItem;
+  table: string;
+
+  procedure Load_(const sql: string);
+  begin
+    FreeAndNil(truth);
+    truth := Ask(sql);
+  end;
+
+begin
+  if conn.Kind = skSqlite then Db := TLiteSession.Create else Db := TPgSession.Create;
+  Db.Connect(conn, password, False);
+  Make(conn.Kind = skPostgres);
+  src := TSqlSource.Create(name, conn, password);
+  Settle(src);
+  Check(src.Ready and (Length(src.Links) = 8), Format('%s: the eight foreign keys are links (%d)', [name, Length(src.Links)]));
+  truth := nil;
+
+  { 1: whatever is added, the same lines }
+  for table in TStringArray.Create('orders', 'people') do
+  begin
+    view := DefaultView(src, table);
+    view.Columns := nil;
+    for i := 0 to High(src.Info(table).Columns) do
+      Insert(ColRef(src.Info(table).Columns[i].Name), view.Columns, Length(view.Columns));
+    plain := Walk(src, view, ['id'], []);
+    refs := nil;
+    Offered(src, table, nil, False, refs);
+    wrong := 0;
+    for i := 0 to High(refs) do
+    begin
+      v := CopyView(view);
+      Insert(refs[i], v.Columns, Length(v.Columns));
+      got := Walk(src, v, ['id'], []);
+      if (got.Text <> plain.Text) or (Ask(src.SqlText(v)).Count <> plain.Count) then
+      begin
+        if wrong < 3 then WriteLn('  ', name, ' ', table, ': "', ColTitle(src, refs[i]), '" changes the lines: ', got.Count, ' of ', plain.Count);
+        Inc(wrong);
+      end;
+      got.Free;
+    end;
+    Check((wrong = 0) and (Length(refs) > 30), Format('%s: %d columns added to %s, each leaves the lines as they were', [name, Length(refs), table]));
+    plain.Free;
+  end;
+
+  { 2: two relatives side by side are each right }
+  buyer := LinkFrom(src, 'orders', 'buyer');
+  seller := LinkFrom(src, 'orders', 'seller');
+  lines_ := LinkFrom(src, 'lines', 'order_id');
+  pays_ := LinkFrom(src, 'pays', 'order_id');
+  tags_ := LinkFrom(src, 'order_tags', 'order_id');
+  count_ := PathRef(AddStep(nil, lines_, False), '', suCount);
+  sum_ := PathRef(AddStep(nil, lines_, False), 'qty', suSum);
+  paid := PathRef(AddStep(nil, pays_, False), 'amount', suSum);
+  buyerName := PathRef(AddStep(nil, buyer, True), 'name');
+  view := DefaultView(src, 'orders');
+  Insert(count_, view.Columns, Length(view.Columns));
+  Insert(sum_, view.Columns, Length(view.Columns));
+  Insert(paid, view.Columns, Length(view.Columns));
+  got := Walk(src, view, ['id'], [count_, sum_, paid]);
+  Load_('select o.id, (select count(*) from lines where order_id = o.id), (select sum(qty) from lines where order_id = o.id), ' +
+    '(select sum(amount) from pays where order_id = o.id) from orders o order by o.id');
+  wrong := Abs(got.Count - truth.Count);
+  for i := 0 to Min(got.Count, truth.Count) - 1 do
+  begin
+    { numbers compared as numbers: 3.5 and 3.50 are one }
+    n := 0;
+    for k := 0 to 3 do
+      if StrToFloatDef(StringReplace(got[i].Split('|')[k], '.', DefaultFormatSettings.DecimalSeparator, []), -1) <>
+        StrToFloatDef(StringReplace(truth[i].Split('|')[k], '.', DefaultFormatSettings.DecimalSeparator, []), -1) then n := 1;
+    Inc(wrong, n);
+  end;
+  Check(wrong = 0, Format('%s: two totals side by side equal those counted apart (%d differ)', [name, wrong]));
+  got.Free;
+
+  { the manager's region: two "one" steps beyond the buyer, the table pointing at itself }
+  managerRegion := PathRef(AddStep(AddStep(AddStep(nil, buyer, True), LinkFrom(src, 'people', 'manager_id'), True),
+    LinkFrom(src, 'people', 'region_id'), True), 'name');
+  v := DefaultView(src, 'orders');
+  Insert(managerRegion, v.Columns, Length(v.Columns));
+  got := Walk(src, v, ['id'], [managerRegion]);
+  Load_('select o.id, r.name from orders o left join people p on p.id = o.buyer left join people m on m.id = p.manager_id ' +
+    'left join regions r on r.id = m.region_id order by o.id');
+  Check(got.Text = truth.Text, name + ': three steps, through a table that points at itself');
+  got.Free;
+
+  { 3: sorted and filtered by related columns, every line once, in the database's own order }
+  v := CopyView(view);
+  SetLength(v.Order, 3);
+  v.Order[0].Ref := buyerName;
+  v.Order[0].Desc := False;
+  v.Order[1].Ref := paid;
+  v.Order[1].Desc := True;
+  v.Order[2].Ref := count_;
+  v.Order[2].Desc := False;
+  got := Walk(src, v, ['id'], []);
+  Load_('select o.id from orders o left join people p on p.id = o.buyer order by p.name, (select sum(amount) from pays where order_id = o.id) desc, ' +
+    '(select count(*) from lines where order_id = o.id), o.id');
+  Check((got.Count = Orders) and Once(got) and (got.Text = truth.Text), Format('%s: sorted by a name and two numbers, every line once (%d)', [name, got.Count]));
+  plain := Ask(src.SqlText(v));
+  wrong := Abs(plain.Count - got.Count);
+  for i := 0 to Min(plain.Count, got.Count) - 1 do
+    if plain[i].Split('|')[0] <> got[i] then Inc(wrong);
+  Check(wrong = 0, name + ': the statement shown gives the same rows in the same order');
+  plain.Free;
+  got.Free;
+
+  f := Default(TFilterItem);
+  f.Ref := sum_;
+  f.Op := foAtLeast;
+  f.Values := [uDataSource.DbValue('6')];
+  v.Filter := [f];
+  got := Walk(src, v, ['id'], []);
+  Load_('select o.id from orders o left join people p on p.id = o.buyer where (select sum(qty) from lines where order_id = o.id) >= 6 ' +
+    'order by p.name, (select sum(amount) from pays where order_id = o.id) desc, (select count(*) from lines where order_id = o.id), o.id');
+  Check((got.Count > 200) and (got.Text = truth.Text), Format('%s: filtered by a total (%d)', [name, got.Count]));
+  got.Free;
+  f.Ref := buyerName;
+  f.Op := foEmpty;
+  f.Values := nil;
+  v.Filter := [f];
+  got := Walk(src, v, ['id'], []);
+  Load_('select count(*) from orders where buyer is null');
+  Check(got.Count = StrToInt(truth[0]), name + ': "has no buyer" by the related name');
+  got.Free;
+
+  { going there: only the rows reached from one record }
+  v := DefaultView(src, 'lines');
+  v.FromTable := 'orders';
+  v.FromKey := '7';
+  v.FromPath := AddStep(nil, lines_, False);
+  got := Walk(src, v, ['order_id', 'line'], []);
+  Check((got.Count = 3) and (got[0] = '7/1') and (Ask(src.SqlText(v)).Count = 3), name + ': the rows behind one order');
+  got.Free;
+  { through the go-between, from one step further }
+  v := DefaultView(src, 'order_tags');
+  v.FromTable := 'orders';
+  v.FromKey := '8';
+  v.FromPath := AddStep(nil, tags_, False);
+  got := Walk(src, v, ['order_id', 'tag_id'], []);
+  Check((got.Count = 1) and (got[0] = '8/3'), name + ': the go-between rows of one order');
+  got.Free;
+
+  FreeAndNil(truth);
+  src.Free;
+  Db.Free;
+end;
+
+{ the sample shop with every foreign key taken away: what names can give is suggested, and the false one is shown up }
+procedure Undeclared(const dir: string);
+var
+  script, one: TStringList;
+  conn: TDbConn;
+  src: TSqlSource;
+  links: TLinks;
+  l: TLink;
+  found_, tried, i, a, b: Integer;
+  s, output, keys: string;
+begin
+  if not RunCommand('python3', ['-I', 'tools/mkshop.py', '--sql', dir + 'shop.sql'], output) then
+  begin
+    Check(False, 'the sample shop could be written');
+    exit;
+  end;
+  script := TStringList.Create;
+  script.LoadFromFile(dir + 'shop.sql');
+  s := script.Text;
+  { take out: references "table"("column") }
+  repeat
+    a := Pos(' references "', s);
+    if a = 0 then break;
+    b := Pos('")', Copy(s, a, 200));
+    if b = 0 then break;
+    Delete(s, a, b + 1);
+  until False;
+  script.Text := s;
+  script.SaveToFile(dir + 'open.sql');
+  Check((Pos(' references ', s) = 0) and RunCommand('sqlite3', [dir + 'open.sqlite', '.read ' + dir + 'open.sql'], output), 'the shop without foreign keys is made');
+  script.Free;
+  DeleteFile(dir + 'open.sql');
+  conn := Default(TDbConn);
+  conn.Kind := skSqlite;
+  conn.Database := dir + 'open.sqlite';
+  src := TSqlSource.Create('open shop', conn, '');
+  Settle(src);
+  Check(src.Ready and (Length(src.Links) = 0), 'nothing is declared, and nothing is used by itself');
+  links := SuggestLinks(src);
+  keys := '';
+  for l in links do keys := keys + LinkKey(l) + ' ';
+  for s in TStringArray.Create('orders.customer_id>customers.id', 'order_lines.order_id>orders.id', 'customers.region_id>regions.id') do
+    Check(Pos(s, keys) > 0, 'suggested: ' + s);
+  one := TStringList.Create;
+  for l in links do
+  begin
+    src.CheckLink(l, 1000, found_, tried);
+    Settle(src);
+    src.CheckLink(l, 1000, found_, tried);
+    one.Add(Format('%s %d/%d', [LinkKey(l), found_, tried]));
+  end;
+  found_ := 0;
+  for i := 0 to one.Count - 1 do
+    if Pos('returns.code>', one[i]) = 1 then
+    begin
+      s := Copy(one[i], Pos(' ', one[i]) + 1, 99);
+      if StrToInt(Copy(s, 1, Pos('/', s) - 1)) * 2 < StrToInt(Copy(s, Pos('/', s) + 1, 99)) then Inc(found_);
+    end;
+  Check(found_ > 0, 'the false suggestion on returns.code does not fit its data: ' + one.CommaText);
+  one.Free;
+  src.Free;
+end;
+
+var
+  dir: string;
+  conn: TDbConn;
+  p: TStringArray;
+begin
+  dir := GetTempDir + 'mkdata-related-' + IntToStr(GetProcessID) + PathDelim;
+  ForceDirectories(dir);
+  conn := Default(TDbConn);
+  conn.Kind := skSqlite;
+  conn.Database := dir + 'related.sqlite';
+  FileClose(FileCreate(conn.Database));
+  Run(conn, '', 'sqlite');
+  Undeclared(dir);
+  for dir in [dir] do
+  begin
+    DeleteFile(dir + 'related.sqlite');
+    DeleteFile(dir + 'open.sqlite');
+    DeleteFile(dir + 'shop.sql');
+    RemoveDir(dir);
+  end;
+  p := GetEnvironmentVariable('MKDATA_PGTEST').Split('|');
+  if Length(p) = 5 then
+  begin
+    conn := Default(TDbConn);
+    conn.Host := p[0];
+    conn.Database := p[1];
+    conn.User := p[2];
+    conn.Port := StrToInt(p[4]);
+    Run(conn, p[3], 'postgres');
+  end
+  else WriteLn('PostgreSQL: skipped (MKDATA_PGTEST is not set)');
+  WriteLn('related: ', Passed, '/', Checks, ' checks passed');
+  if Passed <> Checks then Halt(1);
+end.
