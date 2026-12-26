@@ -216,7 +216,7 @@ To be tried when the milestone needs it:
 * PostgreSQL answers `COMMIT` of a failed transaction with success and rolls back. `TDbSession.Commit` raises instead.
 * A wrong password gives no SQLSTATE at connecting. It is classed as *denied* by its English words; a server set to another language gives *other*, with the right message.
 * An SQLite REAL is written with 15 digits, or up to 17 where the number needs them.
-* An SQLite session that only reads is opened read-only, but lacks mksheet's refusal of `ATTACH` and `PRAGMA`. Needed by M6.
+* An SQLite session that only reads is opened read-only; `SelectOnly` also refuses `ATTACH` and `PRAGMA` (added at M6, for statements somebody else wrote).
 * Added to the session of DESIGN section 5: `Exec`, `Dialect`, `Connected`, `ReadOnly`. `Cancel` of a PostgreSQL statement does not reach one that has not started.
 * The table descriptions (`TDbColumn`) come with `uDbCatalog` at M3. Not tried: PostgreSQL 13, `libpq` missing, Windows.
 
@@ -259,7 +259,7 @@ To be tried when the milestone needs it:
 
 ## Database fixes in mksheet since mkdb began
 
-(None yet. List them here from M2 to M6, so that they are carried over.)
+(There were none; the list ends with M6.)
 
 ## Schemas that open and shut (2026-12-26)
 
@@ -267,3 +267,14 @@ To be tried when the milestone needs it:
 * A shut heading says how many tables and views are in it, and is marked when the table being looked at is one of them.
 * A search in "find table" looks in shut schemas too.
 * Which are shut is kept in the settings file for each database.
+
+## M6: mkcalc on mkdb (2026-12-26)
+
+* mksheet has mkdb as its submodule. `uQuerySqlite`, `uQueryPg` and `uQueryMy` keep their interfaces and run on mkdb sessions; the shared part is `uQueryDb`. `PrepareSql` and `SqlName` are mkdb's. `uCatalog`'s statements and `uQueryBuild` stayed as they were.
+* mkcalc's keyring unit is mkdb's, under mkcalc's schema name. A password saved by the old unit is found by the new one (tried with gnome-keyring in a session of its own).
+* Unlike the plan, mkcalc's list of connections (`uDbConn`) stayed: its file differs from that of `uDbConnList`, and changing it would risk the saved ones. It reaches the databases through mksheet, so through mkdb.
+* Added to mkdb for it: `OnWait` (stop a statement from the thread that runs it), SQLite's `SelectOnly`, PostgreSQL's whole error report (`EDbError.Full`).
+* Changed in mkdb, so for mkdata too: PostgreSQL's day-month order is the server's again (it was forced to year-month-day, which would have read a typed date otherwise); MariaDB's certificate check is left to the library when no SSL mode is asked for.
+* Checked by: the existing tests unchanged (mksheet's; mkcalc's self test, 634 checks and one new), a new `queryrefuse_test`, and the same queries run through the old units and the new ones with the output compared.
+* What differs for mkcalc's user: MariaDB's own reserved words are quoted by the query builder; a spatial value shows as "(binary, n bytes)", not as stray characters; a file that is no database is refused even for `select 1`; a PostgreSQL parameter with a zero byte is refused, not cut; a PostgreSQL server set to show intervals otherwise is overridden; the server's list of sessions says "mksheet".
+* Not tried: MySQL itself, TLS, Windows, the Debian package, stopping a query by hand in mkcalc's window.

@@ -2,7 +2,7 @@
 
 A desktop database browser and editor, mainly for PostgreSQL, then MariaDB, also SQLite. Free Pascal, Lazarus / LCL, with the look of mkwrite and mkcalc.
 
-**State (2026-12-26): M1 built; round 1 with people is still to do. M2 done (mkdb). M3 done (browsing PostgreSQL and SQLite, read-only). M4 mostly done. M5 done (MariaDB, reading). What is left: docs/HANDOFF.md.** Read [docs/HANDOFF.md](docs/HANDOFF.md) first.
+**State (2026-12-26): M1 built; round 1 with people is still to do. M2 done (mkdb). M3 done (browsing PostgreSQL and SQLite, read-only). M4 mostly done. M5 done (MariaDB, reading). M6 done (mkcalc uses mkdb). What is left: docs/HANDOFF.md.** Read [docs/HANDOFF.md](docs/HANDOFF.md) first.
 
 `make test` runs everything; `make gui` builds `build/mkdata`.
 
@@ -20,7 +20,7 @@ A desktop database browser and editor, mainly for PostgreSQL, then MariaDB, also
 
 - Approachability is the first goal: what can be done is **visible** on screen, not only few clicks away. Technical terms are fine when shown with plain words, so that a task can be done before the term is learned.
 - A view is about one table; adding a column never changes which lines there are or how many.
-- mkcalc stays read-only. Do not change its database code before M6.
+- mkcalc stays read-only. Its database code is on mkdb (M6); the writing code stays out of mkdb.
 - Never test against the owner's own database servers; use throwaway ones (PLAN, Tests). No real data, names, hosts or passwords in the repository.
 - Linux first; do nothing that makes Windows hard later.
 - The GUI is Lazarus / LCL with mkgui, so the Python tkinter look in the global instructions does not apply.
