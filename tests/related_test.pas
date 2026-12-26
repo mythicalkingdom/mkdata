@@ -1,13 +1,13 @@
 { Related columns on a real database, against PLAN's M4: whatever is added, the lines and their number stay; totals from
   two relatives are what counting one by one gives; sorting and filtering by related columns reaches every line once;
   the statement that is shown gives the same rows; and links the database does not declare are suggested.
-  SQLite always; PostgreSQL with MKDATA_PGTEST (tools/testdb.sh). }
+  SQLite always; PostgreSQL with MKDATA_PGTEST, MariaDB with MKDATA_MYTEST (tools/testdb.sh). }
 program related_test;
 {$mode objfpc}{$H+}
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  Classes, SysUtils, Math, process, uDbTypes, uDbSession, uDbPg, uDbLite, uDataSource, uViews, uSqlSource;
+  Classes, SysUtils, Math, process, uDbTypes, uDbSession, uSqlText, uDbPg, uDbLite, uDbMy, uDataSource, uViews, uSqlSource;
 
 const
   Orders = 900;                        { more than a few pages }
@@ -179,9 +179,27 @@ begin
   raise Exception.Create('no link from ' + table + '.' + column);
 end;
 
+function Session(const conn: TDbConn): TDbSession;
+begin
+  case conn.Kind of
+    skPostgres: Result := TPgSession.Create;
+    skMysql: Result := TMySession.Create;
+  else
+    Result := TLiteSession.Create;
+  end;
+end;
+
+{ two texts with a mark between them, as each database writes it }
+function Joined(const a, mark, b: string): string;
+begin
+  if Db.Dialect = sdMysql then Result := 'concat(' + a + ', ''' + mark + ''', ' + b + ')'
+  else Result := a + ' || ''' + mark + ''' || ' + b;
+end;
+
 procedure Make(pg: Boolean);
 var
   i, k: Integer;
+  t: string;                           { MariaDB pages a text by counting; a varchar by value, as the others do }
 
   function N(v: Integer; missing: Boolean): string;
   begin
@@ -189,17 +207,26 @@ var
   end;
 
 begin
-  Db.Exec('create table regions(id integer primary key, name text)');
-  Db.Exec('create table people(id integer primary key, name text, manager_id integer references people(id), region_id integer references regions(id))');
-  Db.Exec('create table orders(id integer primary key, buyer integer references people(id), seller integer references people(id), day date)');
-  Db.Exec('create table lines(order_id integer not null references orders(id), line integer not null, qty integer, price numeric(8,2), primary key (order_id, line))');
-  Db.Exec('create table pays(id integer primary key, order_id integer references orders(id), amount numeric(8,2))');
-  Db.Exec('create table tags(id integer primary key, name text)');
-  Db.Exec('create table order_tags(order_id integer not null references orders(id), tag_id integer not null references tags(id), primary key (order_id, tag_id))');
+  if Db.Dialect = sdMysql then t := 'varchar(100)' else t := 'text';
+  { the foreign keys after the columns: MariaDB reads a REFERENCES beside a column and does nothing with it }
+  Db.Exec('create table regions(id integer primary key, name ' + t + ')');
+  Db.Exec('create table people(id integer primary key, name ' + t + ', manager_id integer, region_id integer, ' +
+    'foreign key (manager_id) references people(id), foreign key (region_id) references regions(id))');
+  Db.Exec('create table orders(id integer primary key, buyer integer, seller integer, day date, ' +
+    'foreign key (buyer) references people(id), foreign key (seller) references people(id))');
+  { "lines" is a word MariaDB keeps for itself }
+  if Db.Dialect = sdMysql then Db.Exec('set session sql_mode = concat(@@sql_mode, '',ANSI_QUOTES'')');
+  Db.Exec('create table "lines"(order_id integer not null, line integer not null, qty integer, price numeric(8,2), ' +
+    'primary key (order_id, line), foreign key (order_id) references orders(id))');
+  Db.Exec('create table pays(id integer primary key, order_id integer, amount numeric(8,2), foreign key (order_id) references orders(id))');
+  Db.Exec('create table tags(id integer primary key, name ' + t + ')');
+  Db.Exec('create table order_tags(order_id integer not null, tag_id integer not null, primary key (order_id, tag_id), ' +
+    'foreign key (order_id) references orders(id), foreign key (tag_id) references tags(id))');
   { a second go-between to the tags, with an id of its own: the same tag can be picked twice for one order }
-  Db.Exec('create table picks(id integer primary key, order_id integer references orders(id), tag_id integer references tags(id), qty integer)');
+  Db.Exec('create table picks(id integer primary key, order_id integer, tag_id integer, qty integer, ' +
+    'foreign key (order_id) references orders(id), foreign key (tag_id) references tags(id))');
   { a link of two columns, declared; some rows point nowhere and some hold only half }
-  Db.Exec('create table checks(id integer primary key, order_id integer, line integer, grade integer, foreign key (order_id, line) references lines(order_id, line))');
+  Db.Exec('create table checks(id integer primary key, order_id integer, line integer, grade integer, foreign key (order_id, line) references "lines"(order_id, line))');
   { the same two names and no declaration: to be suggested }
   Db.Exec('create table parcels(id integer primary key, order_id integer, line integer)');
   Db.BeginWrite;
@@ -209,7 +236,7 @@ begin
   for i := 1 to Orders do
   begin
     Db.Exec(Format('insert into orders values (%d, %s, %s, ''2026-%.2d-%.2d'')', [i, N(1 + i mod 30, i mod 13 = 0), N(1 + i mod 7, i mod 17 = 0), 1 + i mod 12, 1 + i mod 28]));
-    for k := 1 to i mod 4 do Db.Exec(Format('insert into lines values (%d, %d, %d, %d.25)', [i, k, i mod 5 + k, i mod 9]));
+    for k := 1 to i mod 4 do Db.Exec(Format('insert into "lines" values (%d, %d, %d, %d.25)', [i, k, i mod 5 + k, i mod 9]));
     for k := 1 to i mod 3 do Db.Exec(Format('insert into pays values (%d, %d, %d.50)', [i * 10 + k, i, k * 3 + i mod 4]));
     if i mod 2 = 0 then Db.Exec(Format('insert into order_tags values (%d, %d)', [i, 1 + i mod 3]));
   end;
@@ -270,7 +297,7 @@ begin
   Insert(PathRef(AddStep(nil, two, True), 'qty'), view.Columns, Length(view.Columns));
   Insert(buyerOfLine, view.Columns, Length(view.Columns));
   got := Walk(src, view, ['id'], [view.Columns[High(view.Columns) - 1], buyerOfLine]);
-  truth := Ask('select c.id, l.qty, p.name from checks c left join lines l on l.order_id = c.order_id and l.line = c.line ' +
+  truth := Ask('select c.id, l.qty, p.name from checks c left join "lines" l on l.order_id = c.order_id and l.line = c.line ' +
     'left join orders o on o.id = l.order_id left join people p on p.id = o.buyer order by c.id');
   Check(got.Text = truth.Text, name + ': one relative by two columns, and on from it; none where a half is NULL');
   shown := Ask(src.SqlText(view));
@@ -286,8 +313,8 @@ begin
   Insert(count_, view.Columns, Length(view.Columns));
   Insert(grades, view.Columns, Length(view.Columns));
   got := Walk(src, view, ['order_id', 'line'], [count_, grades]);
-  truth := Ask('select l.order_id || ''/'' || l.line, (select count(*) from checks c where c.order_id = l.order_id and c.line = l.line), ' +
-    '(select sum(grade) from checks c where c.order_id = l.order_id and c.line = l.line) from lines l order by l.order_id, l.line');
+  truth := Ask('select ' + Joined('l.order_id', '/', 'l.line') + ', (select count(*) from checks c where c.order_id = l.order_id and c.line = l.line), ' +
+    '(select sum(grade) from checks c where c.order_id = l.order_id and c.line = l.line) from "lines" l order by l.order_id, l.line');
   Check(got.Text = truth.Text, name + ': how many and their total, matched on both columns');
   got.Free;
   truth.Free;
@@ -328,7 +355,7 @@ begin
     Sleep(1);
     Inc(wrong);
   until (tried >= 0) or (wrong > 10000);
-  truth := Ask('select count(*) from parcels p where exists (select 1 from lines l where l.order_id = p.order_id and l.line = p.line)');
+  truth := Ask('select count(*) from parcels p where exists (select 1 from "lines" l where l.order_id = p.order_id and l.line = p.line)');
   Check((tried = 40) and (found_ = StrToInt(truth[0])) and (found_ < 40), Format('%s: checked on the pair: %d of %d, truly %s', [name, found_, tried, truth[0]]));
   truth.Free;
 end;
@@ -402,7 +429,7 @@ var
   end;
 
 begin
-  if conn.Kind = skSqlite then Db := TLiteSession.Create else Db := TPgSession.Create;
+  Db := Session(conn);
   Db.Connect(conn, password, False);
   Make(conn.Kind = skPostgres);
   src := TSqlSource.Create(name, conn, password);
@@ -452,7 +479,7 @@ begin
   Insert(sum_, view.Columns, Length(view.Columns));
   Insert(paid, view.Columns, Length(view.Columns));
   got := Walk(src, view, ['id'], [count_, sum_, paid]);
-  Load_('select o.id, (select count(*) from lines where order_id = o.id), (select sum(qty) from lines where order_id = o.id), ' +
+  Load_('select o.id, (select count(*) from "lines" where order_id = o.id), (select sum(qty) from "lines" where order_id = o.id), ' +
     '(select sum(amount) from pays where order_id = o.id) from orders o order by o.id');
   wrong := Abs(got.Count - truth.Count);
   for i := 0 to Min(got.Count, truth.Count) - 1 do
@@ -489,7 +516,7 @@ begin
   v.Order[2].Desc := False;
   got := Walk(src, v, ['id'], []);
   Load_('select o.id from orders o left join people p on p.id = o.buyer order by p.name, (select sum(amount) from pays where order_id = o.id) desc, ' +
-    '(select count(*) from lines where order_id = o.id), o.id');
+    '(select count(*) from "lines" where order_id = o.id), o.id');
   Check((got.Count = Orders) and Once(got) and (got.Text = truth.Text), Format('%s: sorted by a name and two numbers, every line once (%d)', [name, got.Count]));
   plain := Ask(src.SqlText(v));
   wrong := Abs(plain.Count - got.Count);
@@ -505,8 +532,8 @@ begin
   f.Values := [uDataSource.DbValue('6')];
   v.Filter := [f];
   got := Walk(src, v, ['id'], []);
-  Load_('select o.id from orders o left join people p on p.id = o.buyer where (select sum(qty) from lines where order_id = o.id) >= 6 ' +
-    'order by p.name, (select sum(amount) from pays where order_id = o.id) desc, (select count(*) from lines where order_id = o.id), o.id');
+  Load_('select o.id from orders o left join people p on p.id = o.buyer where (select sum(qty) from "lines" where order_id = o.id) >= 6 ' +
+    'order by p.name, (select sum(amount) from pays where order_id = o.id) desc, (select count(*) from "lines" where order_id = o.id), o.id');
   Check((got.Count > 200) and (got.Text = truth.Text), Format('%s: filtered by a total (%d)', [name, got.Count]));
   got.Free;
   f.Ref := buyerName;
@@ -556,13 +583,21 @@ var
   got: string;
   rows: TRowset;
 begin
-  if conn.Kind = skSqlite then db_ := TLiteSession.Create else db_ := TPgSession.Create;
+  db_ := Session(conn);
   db_.Connect(conn, password, False);
   db_.Exec('create table bigs(id integer primary key)');
-  db_.Exec('create table bits(id integer primary key, big_id integer references bigs(id))');
+  db_.Exec('create table bits(id integer primary key, big_id integer, foreign key (big_id) references bigs(id))');
   db_.BeginWrite;
-  db_.Exec(Format('insert into bigs with recursive n(i) as (select 1 union all select i + 1 from n where i < %d) select i from n', [Big div 10]));
-  db_.Exec(Format('insert into bits with recursive n(i) as (select 1 union all select i + 1 from n where i < %d) select i, 1 + i %% %d from n', [Big, Big div 10 - 1]));
+  if conn.Kind = skMysql then
+  begin
+    db_.Exec(Format('insert into bigs select seq from seq_1_to_%d', [Big div 10]));
+    db_.Exec(Format('insert into bits select seq, 1 + seq %% %d from seq_1_to_%d', [Big div 10 - 1, Big]));
+  end
+  else
+  begin
+    db_.Exec(Format('insert into bigs with recursive n(i) as (select 1 union all select i + 1 from n where i < %d) select i from n', [Big div 10]));
+    db_.Exec(Format('insert into bits with recursive n(i) as (select 1 union all select i + 1 from n where i < %d) select i, 1 + i %% %d from n', [Big, Big div 10 - 1]));
+  end;
   db_.Commit;
   if conn.Kind = skPostgres then db_.Exec('analyze');
   src := TSqlSource.Create(name, conn, password);
@@ -584,6 +619,89 @@ begin
   rows.Free;
   src.Free;
   db_.Free;
+end;
+
+{ a shop without one declared foreign key: what names can give is suggested, and the false one is shown up }
+procedure Suggested(const conn: TDbConn; const password, name: string);
+var
+  src: TSqlSource;
+  links: TLinks;
+  l: TLink;
+  found_, tried, i: Integer;
+  s, keys: string;
+  one: TStringList;
+begin
+  src := TSqlSource.Create('open shop', conn, password);
+  Settle(src);
+  Check(src.Ready and (Length(src.Links) = 0), name + ': nothing is declared, and nothing is used by itself');
+  links := SuggestLinks(src);
+  keys := '';
+  for l in links do keys := keys + LinkKey(l) + ' ';
+  for s in TStringArray.Create('orders.customer_id>customers.id', 'order_lines.order_id>orders.id', 'customers.region_id>regions.id') do
+    Check(Pos(s, keys) > 0, name + ': suggested ' + s);
+  one := TStringList.Create;
+  for l in links do
+  begin
+    src.CheckLink(l, 1000, found_, tried);
+    Settle(src);
+    src.CheckLink(l, 1000, found_, tried);
+    one.Add(Format('%s %d/%d', [LinkKey(l), found_, tried]));
+  end;
+  found_ := 0;
+  for i := 0 to one.Count - 1 do
+    if Pos('returns.code>', one[i]) = 1 then
+    begin
+      s := Copy(one[i], Pos(' ', one[i]) + 1, 99);
+      if StrToInt(Copy(s, 1, Pos('/', s) - 1)) * 2 < StrToInt(Copy(s, Pos('/', s) + 1, 99)) then Inc(found_);
+    end;
+  Check(found_ > 0, name + ': the false suggestion on returns.code does not fit its data: ' + one.CommaText);
+  one.Free;
+  src.Free;
+end;
+
+{ MariaDB: the same shop in a database of its own, in tables that cannot declare a foreign key }
+procedure UndeclaredMy(const conn: TDbConn; const password, dir: string);
+var
+  script: TStringList;
+  run_: TProcess;
+  i: Integer;
+  output: string;
+  there: TDbConn;
+  s: TDbSession;
+begin
+  s := Session(conn);
+  s.Connect(conn, password, False);
+  s.Exec('create database mkdata_open');
+  s.Free;
+  there := conn;
+  there.Database := 'mkdata_open';
+  if not RunCommand('python3', ['-I', 'tools/mkshop.py', '--sql', dir + 'my.sql', '--dialect', 'maria'], output) then
+  begin
+    Check(False, 'mariadb: the sample shop could be written');
+    exit;
+  end;
+  script := TStringList.Create;
+  script.LoadFromFile(dir + 'my.sql');
+  for i := script.Count - 1 downto 0 do
+    if Pos(' add foreign key ', script[i]) > 0 then script.Delete(i);
+  script.Insert(0, 'set default_storage_engine = Aria;');
+  script.SaveToFile(dir + 'my.sql');
+  script.Free;
+  run_ := TProcess.Create(nil);
+  try
+    run_.Executable := 'mariadb';
+    run_.Parameters.AddStrings(['--no-defaults', '--skip-ssl', '--default-character-set=utf8mb4', '-h', there.Host,
+      '-P', IntToStr(there.Port), '-u', there.User, there.Database, '-e', 'source ' + dir + 'my.sql']);
+    for i := 1 to GetEnvironmentVariableCount do run_.Environment.Add(GetEnvironmentString(i));
+    run_.Environment.Add('MYSQL_PWD=' + password);
+    run_.Options := [poWaitOnExit];
+    run_.Execute;
+    Check(run_.ExitStatus = 0, 'mariadb: the shop without foreign keys is made');
+  finally
+    run_.Free;
+  end;
+  DeleteFile(dir + 'my.sql');
+  Suggested(there, password, 'mariadb, Aria');
 end;
 
 { the sample shop with every foreign key taken away: what names can give is suggested, and the false one is shown up }
@@ -621,32 +739,7 @@ begin
   conn := Default(TDbConn);
   conn.Kind := skSqlite;
   conn.Database := dir + 'open.sqlite';
-  src := TSqlSource.Create('open shop', conn, '');
-  Settle(src);
-  Check(src.Ready and (Length(src.Links) = 0), 'nothing is declared, and nothing is used by itself');
-  links := SuggestLinks(src);
-  keys := '';
-  for l in links do keys := keys + LinkKey(l) + ' ';
-  for s in TStringArray.Create('orders.customer_id>customers.id', 'order_lines.order_id>orders.id', 'customers.region_id>regions.id') do
-    Check(Pos(s, keys) > 0, 'suggested: ' + s);
-  one := TStringList.Create;
-  for l in links do
-  begin
-    src.CheckLink(l, 1000, found_, tried);
-    Settle(src);
-    src.CheckLink(l, 1000, found_, tried);
-    one.Add(Format('%s %d/%d', [LinkKey(l), found_, tried]));
-  end;
-  found_ := 0;
-  for i := 0 to one.Count - 1 do
-    if Pos('returns.code>', one[i]) = 1 then
-    begin
-      s := Copy(one[i], Pos(' ', one[i]) + 1, 99);
-      if StrToInt(Copy(s, 1, Pos('/', s) - 1)) * 2 < StrToInt(Copy(s, Pos('/', s) + 1, 99)) then Inc(found_);
-    end;
-  Check(found_ > 0, 'the false suggestion on returns.code does not fit its data: ' + one.CommaText);
-  one.Free;
-  src.Free;
+  Suggested(conn, '', 'sqlite');
 end;
 
 var
@@ -663,7 +756,6 @@ begin
   Run(conn, '', 'sqlite');
   Speed(conn, '', 'sqlite');
   Undeclared(dir);
-  for dir in [dir] do
   begin
     DeleteFile(dir + 'related.sqlite');
     DeleteFile(dir + 'open.sqlite');
@@ -682,6 +774,23 @@ begin
     Speed(conn, p[3], 'postgres');
   end
   else WriteLn('PostgreSQL: skipped (MKDATA_PGTEST is not set)');
+  p := GetEnvironmentVariable('MKDATA_MYTEST').Split('|');
+  if Length(p) = 5 then
+  begin
+    conn := Default(TDbConn);
+    conn.Kind := skMysql;
+    conn.Host := p[0];
+    conn.Database := p[1];
+    conn.User := p[2];
+    conn.Port := StrToInt(p[4]);
+    Run(conn, p[3], 'mariadb');
+    Speed(conn, p[3], 'mariadb');
+    dir := GetTempDir + 'mkdata-related-my-' + IntToStr(GetProcessID) + PathDelim;
+    ForceDirectories(dir);
+    UndeclaredMy(conn, p[3], dir);
+    RemoveDir(dir);
+  end
+  else WriteLn('MariaDB: skipped (MKDATA_MYTEST is not set)');
   WriteLn('related: ', Passed, '/', Checks, ' checks passed');
   if Passed <> Checks then Halt(1);
 end.

@@ -16,7 +16,7 @@ function RunSelfTest(f: TDataMain; const shot: string): Integer;
 implementation
 
 uses
-  Classes, SysUtils, Types, Forms, Controls, Graphics, StdCtrls, LCLType, uTheme, uSaved, uGrid, Process, ExtCtrls, Math, uPage, uSqlSource, uDbTypes, uDbSession, uDbPg, uDbLite, uDbConnList, uConnDlg,
+  Classes, SysUtils, Types, Forms, Controls, Graphics, StdCtrls, LCLType, uTheme, uSaved, uGrid, Process, ExtCtrls, Math, uPage, uSqlSource, uDbTypes, uDbSession, uDbPg, uDbLite, uDbMy, uDbConnList, uConnDlg,
   uDataSource, uViews, uState, uScreens, uRowModel, uVersion;
 
 type
@@ -229,7 +229,9 @@ end;
 { where the open shop keeps its choices about links }
 function LinkStore: string;
 begin
-  if ShopDb then Result := 'pg ' + ShopSaved.Conn.Host + ' ' + IntToStr(ShopSaved.Conn.Port) + ' ' + ShopSaved.Conn.Database
+  if ShopDb and (ShopSaved.Conn.Kind = skMysql) then
+    Result := 'my ' + ShopSaved.Conn.Host + ' ' + IntToStr(ShopSaved.Conn.Port) + ' ' + ShopSaved.Conn.Database
+  else if ShopDb then Result := 'pg ' + ShopSaved.Conn.Host + ' ' + IntToStr(ShopSaved.Conn.Port) + ' ' + ShopSaved.Conn.Database
   else Result := 'sample';
 end;
 
@@ -785,42 +787,68 @@ end;
 
 {$I uSelfTestDb.inc}
 
-{ A1 to A13 and V1 to V8 again, on the sample shop in a PostgreSQL database of its own }
-procedure ShopOnPostgres;
+{ A1 to A13 and V1 to V8 again, on the sample shop in a database of its own on a server }
+procedure ShopOnServer(kind: TDbServerKind);
 var
   p: TStringArray;
   db: TDbSession;
   conn: TDbConn;
   script, output: string;
   run: TProcess;
+  d: TConnDialog;
   i, size: Integer;
+  name, variable, database, dialect: string;
 begin
-  p := GetEnvironmentVariable('MKDATA_PGTEST').Split('|');
+  if kind = skPostgres then
+  begin
+    name := 'postgres';
+    variable := 'MKDATA_PGTEST';
+    database := 'shop';
+  end
+  else
+  begin
+    name := 'mariadb';
+    variable := 'MKDATA_MYTEST';
+    database := 'mkdata_shop';                 { the test user may make databases of such names only }
+  end;
+  p := GetEnvironmentVariable(variable).Split('|');
   if Length(p) <> 5 then
   begin
-    WriteLn('  the tasks on PostgreSQL: skipped (MKDATA_PGTEST is not set)');
+    WriteLn('  the tasks on ', name, ': skipped (', variable, ' is not set)');
     exit;
   end;
-  Where := 'shop on postgres';
+  Where := 'shop on ' + name;
   conn := Default(TDbConn);
+  conn.Kind := kind;
   conn.Host := p[0];
   conn.Database := p[1];
   conn.User := p[2];
   conn.Port := StrToInt(p[4]);
-  db := TPgSession.Create;
+  if kind = skPostgres then db := TPgSession.Create else db := TMySession.Create;
   db.Connect(conn, p[3], False);
-  db.Exec('create database shop');
+  db.Exec('create database ' + database);
   db.Free;
-  conn.Database := 'shop';
+  conn.Database := database;
   script := GetTempDir + 'mkdata-shop-' + IntToStr(GetProcessID) + '.sql';
-  Check('the shop is written for PostgreSQL', RunCommand('python3', ['-I', 'tools/mkshop.py', '--sql', script, '--dialect', 'pg'], output));
+  if kind = skPostgres then dialect := 'pg' else dialect := 'maria';
+  Check('the shop is written for the server', RunCommand('python3', ['-I', 'tools/mkshop.py', '--sql', script, '--dialect', dialect], output));
   run := TProcess.Create(nil);
   try
-    run.Executable := 'psql';
-    run.Parameters.AddStrings(['-X', '-q', '-v', 'ON_ERROR_STOP=1', '-h', conn.Host, '-p', IntToStr(conn.Port), '-U', conn.User,
-      '-d', conn.Database, '-f', script]);
     for i := 1 to GetEnvironmentVariableCount do run.Environment.Add(GetEnvironmentString(i));
-    run.Environment.Add('PGPASSWORD=' + p[3]);
+    if kind = skPostgres then
+    begin
+      run.Executable := 'psql';
+      run.Parameters.AddStrings(['-X', '-q', '-v', 'ON_ERROR_STOP=1', '-h', conn.Host, '-p', IntToStr(conn.Port), '-U', conn.User,
+        '-d', conn.Database, '-f', script]);
+      run.Environment.Add('PGPASSWORD=' + p[3]);
+    end
+    else
+    begin
+      run.Executable := 'mariadb';
+      run.Parameters.AddStrings(['--no-defaults', '--skip-ssl', '--default-character-set=utf8mb4', '-h', conn.Host,
+        '-P', IntToStr(conn.Port), '-u', conn.User, conn.Database, '-e', 'source ' + script]);
+      run.Environment.Add('MYSQL_PWD=' + p[3]);
+    end;
     run.Options := [poWaitOnExit];
     run.Execute;
     Check('and loaded', run.ExitStatus = 0);
@@ -835,11 +863,20 @@ begin
   ShopSaved.Conn := conn;
   ShopPassword := p[3];
   ShopDb := True;
+  { the dialog keeps the kind of server }
+  d := TConnDialog.Create(M);
+  try
+    d.Fill(ShopSaved);
+    Check('the connection dialog keeps the kind', (d.Read.Conn.Kind = kind) and (d.Read.Conn.Port = conn.Port)
+      and (d.Read.Conn.User = conn.User) and (d.Wrong = ''));
+  finally
+    d.Free;
+  end;
   for size := 0 to 1 do
   begin
     if size = 0 then M.SetBounds(M.Left, M.Top, S_(1200), S_(800)) else M.SetBounds(M.Left, M.Top, S_(1000), S_(700));
     Application.ProcessMessages;
-    Where := 'postgres ' + IntToStr(M.ClientWidth) + ' × ' + IntToStr(M.ClientHeight);
+    Where := name + ' ' + IntToStr(M.ClientWidth) + ' × ' + IntToStr(M.ClientHeight);
     Tasks;
     RecordAndRest;
     NamedViews;
@@ -904,7 +941,8 @@ begin
 
   if shot <> '' then ShotBase := ChangeFileExt(shot, '');
   Databases;
-  ShopOnPostgres;
+  ShopOnServer(skPostgres);
+  ShopOnServer(skMysql);
 
   WriteLn(Total - Fails, '/', Total, ' checks passed');
   Result := Fails;

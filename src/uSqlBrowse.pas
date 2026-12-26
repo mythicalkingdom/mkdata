@@ -13,6 +13,7 @@ type
     Name: string;
     Kind: uDataSource.TDbKind;
     NotNull, Binary: Boolean;
+    OffsetOnly: Boolean;               { sorted by it, a page is found by counting, not from a value (MariaDB) }
     Raw: Boolean;                      { written unquoted (SQLite's rowid) }
     Ref: TColRef;                      { a related column: what it is.  Empty path: the table's own }
     Expr: string;                      { in the statement that is shown: how the column is written; '' by its name }
@@ -62,11 +63,16 @@ function ValuesSql(const b: TBrowse; const view: TView; column, limit: Integer; 
 { all rows of the view as shown, to be read, or run elsewhere }
 function ShownSql(const b: TBrowse; const view: TView): string;
 
+{ a text as it is written into SQL that is shown }
+function QuotedText(dialect: TSqlDialect; const s: string): string;
+
 implementation
 
-function Quote(const s: string): string;
+function QuotedText(dialect: TSqlDialect; const s: string): string;
 begin
-  Result := '''' + StringReplace(s, '''', '''''', [rfReplaceAll]) + '''';
+  Result := s;
+  if dialect = sdMysql then Result := StringReplace(Result, '\', '\\', [rfReplaceAll]);
+  Result := '''' + StringReplace(Result, '''', '''''', [rfReplaceAll]) + '''';
 end;
 
 function TBinder.Put(const v: uDbTypes.TDbValue): string;
@@ -85,7 +91,7 @@ begin
     uDbTypes.dkInteger, uDbTypes.dkDecimal, uDbTypes.dkFloat:
       begin
         Val(v.Text, d, code);
-        if code = 0 then Result := v.Text else Result := Quote(v.Text);
+        if code = 0 then Result := v.Text else Result := QuotedText(Dialect, v.Text);
       end;
     uDbTypes.dkBool:
       if Dialect = sdPostgres then
@@ -100,7 +106,7 @@ begin
         if Dialect = sdPostgres then Result := '''\x' + Result + '''' else Result := 'x''' + Result + '''';
       end;
   else
-    Result := Quote(v.Text);
+    Result := QuotedText(Dialect, v.Text);
   end;
 end;
 

@@ -34,6 +34,9 @@ function AskForPassword(const database, why: string; canKeep: Boolean; out passw
 implementation
 
 const
+  { in the order of the list }
+  KindNames: array[0..2] of string = ('PostgreSQL server', 'MariaDB or MySQL server', 'SQLite file');
+  Kinds: array[0..2] of TDbServerKind = (skPostgres, skMysql, skSqlite);
   SslModes: array[0..4] of string = ('prefer', 'require', 'verify-ca', 'verify-full', 'disable');
 
 function NewLabel(owner: TWinControl; const s: string; y: Integer): TLabel;
@@ -79,8 +82,7 @@ begin
   FKind.Parent := Self;
   FKind.Style := csDropDownList;
   FKind.SetBounds(S_(124), Row, S_(300), S_(30));
-  FKind.Items.Add('PostgreSQL server');
-  FKind.Items.Add('SQLite file');
+  for s in KindNames do FKind.Items.Add(s);
   FKind.ItemIndex := 0;
   FKind.OnChange := @KindChanged;
   FLabels[0] := NewLabel(Self, 'Server', y);
@@ -140,7 +142,8 @@ var
   server: Boolean;
   i: Integer;
 begin
-  server := FKind.ItemIndex = 0;
+  server := Kinds[FKind.ItemIndex] <> skSqlite;
+  if Kinds[FKind.ItemIndex] = skMysql then FPort.TextHint := '3306' else FPort.TextHint := '5432';
   for i := 0 to High(FLabels) do FLabels[i].Enabled := server;
   FHost.Enabled := server;
   FPort.Enabled := server;
@@ -169,7 +172,8 @@ var
   i: Integer;
 begin
   FName.Text := saved.Name;
-  FKind.ItemIndex := Ord(saved.Conn.Kind = skSqlite);
+  for i := 0 to High(Kinds) do
+    if Kinds[i] = saved.Conn.Kind then FKind.ItemIndex := i;
   FHost.Text := saved.Conn.Host;
   if saved.Conn.Port > 0 then FPort.Text := IntToStr(saved.Conn.Port);
   FDatabase.Text := saved.Conn.Database;
@@ -184,9 +188,9 @@ function TConnDialog.Read: TDbSaved;
 begin
   Result := Default(TDbSaved);
   Result.Name := Trim(FName.Text);
-  if FKind.ItemIndex = 1 then Result.Conn.Kind := skSqlite else Result.Conn.Kind := skPostgres;
+  Result.Conn.Kind := Kinds[FKind.ItemIndex];
   Result.Conn.Database := Trim(FDatabase.Text);
-  if Result.Conn.Kind = skPostgres then
+  if Result.Conn.Kind <> skSqlite then
   begin
     Result.Conn.Host := Trim(FHost.Text);
     Result.Conn.Port := StrToIntDef(Trim(FPort.Text), 0);
@@ -207,9 +211,9 @@ function TConnDialog.Wrong: string;
 begin
   Result := '';
   if Trim(FDatabase.Text) = '' then Result := 'Which database? Fill in "Database".'
-  else if (FKind.ItemIndex = 0) and (Trim(FPort.Text) <> '') and (StrToIntDef(Trim(FPort.Text), 0) <= 0) then
+  else if (Kinds[FKind.ItemIndex] <> skSqlite) and (Trim(FPort.Text) <> '') and (StrToIntDef(Trim(FPort.Text), 0) <= 0) then
     Result := 'The port is a number.'
-  else if (FKind.ItemIndex = 1) and not FileExists(Trim(FDatabase.Text)) then Result := 'There is no such file.';
+  else if (Kinds[FKind.ItemIndex] = skSqlite) and not FileExists(Trim(FDatabase.Text)) then Result := 'There is no such file.';
 end;
 
 procedure TConnDialog.OkClick(Sender: TObject);

@@ -241,8 +241,12 @@ begin
     c := FSaved[i].Conn;
     Result.Names[i] := FSaved[i].Name;
     if c.Kind = skSqlite then Result.Kinds[i] := 'SQLite file  ' + c.Database
-    else if c.Host = '' then Result.Kinds[i] := 'PostgreSQL  ' + c.Database + ' on this computer'
-    else Result.Kinds[i] := 'PostgreSQL  ' + c.Database + ' on ' + c.Host;
+    else
+    begin
+      if c.Kind = skMysql then Result.Kinds[i] := 'MariaDB  ' else Result.Kinds[i] := 'PostgreSQL  ';
+      if c.Host = '' then Result.Kinds[i] := Result.Kinds[i] + c.Database + ' on this computer'
+      else Result.Kinds[i] := Result.Kinds[i] + c.Database + ' on ' + c.Host;
+    end;
   end;
   Result.Error := FStartError;
   if FOpening <> nil then Result.Connecting := FOpeningSaved.Name;
@@ -274,7 +278,7 @@ var
 begin
   FResume := False;
   password := '';
-  if not Quiet and not FSaved[i].AskPassword and (FSaved[i].Conn.Kind = skPostgres) then
+  if not Quiet and not FSaved[i].AskPassword and (FSaved[i].Conn.Kind <> skSqlite) then
     password := KeyringLookup(AccountOf(FSaved[i].Conn));
   FKeepPassword := False;
   StartOpen(FSaved[i], password);
@@ -328,6 +332,7 @@ var
   ch: Char;
 begin
   if c.Kind = skSqlite then Result := 'sqlite ' + c.Database
+  else if c.Kind = skMysql then Result := 'my ' + c.Host + ' ' + IntToStr(c.Port) + ' ' + c.Database
   else Result := 'pg ' + c.Host + ' ' + IntToStr(c.Port) + ' ' + c.Database;
   for ch in ['=', '[', ']', #10, #13] do Result := StringReplace(Result, ch, '_', [rfReplaceAll]);
 end;
@@ -362,7 +367,7 @@ begin
   begin
     FStartError := FOpening.Failure;
     if FOpening.NeedPassword and (FOpeningPassword = '') then FStartError := FOpeningSaved.Name + ' needs a password.';
-    keep := FOpening.NeedPassword and (FOpeningSaved.Conn.Kind = skPostgres) and not Quiet;
+    keep := FOpening.NeedPassword and (FOpeningSaved.Conn.Kind <> skSqlite) and not Quiet;
     FreeAndNil(FOpening);
     ShowAll;
     if keep then

@@ -227,7 +227,12 @@ var
   job: TCatalogJob;
 begin
   FTitle := aTitle;
-  if conn.Kind = skPostgres then FDialect := sdPostgres else FDialect := sdSqlite;
+  case conn.Kind of
+    skPostgres: FDialect := sdPostgres;
+    skMysql: FDialect := sdMysql;
+  else
+    FDialect := sdSqlite;
+  end;
   FTables := TStringList.Create;
   FTables.OwnsObjects := True;
   FTables.CaseSensitive := True;
@@ -331,6 +336,7 @@ begin
       b.NotNull := col.NotNull;
       b.Binary := c.Columns[i].Kind = uDbTypes.dkBinary;
       b.Raw := False;
+      b.OffsetOnly := c.Columns[i].OffsetOnly;
       t.Browse.Columns[i] := b;
     end;
     SetLength(t.Info.Key, Length(c.Key));
@@ -350,6 +356,7 @@ begin
       b.NotNull := True;
       b.Binary := False;
       b.Raw := True;
+      b.OffsetOnly := False;
       t.Browse.Columns[k] := b;
       SetLength(t.Browse.Key, 1);
       t.Browse.Key[0] := k;
@@ -366,23 +373,26 @@ begin
   BuildLinks;
 end;
 
-{ a list of names as a foreign key is written: PostgreSQL quotes where needed, SQLite (by mkdb) not at all }
+{ a list of names as a foreign key is written: PostgreSQL quotes where needed, MariaDB (by mkdb) always, in its own marks,
+  SQLite (by mkdb) not at all }
 function NamesIn(const s: string; var at: Integer; dialect: TSqlDialect; stop: TSysCharSet): TStringArray;
 var
   one: string;
+  q: Char;
 begin
   Result := nil;
   one := '';
+  if dialect = sdMysql then q := '`' else q := '"';
   while (at <= Length(s)) and not (s[at] in stop) do
   begin
-    if (s[at] = '"') and (dialect = sdPostgres) then
+    if (s[at] = q) and (dialect <> sdSqlite) then
     begin
       Inc(at);
       while at <= Length(s) do
       begin
-        if s[at] = '"' then
+        if s[at] = q then
         begin
-          if (at < Length(s)) and (s[at + 1] = '"') then Inc(at) else break;
+          if (at < Length(s)) and (s[at + 1] = q) then Inc(at) else break;
         end;
         one := one + s[at];
         Inc(at);
@@ -453,10 +463,10 @@ begin
       if Copy(text, at, Length(Mid)) = Mid then
       begin
         Inc(at, Length(Mid));
-        if FDialect = sdPostgres then
+        if FDialect <> sdSqlite then
           while (at <= Length(text)) and (text[at] <> '(') do
           begin
-            if text[at] <> '"' then target := target + text[at];
+            if not (text[at] in ['"', '`']) then target := target + text[at];
             Inc(at);
           end
         else
@@ -593,8 +603,9 @@ var
     for k := 0 to High(s.Info.Key) do Insert(s.Info.Columns[s.Info.Key[k]].Name, cols, Length(cols));
     if Length(cols) = 0 then cols := reached;
     Result := Named(alias, s.Browse, cols[0]);
+    { MariaDB counts distinct lists as they stand; in PostgreSQL they are made one row; SQLite takes one value only }
     for k := 1 to High(cols) do
-      if FDialect = sdPostgres then Result := Result + ', ' + Named(alias, s.Browse, cols[k])
+      if FDialect <> sdSqlite then Result := Result + ', ' + Named(alias, s.Browse, cols[k])
       else Result := Result + ' || char(31) || ' + Named(alias, s.Browse, cols[k]);
     if (FDialect = sdPostgres) and (Length(cols) > 1) then Result := '(' + Result + ')';
   end;
@@ -613,7 +624,7 @@ var
   end;
 
   { the column of a related ref, as an expression; '' when the way is gone }
-  function Expression(const r: TColRef; out kind: uDataSource.TDbKind; out binary: Boolean): string;
+  function Expression(const r: TColRef; out kind: uDataSource.TDbKind; out binary, offsetOnly: Boolean): string;
   var
     i, k, c: Integer;
     here, there: TSqlTable;
@@ -625,6 +636,7 @@ var
     Result := '';
     kind := uDataSource.dkInteger;
     binary := False;
+    offsetOnly := False;
     here := t;
     alias := 't';
     key := '';
@@ -652,6 +664,7 @@ var
       if (c < 0) or (r.Summary <> suNone) then exit;
       kind := here.Browse.Columns[c].Kind;
       binary := here.Browse.Columns[c].Binary;
+      offsetOnly := here.Browse.Columns[c].OffsetOnly;
       exit(Named(alias, here.Browse, r.Column));
     end;
     if r.Summary = suNone then exit;
@@ -704,6 +717,7 @@ var
       c := ColumnOf(here.Browse, r.Column);
       if c < 0 then exit('');
       what := Named(alias, here.Browse, r.Column);
+      offsetOnly := here.Browse.Columns[c].OffsetOnly;
       case r.Summary of
         suSum: what := 'sum(' + what + ')';
         suAverage: what := 'round(avg(' + what + '), 2)';
@@ -761,7 +775,7 @@ var
       c := here.Browse.Key[k];
       if here.Browse.Columns[c].Raw then one := alias + '.' + here.Browse.Columns[c].Name
       else one := alias + '.' + SqlName(FDialect, here.Browse.Columns[c].Name);
-      on_ := on_ + ' and ' + one + ' = ''' + StringReplace(values[k], '''', '''''', [rfReplaceAll]) + '''';
+      on_ := on_ + ' and ' + one + ' = ' + QuotedText(FDialect, values[k]);
     end;
     Result := 'exists (select 1 from ' + from + ' where ' + on_ + ')';
   end;
@@ -790,7 +804,7 @@ begin
     for i := 0 to High(refs) do
     begin
       col := Default(TBrowseColumn);
-      expr := Expression(refs[i], col.Kind, col.Binary);
+      expr := Expression(refs[i], col.Kind, col.Binary, col.OffsetOnly);
       if expr = '' then continue;
       { named as the screen names it, so that the statement can be read }
       heading := ColTitle(Self, refs[i]);
@@ -1498,6 +1512,8 @@ function TSqlRowset.AnchorOf(const row: TDbRow): uDbTypes.TDbValues;
 var
   i: Integer;
 begin
+  for i := 0 to High(FSort) do
+    if FBrowse.Columns[FSort[i].Column].OffsetOnly then exit(nil);
   SetLength(Result, Length(FSort));
   for i := 0 to High(FSort) do
   begin

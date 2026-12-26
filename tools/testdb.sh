@@ -61,6 +61,7 @@ flush privileges;
 create database $NAME character set utf8mb4;
 create user '$NAME'@'127.0.0.1' identified by '$pw';
 grant all on $NAME.* to '$NAME'@'127.0.0.1';
+grant all on \`${NAME}\\_%\`.* to '$NAME'@'127.0.0.1';
 alter user 'root'@'localhost' identified by '$rootpw';
 shutdown;
 SQL

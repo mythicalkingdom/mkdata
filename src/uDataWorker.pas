@@ -6,7 +6,7 @@ unit uDataWorker;
 interface
 
 uses
-  Classes, SysUtils, uDbTypes, uDbSession, uDbPg, uDbLite;
+  Classes, SysUtils, uDbTypes, uDbSession, uDbPg, uDbMy, uDbLite;
 
 type
   TJob = class
@@ -69,7 +69,12 @@ constructor TWorker.Create(const conn: TDbConn; const password: string);
 begin
   FConn := conn;
   FPassword := password;
-  if conn.Kind = skPostgres then FSession := TPgSession.Create else FSession := TLiteSession.Create;
+  case conn.Kind of
+    skPostgres: FSession := TPgSession.Create;
+    skMysql: FSession := TMySession.Create;
+  else
+    FSession := TLiteSession.Create;
+  end;
   InitCriticalSection(FLock);
   FWake := RTLEventCreate;
   FWaiting := TFPList.Create;

@@ -2,7 +2,7 @@
 
 A desktop database browser and editor, mainly for PostgreSQL, then MariaDB, also SQLite. Free Pascal, Lazarus / LCL, with the look of mkwrite and mkcalc.
 
-**State (2026-12-26): M1 built; round 1 with people is still to do. M2 done (mkdb). M3 done (browsing PostgreSQL and SQLite, read-only). M4 mostly done (what is left: docs/HANDOFF.md).** Read [docs/HANDOFF.md](docs/HANDOFF.md) first.
+**State (2026-12-26): M1 built; round 1 with people is still to do. M2 done (mkdb). M3 done (browsing PostgreSQL and SQLite, read-only). M4 mostly done. M5 done (MariaDB, reading). What is left: docs/HANDOFF.md.** Read [docs/HANDOFF.md](docs/HANDOFF.md) first.
 
 `make test` runs everything; `make gui` builds `build/mkdata`.
 

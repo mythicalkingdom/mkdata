@@ -4,6 +4,7 @@
 
 * **M0, M2 and M3 are done. M1 is built** but round 1 with people ([ROUND1.md](ROUND1.md)) has not been held.
 * **M3:** PostgreSQL databases and SQLite files are browsed, read-only.
+* **M5:** MariaDB too (`uDbMy` in mkdb). The source tests of M3 and M4 and the window tasks pass on MariaDB 11.8. Not tried: MySQL itself, TLS, the 50 ms slow line, a real server over a VPN.
 * **M4 is mostly built** on real databases: columns, counts and totals from related tables; going there and back; suggested links checked against the data; linking by hand; links of several columns; go-between tables in one step; the page of all links; "only rows with / without"; named views; the SQL of it all.
 * `make test` runs everything on throwaway servers. `tests/related_test.pas` holds most of M4's conditions from [PLAN.md](PLAN.md): the same lines whatever is added, totals equal to those counted apart, paging by related columns, the shown SQL, the sample shop with its foreign keys taken away.
 * The database library is the submodule `mkdb`. To work on it in `../mkdb`, use `MKDB=../mkdb`; `gui/mkdata.lpi` (opening in the Lazarus IDE) points at the submodule. After pushing mkdb, move the submodule and commit it here.
@@ -18,9 +19,9 @@ Left of M4:
 * The owner looks through the suggestions on their own databases without declared keys; the rules for names are then adjusted.
 * Round 2 with people.
 
-A1 to A13 and V1 to V8 now run on the made-up data and on the same shop in PostgreSQL (2026-12-26). What the machine does not settle: V3's question whether one picture answers everything is for people; V5 holds only because the menus have nothing but Quit and Dark (no `uActions` table yet); V6's pictures are looked over by eye.
+A1 to A13 and V1 to V8 now run on the made-up data and on the same shop in PostgreSQL and in MariaDB (2026-12-26). What the machine does not settle: V3's question whether one picture answers everything is for people; V5 holds only because the menus have nothing but Quit and Dark (no `uActions` table yet); V6's pictures are looked over by eye.
 
-Also left out: dragging columns, remembered column widths, tabs; see [NOTES.md](NOTES.md). Then M5, MariaDB.
+Also left out: dragging columns, remembered column widths, tabs; see [NOTES.md](NOTES.md). Then M6 (mkcalc moves to mkdb; see PLAN.md) or step 2 (M7, writing).
 
 ## Asked for, for later
 

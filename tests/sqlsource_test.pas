@@ -1,11 +1,11 @@
 { The source on a real database: every row seen exactly once, the SQL shown gives the same rows, and what the
-  definition says.  SQLite always; PostgreSQL with MKDATA_PGTEST (tools/testdb.sh).  BIG sets the large table's rows. }
+  definition says.  SQLite always; PostgreSQL with MKDATA_PGTEST, MariaDB with MKDATA_MYTEST (tools/testdb.sh).  BIG sets the large table's rows. }
 program sqlsource_test;
 {$mode objfpc}{$H+}
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  Classes, SysUtils, Math, uDbTypes, uDbSession, uSqlText, uDbPg, uDbLite, uDataSource, uViews, uSqlSource;
+  Classes, SysUtils, Math, uDbTypes, uDbSession, uSqlText, uDbPg, uDbLite, uDbMy, uDataSource, uViews, uSqlSource;
 
 type
   TIds = array of Integer;
@@ -192,11 +192,20 @@ var
   v: TView;
   rows: TRowset;
   list: TValueCounts;
-  more, pending, pg: Boolean;
+  more, pending, pg, my: Boolean;
   n, i: Integer;
 
   procedure Fill(const table: string; count: Integer);
   begin
+    { MariaDB sorts a text by its start only, which is paged by counting: varchar is paged by value, as the others }
+    if my then
+    begin
+      Db.Exec('create table ' + table + '(id integer primary key, a integer not null, b integer, c varchar(100), d date, e boolean)');
+      Db.Exec(Format('insert into %s select seq, seq %% 1000, case when seq %% 7 = 0 then null else (seq * 37) %% 101 end, ' +
+        'case when seq %% 11 = 0 then null else concat(''n'', seq %% 500, case when seq %% 13 = 0 then '' o''''Brien %%_'' else '''' end) end, ' +
+        'date_add(''2025-01-01'', interval (seq %% 700) day), seq %% 3 = 0 from seq_1_to_%d', [table, count]));
+      exit;
+    end;
     Db.Exec('create table ' + table + '(id integer primary key, a integer not null, b integer, c text, d date, e boolean)');
     if pg then
       Db.Exec(Format('insert into %s select i, i %% 1000, case when i %% 7 = 0 then null else (i * 37) %% 101 end, ' +
@@ -210,9 +219,16 @@ var
   end;
 
 begin
-  if conn.Kind = skPostgres then Db := TPgSession.Create else Db := TLiteSession.Create;
+  case conn.Kind of
+    skPostgres: Db := TPgSession.Create;
+    skMysql: Db := TMySession.Create;
+  else
+    Db := TLiteSession.Create;
+  end;
   Db.Connect(conn, password, False);
   pg := Db.Dialect = sdPostgres;
+  my := Db.Dialect = sdMysql;
+  if my then Db.Exec('set session sql_mode = concat(@@sql_mode, '',ANSI_QUOTES'')');
   Fill('big', Big);
   Db.Exec('create index big_a on big(a, id)');
   Fill('small', 3001);
@@ -252,12 +268,28 @@ begin
   Filtered(src, [Item('b', foBetween, ['10', '20']), Item('e', foIs, ['1'])], '',
     'b >= 10 and b <= 20 and e = ' + BoolToStr(pg, 'true', '1'), name + ' between and yes/no');
   Filtered(src, [Item('b', foOneOf, ['1', '2', 'NULL'])], '', 'b in (1, 2) or b is null', name + ' one of, with NULL');
-  Filtered(src, [Item('c', foContains, ['O''BRIEN %_'])], '', 'c like ''%Brien \%\_'' escape ''\''', name + ' contains');
+  if my then Filtered(src, [Item('c', foContains, ['O''BRIEN %_'])], '', 'c like ''%Brien \%\_''', name + ' contains')
+  else Filtered(src, [Item('c', foContains, ['O''BRIEN %_'])], '', 'c like ''%Brien \%\_'' escape ''\''', name + ' contains');
   Filtered(src, [Item('c', foNotContains, ['brien'])], '', 'c is not null and lower(c) not like ''%brien%''', name + ' does not contain');
   Filtered(src, [Item('c', foStarts, ['N1'])], '', 'c like ''n1%''', name + ' starts with');
   Filtered(src, [Item('c', foEmpty, [])], '', 'c is null', name + ' is empty');
   Filtered(src, [Item('d', foAtLeast, ['2026-06-01'])], '', 'd >= ''2026-06-01''', name + ' a date');
   Filtered(src, [], 'n42', 'lower(c) like ''%n42%''', name + ' the find box');
+
+  { MariaDB: a FLOAT, an ENUM or a long text cannot continue a page from its value; the rows are the same all the same }
+  if my then
+  begin
+    Db.Exec('create table odd(id integer primary key, f float, e enum(''zebra'', ''ant'', ''mole''), t text)');
+    Db.Exec('insert into odd select seq, case when seq % 9 = 0 then null else (seq % 17) / 3 end, 1 + seq % 3, ' +
+      'repeat(char(97 + seq % 5), 1 + seq % 3) from seq_1_to_1500');
+    src.Free;
+    src := TSqlSource.Create(name, conn, password);
+    Settle(src);
+    v := DefaultView(src, 'odd');
+    Walk(src, Sorted(v, ['f'], [False]), Truth('select id from odd order by f, id'), name + ' by a float', 100);
+    Walk(src, Sorted(v, ['e'], [True]), Truth('select id from odd order by e desc, id'), name + ' by an enum', 100);
+    Walk(src, Sorted(v, ['t', 'f'], [False, True]), Truth('select id from odd order by t, f desc, id'), name + ' by a long text', 100);
+  end;
 
   { the values of a filter's list }
   v := DefaultView(src, 'small');
@@ -334,6 +366,18 @@ begin
     Run(conn, p[3], 'postgres');
   end
   else WriteLn('  PostgreSQL: skipped');
+  p := GetEnvironmentVariable('MKDATA_MYTEST').Split('|');
+  if Length(p) = 5 then
+  begin
+    conn := Default(TDbConn);
+    conn.Kind := skMysql;
+    conn.Host := p[0];
+    conn.Database := p[1];
+    conn.User := p[2];
+    conn.Port := StrToInt(p[4]);
+    Run(conn, p[3], 'mariadb');
+  end
+  else WriteLn('  MariaDB: skipped');
   WriteLn('sqlsource: ', Passed, '/', Checks, ' checks passed');
   if Passed <> Checks then Halt(1);
 end.
