@@ -76,6 +76,9 @@ begin
   { no foreign key declared: two of the ten have no order }
   s.Exec('create table payments(id integer primary key, order_id integer, amount integer)');
   for i := 1 to 10 do s.Exec(Format('insert into payments values (%d, %d, %d)', [i, IfThen(i > 8, 999000 + i, i), 10 * i]));
+  { a name that tells nothing: only linking by hand finds it }
+  s.Exec('create table shipments(id integer primary key, ref integer, note text)');
+  for i := 1 to 6 do s.Exec(Format('insert into shipments values (%d, %d, ''x'')', [i, 7 * i]));
   s.Exec('create view big_orders as select * from orders where total > 400');
   if pg then s.Exec('create view slow as select pg_sleep(30)::text as waited')
   else s.Exec('create view slow as with recursive n(i) as (select 1 union all select i + 1 from n where i < 2000000000) select count(*) as waited from n');
@@ -284,6 +287,64 @@ begin
   Check(kind + ': and from the file as it was', (M.State.Rows.Count = 9) and (CellAt(1, Column('amount')) = '100'));
 end;
 
+{ linking by hand, and the page of all links }
+procedure ByHand(const kind: string);
+var
+  c: Integer;
+begin
+  Click(M.SidePage, 'shipments');
+  Settle;
+  Click(M.LinesPage, '+ Columns, related tables');
+  Settle;
+  Click(M.PanelPage, 'Link another table...');
+  Settle;
+  Check(kind + ': linking by hand is one click from the panel', Has(M.DefPage, 'LINK BY HAND') and Has(M.DefPage, 'Which column of shipments'));
+  Click(M.DefPage, 'ref');
+  Click(M.DefPage, 'orders', '2. A row of which table does it mean?');
+  Settle;
+  Check(kind + ': what cannot match is refused with its reason', Has(M.DefPage, 'for example ref holds'));
+  Click(M.DefPage, 'id', '3. Which column there holds the same?');
+  Settle;
+  Check(kind + ': examples of both and the check', Has(M.DefPage, 'and orders.id holds') and Has(M.DefPage, 'all of 6 values tried are there'));
+  Snap('byhand-' + kind);
+  Click(M.DefPage, 'Use this link');
+  Settle;
+  Check(kind + ': listed as your own', Has(M.DefPage, 'shipments.ref → orders.id') and Has(M.DefPage, 'your own')
+    and (Pos('*', M.State.UsedLinkKeys) = 1));
+  Click(M.ToolsPage, '‹ Back');
+  Settle;
+  Click(M.LinesPage, '+ Columns, related tables');
+  Settle;
+  Check(kind + ': and offered as a relative', Has(M.PanelPage, 'your link: shipments.ref → orders.id'));
+  { as at the next start }
+  M.State.Source.DropLink('shipments.ref>orders.id');
+  M.State.LoadLinkChoices('*shipments.ref>orders.id;*shipments.gone>orders.id', 'payments.order_id>orders.id');
+  M.ShowAll;
+  Settle;
+  Check(kind + ': a kept link comes back, one with a column that is gone is passed over',
+    M.State.UsedLinkKeys = '*shipments.ref>orders.id');
+  Click(M.PanelPage, 'All links...');
+  Settle;
+  Check(kind + ': the list of all', Has(M.DefPage, 'IN USE') and Has(M.DefPage, 'declared in the database') and Has(M.DefPage, 'NOT RELATED, you said'));
+  Click(M.DefPage, 'Suggest again');
+  Settle;
+  Check(kind + ': a refusal can be taken back', Has(M.DefPage, 'SUGGESTED') and (M.State.RefusedKeys = ''));
+  Click(M.DefPage, 'Stop using');
+  Settle;
+  Check(kind + ': and a used link given up', M.State.UsedLinkKeys = '');
+  Click(M.ToolsPage, '‹ Back');
+  Settle;
+  c := Column('ref');
+  Check(kind + ': back at the rows', (M.State.Face = faTable) and (c >= 0));
+  Click(M.LinesPage, '+ Columns, related tables');
+  Settle;
+  Click(M.PanelPage, 'All links...');
+  Click(M.SidePage, 'orders');
+  Settle;
+  Check(kind + ': a table chosen on that page shows its rows', (M.State.Face = faTable) and (M.State.View.Table = 'orders'));
+  Click(M.PanelHead, '×');
+end;
+
 { what both databases must do in the window.  The database is open }
 procedure Browse(db: TDbSession; const conn: TDbConn; const password, kind: string);
 var
@@ -399,6 +460,7 @@ begin
   Related(conn, password, kind);
   Suggestions(kind);
   KeptView(db, kind);
+  ByHand(kind);
 
   { a view: read in one go }
   Click(M.SidePage, 'big_orders');

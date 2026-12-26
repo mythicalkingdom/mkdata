@@ -36,6 +36,7 @@ type
     function Links: TLinks; override;
     procedure UseLink(const link: TLink); override;
     procedure DropLink(const key: string); override;
+    function Examples(const table, column: string; out pending: Boolean): string; override;
     function Rows(const view: TView): TRowset; override;
     procedure CheckLink(const link: TLink; limit: Integer; out found, tried: Integer); override;
   end;
@@ -299,6 +300,29 @@ var
 begin
   for i := High(FLinks) downto 0 do
     if (FLinks[i].Origin <> loDeclared) and (LinkKey(FLinks[i]) = key) then Delete(FLinks, i, 1);
+end;
+
+function TMemSource.Examples(const table, column: string; out pending: Boolean): string;
+var
+  view: TView;
+  ref: TColRef;
+  values: TValueCounts;
+  v: TValueCount;
+  more, p: Boolean;
+begin
+  pending := False;
+  Result := '';
+  view := Default(TView);
+  view.Table := table;
+  ref := Default(TColRef);
+  ref.Column := column;
+  values := ValueList(view, ref, 3, more, p);
+  for v in values do
+  begin
+    if v.Value.State <> dsFull then continue;
+    if Result <> '' then Result := Result + ', ';
+    Result := Result + v.Value.Text;
+  end;
 end;
 
 procedure TMemSource.UseLink(const link: TLink);

@@ -243,7 +243,9 @@ To be tried when the milestone needs it:
 * Suggested links are offered on databases too: by name (the schema is no part of it), then up to 1,000 different values are looked up, given up after 2 s. "Use this link" and "Not related" are kept per database in `mkdata.ini`. A used link has "Stop using this link" beside it: a wrong one shows wrong data, so there is a way back.
 * On a database a number without its row is not marked "(not in …)" in the grid: it would be a question for every cell.
 * Named views are kept in `views.json` beside `connections.ini`, one list for each database, not in `mkdata.sqlite` as DESIGN has it: the file can be read and copied. "Save view" asks for the name each time, filled in; the same name keeps the changes. A dot marks a changed view. Rows reached from one record cannot be saved.
-* Not yet: linking by hand, the list of all links, remembered column widths.
+* "Link another table..." and "All links..." open one page: the link being made on top (column here, table, column there; what cannot match is greyed with the reason; examples of both and the check), then links in use, suggestions best first, and the ones said "Not related", which can be suggested again. DESIGN has a separate window and an ordinary tab; one page serves both.
+* By hand only one column, and only onto a column that is unique. A kept hand link has `*` before its key in the settings.
+* Not yet: links of several columns (declared ones too: they stay sentences in the definition), go-between tables as one step, "Only" filters in the panel, remembered column widths.
 
 ## Database fixes in mksheet since mkdb began
 

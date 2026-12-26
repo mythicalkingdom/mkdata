@@ -65,6 +65,13 @@ const
   cmSaveNow = 56;
   cmForgetView = 57;
   cmOpenView = 58;          { S: its name }
+  cmLinks = 59;             { the page of all links }
+  cmHandColumn = 60;        { S: the column here }
+  cmHandTable = 61;         { S }
+  cmHandTarget = 62;        { S: the column there }
+  cmHandUse = 63;
+  cmOfferAgain = 64;        { S: the link's key }
+  cmLinkByHand = 66;
   cmDropLink = 54;          { S: the link's key }
   cmMoveSort = 53;          { a drag: N from, DropAt to }
 
@@ -309,7 +316,7 @@ end;
 
 procedure BuildTools(p: TPage; st: TAppState);
 const
-  Faces: array[TFace] of string = ('Table', 'Record', 'Definition');
+  Faces: array[faTable..faDefinition] of string = ('Table', 'Record', 'Definition');
 var
   f: TFace;
   i: Integer;
@@ -319,7 +326,7 @@ begin
   i := p.Add(ikButton, '‹ Back', cmBack);
   if not st.CanBack then p.Refuse(i, 'Back: this is where you started');
   p.Gap(16);
-  for f := Low(TFace) to High(TFace) do
+  for f := Low(Faces) to High(Faces) do
   begin
     if st.HasTable and (st.Face = f) then i := p.Add(ikButton, Faces[f], cmFaceTable + Ord(f), [isOn])
     else i := p.Add(ikButton, Faces[f], cmFaceTable + Ord(f));
@@ -433,6 +440,12 @@ begin
     p.NewLine(24);
   end;
   t := st.Source.Info(st.View.Table);
+  if st.Face = faLinks then
+  begin
+    p.Add(ikText, 'Links between tables: which number here means which row there', 0);
+    p.Done;
+    exit;
+  end;
   if st.Face = faDefinition then
   begin
     if t.Kind = tkView then text := 'view' else text := 'table';

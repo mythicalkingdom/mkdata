@@ -128,6 +128,8 @@ type
     function Details(const table: string): TTableDetails; virtual; abstract;
     function Links: TLinks; virtual; abstract;                  { declared, and those the user has taken into use }
     procedure UseLink(const link: TLink); virtual; abstract;
+    { a few different values of a column, to see what is in it; pending: not known yet }
+    function Examples(const table, column: string; out pending: Boolean): string; virtual; abstract;
     procedure DropLink(const key: string); virtual; abstract;   { one that was taken into use; a declared one stays }
     function Rows(const view: TView): TRowset; virtual; abstract;
     { of up to limit different values of the link's column: how many have their row on the other side.

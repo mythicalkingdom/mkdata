@@ -62,6 +62,7 @@ type
     procedure OpenCell;
     procedure SaveLinks;
     procedure LoadLinks;
+    procedure BuildBelow;
     function ViewsFile: string;
     procedure SaveNamedView;
     procedure KeepScroll;                { before anything that Back should undo }
@@ -584,9 +585,9 @@ begin
 
   Place(FGrid, x0 + S_(8), y0, right - x0 - S_(12), bottom - y0, onTable);
   Place(FRecordP, x0, y0, right - x0, bottom - y0, has and (FState.Face = faRecord));
-  Place(FDefP, x0, y0, right - x0, bottom - y0, has and (FState.Face = faDefinition));
+  Place(FDefP, x0, y0, right - x0, bottom - y0, has and (FState.Face in [faDefinition, faLinks]));
   if FRecordP.Visible then BuildRecord(FRecordP, FState);
-  if FDefP.Visible then BuildDefinition(FDefP, FState, Trim(FDefFind.Text));
+  if FDefP.Visible then BuildBelow;
 end;
 
 procedure TDataMain.FormResized(Sender: TObject);
@@ -604,7 +605,7 @@ begin
   begin
     if FState.PanelOpen then BuildPanel(FPanelP, FState, Trim(FPanelFind.Text));
   end
-  else if FDefP.Visible then BuildDefinition(FDefP, FState, Trim(FDefFind.Text));
+  else if FDefP.Visible then BuildBelow;
 end;
 
 procedure TDataMain.GridSelected(Sender: TObject);
@@ -769,6 +770,13 @@ begin
   FState.Why := '';
 end;
 
+{ the page under the tools when it is not the rows }
+procedure TDataMain.BuildBelow;
+begin
+  if FState.Face = faLinks then BuildLinksPage(FDefP, FState)
+  else BuildDefinition(FDefP, FState, Trim(FDefFind.Text));
+end;
+
 procedure TDataMain.LoadLinks;
 begin
   FState.ViewNames := SavedNames(ViewsFile, FLinkStore);
@@ -776,14 +784,9 @@ begin
 end;
 
 procedure TDataMain.SaveLinks;
-var
-  refused: string;
 begin
-  FState.Refused.Delimiter := ';';
-  FState.Refused.StrictDelimiter := True;
-  refused := FState.Refused.DelimitedText;
   PutSetting(FLinkStore + '.links.used', FState.UsedLinkKeys);
-  PutSetting(FLinkStore + '.links.refused', refused);
+  PutSetting(FLinkStore + '.links.refused', FState.RefusedKeys);
 end;
 
 procedure TDataMain.KeepScroll;
@@ -970,6 +973,24 @@ begin
         FState.Pane := pnNone;
       end;
     cmOpenView: FState.ShowSaved(Item.S, SavedText(ViewsFile, FLinkStore, Item.S));
+    cmLinks, cmLinkByHand:
+      begin
+        if Cmd = cmLinkByHand then FState.HandStart else FState.Hand := Default(TLink);
+        FState.ShowFace(faLinks);
+      end;
+    cmHandColumn: FState.HandColumn(Item.S);
+    cmHandTable: FState.HandTable(Item.S);
+    cmHandTarget: FState.HandTarget(Item.S);
+    cmHandUse:
+      begin
+        FState.HandUse;
+        SaveLinks;
+      end;
+    cmOfferAgain:
+      begin
+        FState.OfferAgain(Item.S);
+        SaveLinks;
+      end;
     cmDropLink:
       begin
         FState.DropLink(Item.S);

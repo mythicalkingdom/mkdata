@@ -9,7 +9,7 @@ uses
   Classes, SysUtils, Math, DateUtils, uDataSource, uViews, uSaved;
 
 type
-  TFace = (faTable, faRecord, faDefinition);
+  TFace = (faTable, faRecord, faDefinition, faLinks);
   TPaneKind = (pnNone, pnPickColumn, pnColumnMenu, pnFilter, pnText, pnPickSort, pnSort, pnSaveView);
 
   { what Back returns to }
@@ -46,6 +46,7 @@ type
     Expanded, Shut, AllColumns: TStringList;   { nodes of the column panel, by path }
     Suggested: TLinks;                   { offered, not yet used or refused }
     Refused: TStringList;
+    Hand: TLink;                         { a link being made by hand; '' parts are not chosen yet }
     SavedName, SavedBody: string;        { the named view this one came from, and as it was saved }
     ViewNames: TStringArray;             { those of the open database }
     LookPending: Boolean;                { the last FindTarget has not been answered yet }
@@ -91,6 +92,16 @@ type
 
     procedure UseSuggestion(i: Integer);
     procedure RefuseSuggestion(i: Integer);
+    procedure HandStart;                 { from the table shown }
+    procedure HandColumn(const column: string);
+    procedure HandTable(const table: string);
+    procedure HandTarget(const column: string);
+    function HandReady: Boolean;
+    procedure HandUse;
+    procedure OfferAgain(const key: string);     { one that was "Not related" }
+    function Refusals: TStringArray;
+    function RefusedKeys: string;
+    function LinkFromKey(const key: string; out l: TLink): Boolean;
     procedure DropLink(const key: string);       { stop using a link that was taken into use; it is suggested again }
     procedure LoadLinkChoices(const used, notRelated: string);
     function UsedLinkKeys: string;
@@ -212,6 +223,7 @@ begin
   HasTable := True;
   if Face = faRecord then Face := faTable;
   View := DefaultView(Source, table);
+  if Face = faLinks then Face := faTable;
   SavedName := '';
   Crumb := '';
   Row := 0;
@@ -243,7 +255,7 @@ begin
   if Length(v.Columns) = 0 then v.Columns := DefaultView(Source, v.Table).Columns;
   Push;
   HasTable := True;
-  if Face = faRecord then Face := faTable;
+  if Face in [faRecord, faLinks] then Face := faTable;
   View := v;
   SavedName := name;
   SavedBody := body;
@@ -709,6 +721,17 @@ procedure TAppState.DropLink(const key: string);
     Result := False;
   end;
 
+  function Uses_(const v: TView): Boolean;
+  var
+    k: Integer;
+  begin
+    Result := False;
+    for k := 0 to High(v.Columns) do Result := Result or Through(v.Columns[k]);
+    for k := 0 to High(v.Order) do Result := Result or Through(v.Order[k].Ref);
+    for k := 0 to High(v.Filter) do Result := Result or Through(v.Filter[k].Ref);
+    for k := 0 to High(v.FromPath) do Result := Result or (v.FromPath[k].Link = key);
+  end;
+
 var
   i: Integer;
   offered: TLinks;
@@ -722,7 +745,9 @@ begin
     if Through(View.Order[i].Ref) then Delete(View.Order, i, 1);
   for i := High(View.Filter) downto 0 do
     if Through(View.Filter[i].Ref) then Delete(View.Filter, i, 1);
-  FHistory := nil;
+  { the earlier places stay, but those that showed something through it }
+  for i := High(FHistory) downto 0 do
+    if Uses_(FHistory[i].View) then Delete(FHistory, i, 1);
   Source.DropLink(key);
   offered := SuggestLinks(Source);
   for l in offered do
@@ -730,10 +755,48 @@ begin
   Refresh_;
 end;
 
+{ 'table.column>table.column', where a table's name may itself hold a dot }
+function TAppState.LinkFromKey(const key: string; out l: TLink): Boolean;
+
+  function Side(const s: string; out table, column: string; out unique: Boolean): Boolean;
+  var
+    name: string;
+    t: TTableInfo;
+    i: Integer;
+  begin
+    unique := False;
+    for name in Source.Tables do
+      if Copy(s, 1, Length(name) + 1) = name + '.' then
+      begin
+        table := name;
+        column := Copy(s, Length(name) + 2, MaxInt);
+        i := Source.ColumnIndex(name, column);
+        if i < 0 then continue;
+        t := Source.Info(name);
+        unique := t.Columns[i].Unique or ((Length(t.Key) = 1) and (t.Key[0] = i));
+        exit(True);
+      end;
+    Result := False;
+  end;
+
+var
+  p: Integer;
+begin
+  l := Default(TLink);
+  l.Origin := loUser;
+  p := Pos('>', key);
+  Result := (p > 0) and Side(Copy(key, 1, p - 1), l.FromTable, l.FromCol, l.FromUnique) and
+    Side(Copy(key, p + 1, MaxInt), l.ToTable, l.ToCol, l.ToUnique);
+end;
+
+{ used: keys, a '*' before those made by hand }
 procedure TAppState.LoadLinkChoices(const used, notRelated: string);
 var
   i: Integer;
   u: TStringList;
+  key: string;
+  l: TLink;
+  byHand: Boolean;
 begin
   u := TStringList.Create;
   try
@@ -743,9 +806,15 @@ begin
     Refused.Delimiter := ';';
     Refused.StrictDelimiter := True;
     Refused.DelimitedText := notRelated;
+    for key in u do
+    begin
+      byHand := Copy(key, 1, 1) = '*';
+      if not LinkFromKey(Copy(key, 1 + Ord(byHand), MaxInt), l) then continue;   { its column is gone }
+      if not byHand then l.Origin := loSuggested;
+      Source.UseLink(l);
+    end;
     for i := High(Suggested) downto 0 do
-      if u.IndexOf(LinkKey(Suggested[i])) >= 0 then UseSuggestion(i)
-      else if Refused.IndexOf(LinkKey(Suggested[i])) >= 0 then Delete(Suggested, i, 1);
+      if Source.FindLink(LinkKey(Suggested[i]), l) or (Refused.IndexOf(LinkKey(Suggested[i])) >= 0) then Delete(Suggested, i, 1);
   finally
     u.Free;
   end;
@@ -757,11 +826,94 @@ var
 begin
   Result := '';
   for l in Source.Links do
-    if l.Origin = loSuggested then
+    if l.Origin <> loDeclared then
     begin
       if Result <> '' then Result := Result + ';';
+      if l.Origin = loUser then Result := Result + '*';
       Result := Result + LinkKey(l);
     end;
+end;
+
+function TAppState.RefusedKeys: string;
+begin
+  Refused.Delimiter := ';';
+  Refused.StrictDelimiter := True;
+  Result := Refused.DelimitedText;
+end;
+
+function TAppState.Refusals: TStringArray;
+var
+  i: Integer;
+begin
+  Result := nil;
+  SetLength(Result, Refused.Count);
+  for i := 0 to Refused.Count - 1 do Result[i] := Refused[i];
+end;
+
+procedure TAppState.OfferAgain(const key: string);
+var
+  offered: TLinks;
+  l: TLink;
+  i: Integer;
+begin
+  i := Refused.IndexOf(key);
+  if i >= 0 then Refused.Delete(i);
+  offered := SuggestLinks(Source);
+  for l in offered do
+    if LinkKey(l) = key then Insert(l, Suggested, Length(Suggested));
+  Why := '';
+end;
+
+procedure TAppState.HandStart;
+begin
+  Hand := Default(TLink);
+  Hand.Origin := loUser;
+  if HasTable then Hand.FromTable := View.Table;
+end;
+
+procedure TAppState.HandColumn(const column: string);
+begin
+  Hand.FromCol := column;
+  Hand.ToTable := '';
+  Hand.ToCol := '';
+  Why := '';
+end;
+
+procedure TAppState.HandTable(const table: string);
+begin
+  Hand.ToTable := table;
+  Hand.ToCol := '';
+  Why := '';
+end;
+
+procedure TAppState.HandTarget(const column: string);
+var
+  l: TLink;
+begin
+  Hand.ToCol := column;
+  Why := '';
+  if LinkFromKey(LinkKey(Hand), l) then Hand := l;
+end;
+
+function TAppState.HandReady: Boolean;
+var
+  l: TLink;
+begin
+  Result := (Hand.FromCol <> '') and (Hand.ToCol <> '') and not Source.FindLink(LinkKey(Hand), l);
+end;
+
+procedure TAppState.HandUse;
+var
+  i: Integer;
+begin
+  if not HandReady then exit;
+  Source.UseLink(Hand);
+  for i := High(Suggested) downto 0 do
+    if LinkKey(Suggested[i]) = LinkKey(Hand) then Delete(Suggested, i, 1);
+  i := Refused.IndexOf(LinkKey(Hand));
+  if i >= 0 then Refused.Delete(i);
+  HandStart;
+  Why := '';
 end;
 
 function TAppState.WhyReadOnly: string;

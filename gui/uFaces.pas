@@ -9,6 +9,7 @@ uses
 
 procedure BuildPanelHead(p: TPage);
 procedure BuildPanel(p: TPage; st: TAppState; const find: string);
+procedure BuildLinksPage(p: TPage; st: TAppState);
 procedure BuildRecord(p: TPage; st: TAppState);
 procedure BuildDefinition(p: TPage; st: TAppState; const find: string);
 function NodeKey(const path: TLinkPath): string;
@@ -482,14 +483,212 @@ begin
     Muted(p, 'and none could be guessed.');
   end;
   p.NewLine(16);
-  k := p.Add(ikButton, 'Link another table...', 0, [isSmall]);
-  p.Refuse(k, 'Linking by hand ' + NotYet + '.');
+  p.Add(ikButton, 'Link another table...', cmLinkByHand, [isSmall]);
   p.Gap;
-  k := p.Add(ikButton, 'All links...', 0, [isSmall]);
-  p.Refuse(k, 'The list of all links ' + NotYet + '.');
+  p.Add(ikButton, 'All links...', cmLinks, [isSmall]);
   p.NewLine(26);
   if st.Why <> '' then p.Add(ikText, st.Why, 0, [isAccent, isSmall]);
   path := nil;
+  p.Done;
+end;
+
+procedure Heading(p: TPage; const s: string);
+begin
+  p.Add(ikText, s, 0, [isHeading]);
+  p.NewLine(28);
+end;
+
+{ every link of the database, and the making of one by hand }
+procedure BuildLinksPage(p: TPage; st: TAppState);
+var
+  l: TLink;
+  t, o: TTableInfo;
+  c, here: TDbColumn;
+  name, key, s: string;
+  i, k, j, found_, tried: Integer;
+  pending, any: Boolean;
+  order: array of Integer;
+  share: array of Double;
+
+  function Said(const l: TLink): string;
+  begin
+    Result := TableLabel(st.Source, l.FromTable) + '.' + l.FromCol + ' → ' + TableLabel(st.Source, l.ToTable) + '.' + l.ToCol;
+  end;
+
+  procedure Line(const text: string; style: TItemStyle = []);
+  begin
+    p.Add(ikText, text, 0, style);
+    p.NewLine(22);
+  end;
+
+  procedure Pick(const text: string; cmd: Integer; const value: string; chosen: Boolean; const no: string);
+  var
+    j: Integer;
+  begin
+    if p.X + p.WidthOf(ikButton, text, [isSmall]) > p.Width - S_(16) then p.NewLine(26);
+    if chosen then j := p.Add(ikButton, text, cmd, [isSmall, isOn]) else j := p.Add(ikButton, text, cmd, [isSmall]);
+    p.Arg(j, 0, value);
+    if no <> '' then p.Refuse(j, text + ': ' + no);
+    p.Gap(3);
+  end;
+
+  { how the data agrees with a link }
+  function Fit(const l: TLink): string;
+  var
+    found_, tried_: Integer;
+  begin
+    st.Source.CheckLink(l, 1000, found_, tried_);
+    if tried_ < 0 then Result := 'checking against the data…'
+    else if tried_ = 0 then Result := 'not checked against the data'
+    else if found_ = tried_ then Result := 'all of ' + Thousands(tried_) + ' values tried are there'
+    else Result := Thousands(found_) + ' of ' + Thousands(tried_) + ' values tried are there';
+  end;
+
+  function Numeric(k: TDbKind): Boolean;
+  begin
+    Result := k in [dkInteger, dkDecimal];
+  end;
+
+  procedure ByHand;
+  var
+    i, f: Integer;
+  begin
+    Heading(p, 'LINK BY HAND');
+  t := st.Source.Info(st.Hand.FromTable);
+  Line('1. Which column of ' + TableLabel(st.Source, st.Hand.FromTable) + ' holds the number (or code)?');
+  for c in t.Columns do
+  begin
+    s := '';
+    for l in st.Source.Links do
+      if (l.FromTable = st.Hand.FromTable) and (l.FromCol = c.Name) then s := 'it has a link already';
+    Pick(c.Name, cmHandColumn, c.Name, st.Hand.FromCol = c.Name, s);
+  end;
+  p.NewLine(30);
+  f := st.Source.ColumnIndex(st.Hand.FromTable, st.Hand.FromCol);
+  if f < 0 then exit;
+  here := t.Columns[f];
+  Line('2. A row of which table does it mean?');
+  for name in st.Source.Tables do
+    if st.Source.Info(name).Kind = tkTable then
+      Pick(TableLabel(st.Source, name), cmHandTable, name, st.Hand.ToTable = name, '');
+  p.NewLine(30);
+  if st.Hand.ToTable <> '' then
+  begin
+    o := st.Source.Info(st.Hand.ToTable);
+    Line('3. Which column there holds the same?');
+    for i := 0 to High(o.Columns) do
+    begin
+      c := o.Columns[i];
+      if not ((c.Kind = here.Kind) or (Numeric(c.Kind) and Numeric(here.Kind))) then s := 'it holds another kind of value than ' + here.Name
+      else if not (c.Unique or ((Length(o.Key) = 1) and (o.Key[0] = i))) then s := 'the same value can be there twice'
+      else if (st.Hand.ToTable = st.Hand.FromTable) and (c.Name = st.Hand.FromCol) then s := 'it is the same column'
+      else s := '';
+      Pick(c.Name, cmHandTarget, c.Name, st.Hand.ToCol = c.Name, s);
+    end;
+    p.NewLine(30);
+  end;
+  s := st.Source.Examples(st.Hand.FromTable, st.Hand.FromCol, pending);
+  if pending then s := '…';
+  Line('for example  ' + here.Name + ' holds  ' + Cut(s, 80), [isMuted]);
+  if st.Hand.ToCol <> '' then
+  begin
+    s := st.Source.Examples(st.Hand.ToTable, st.Hand.ToCol, pending);
+    if pending then s := '…';
+    Line('and  ' + TableLabel(st.Source, st.Hand.ToTable) + '.' + st.Hand.ToCol + ' holds  ' + Cut(s, 80), [isMuted]);
+    p.NewLine(6);
+    if st.HandReady then
+    begin
+      Line(Said(st.Hand) + ':  ' + Fit(st.Hand));
+      p.Add(ikButton, 'Use this link', cmHandUse, [isOn]);
+      p.NewLine(30);
+      Line('kept on this computer; nothing is written into the database', [isMuted, isSmall]);
+    end;
+  end;
+  if st.Why <> '' then Line(st.Why, [isAccent]);
+    p.NewLine(20);
+  end;
+
+begin
+  p.Clear;
+  p.Left_ := S_(12);
+  p.X := p.Left_;
+  p.Y := S_(8);
+  if st.Hand.FromTable <> '' then ByHand;
+  Heading(p, 'IN USE');
+  any := False;
+  for l in st.Source.Links do
+  begin
+    any := True;
+    p.Add(ikText, Said(l), 0);
+    p.Gap(16);
+    case l.Origin of
+      loDeclared: p.Add(ikText, 'declared in the database (foreign key)', 0, [isMuted, isSmall]);
+      loUser: p.Add(ikText, 'your own', 0, [isMuted, isSmall]);
+      loSuggested: p.Add(ikText, 'suggested by mkdata, accepted by you', 0, [isMuted, isSmall]);
+    end;
+    if l.Origin <> loDeclared then
+    begin
+      p.Gap(12);
+      k := p.Add(ikButton, 'Stop using', cmDropLink, [isSmall]);
+      p.Arg(k, 0, LinkKey(l));
+    end;
+    p.NewLine(26);
+  end;
+  if not any then Line('none yet', [isMuted]);
+  p.NewLine(12);
+
+  if Length(st.Suggested) > 0 then
+  begin
+    Heading(p, 'SUGGESTED: not used until you say so');
+    { those the data agrees with first }
+    order := nil;
+    SetLength(order, Length(st.Suggested));
+    share := nil;
+    SetLength(share, Length(st.Suggested));
+    for i := 0 to High(st.Suggested) do
+    begin
+      st.Source.CheckLink(st.Suggested[i], 1000, found_, tried);
+      if tried > 0 then share[i] := found_ / tried else if tried < 0 then share[i] := 0.5 else share[i] := -1;
+      j := i;
+      while (j > 0) and (share[order[j - 1]] < share[i]) do
+      begin
+        order[j] := order[j - 1];
+        Dec(j);
+      end;
+      order[j] := i;
+    end;
+    for i in order do
+    begin
+      l := st.Suggested[i];
+      p.Add(ikText, Said(l), 0);
+      p.Gap(16);
+      p.Add(ikText, Fit(l), 0, [isMuted, isSmall]);
+      p.Gap(12);
+      k := p.Add(ikButton, 'Use', cmUseLink, [isSmall]);
+      p.Arg(k, i);
+      p.Gap(4);
+      k := p.Add(ikButton, 'Not related', cmRefuseLink, [isSmall]);
+      p.Arg(k, i);
+      p.NewLine(26);
+    end;
+    p.NewLine(12);
+  end;
+
+  if Length(st.Refusals) > 0 then
+  begin
+    Heading(p, 'NOT RELATED, you said');
+    for key in st.Refusals do
+      if st.LinkFromKey(key, l) then
+      begin
+        p.Add(ikText, Said(l), 0, [isMuted]);
+        p.Gap(16);
+        k := p.Add(ikButton, 'Suggest again', cmOfferAgain, [isSmall]);
+        p.Arg(k, 0, key);
+        p.NewLine(26);
+      end;
+    p.NewLine(12);
+  end;
+
   p.Done;
 end;
 

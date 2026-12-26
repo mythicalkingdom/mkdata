@@ -72,6 +72,7 @@ type
     function Links: TLinks; override;
     procedure UseLink(const link: TLink); override;
     procedure DropLink(const key: string); override;
+    function Examples(const table, column: string; out pending: Boolean): string; override;
     function Rows(const view: TView): TRowset; override;
     procedure CheckLink(const link: TLink; limit: Integer; out found, tried: Integer); override;
     function SqlText(const view: TView): string; override;
@@ -1047,12 +1048,52 @@ var
   l, x: TLink;
 begin
   l := link;
-  l.Origin := loSuggested;
+  if l.Origin = loDeclared then l.Origin := loSuggested;
   { a remembered choice about tables that are gone says nothing }
   if (FTables.IndexOf(l.FromTable) < 0) or (FTables.IndexOf(l.ToTable) < 0) then exit;
   for x in FLinks do
     if LinkKey(x) = LinkKey(l) then exit;
   Insert(l, FLinks, Length(FLinks));
+end;
+
+function TSqlSource.Examples(const table, column: string; out pending: Boolean): string;
+var
+  t: TSqlTable;
+  c, sql: string;
+  i: Integer;
+  e: TAskEntry;
+  job: TCheckJob;
+begin
+  pending := False;
+  Result := '';
+  if FTables.IndexOf(table) < 0 then exit;
+  t := Tbl(table);
+  c := SqlName(FDialect, column);
+  { from the first few hundred rows only: a whole large table is not sorted for this }
+  sql := 'select distinct v from (select ' + c + ' as v from ' + t.Browse.Table + ' where ' + c + ' is not null limit 200) x limit 3';
+  i := FAsked.IndexOf(sql);
+  if i < 0 then
+  begin
+    e := TAskEntry.Create;
+    e.Pending := True;
+    FAsked.AddObject(sql, e);
+    job := TCheckJob.Create;
+    job.Key := sql;
+    job.Sql := sql;
+    Inc(FSerial);
+    job.Owner := FSerial;
+    FSideWorker.Add(job);
+    pending := True;
+    exit;
+  end;
+  e := TAskEntry(FAsked.Objects[i]);
+  pending := e.Pending;
+  if not pending then
+    for i := 0 to High(e.Rows) do
+    begin
+      if Result <> '' then Result := Result + ', ';
+      Result := Result + e.Rows[i][0].Text;
+    end;
 end;
 
 procedure TSqlSource.DropLink(const key: string);
