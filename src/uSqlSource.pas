@@ -547,12 +547,26 @@ var
     end;
   end;
 
+  { can the rows with one value be found without reading the whole table? }
+  function Indexed(s: TSqlTable; const column: string): Boolean;
+  var
+    c: Integer;
+    x: string;
+  begin
+    c := ColumnIndex(s.Info.Name, column);
+    if c < 0 then exit(True);                                { rowid }
+    Result := s.Info.Columns[c].Unique or ((Length(s.Info.Key) > 0) and (s.Info.Key[0] = c));
+    for x in s.Info.Indexed do
+      if SameText(x, column) then Result := True;
+  end;
+
   { the column of a related ref, as an expression; '' when the way is gone }
   function Expression(const r: TColRef; out kind: uDataSource.TDbKind; out binary: Boolean): string;
   var
     i, k, c: Integer;
     here, there: TSqlTable;
-    alias, key, thereCol, hereCol, from, on_, a, what: string;
+    alias, key, thereCol, hereCol, from, on_, a, what, group, match: string;
+    byKey: Boolean;
   begin
     Result := '';
     kind := uDataSource.dkInteger;
@@ -590,6 +604,9 @@ var
     { several: everything after this point is inside the sub-select }
     from := '';
     on_ := '';
+    group := '';
+    match := '';
+    byKey := True;
     while i <= High(r.Path) do
     begin
       if not Step(r.Path[i], there, thereCol, hereCol) then exit('');
@@ -598,7 +615,10 @@ var
       if from = '' then
       begin
         from := there.Browse.Table + ' ' + a;
-        on_ := Named(a, there.Browse, thereCol) + ' = ' + Named(alias, here.Browse, hereCol);
+        group := Named(a, there.Browse, thereCol);
+        match := Named(alias, here.Browse, hereCol);
+        on_ := group + ' = ' + match;
+        byKey := Indexed(there, thereCol);
       end
       else from := from + ' join ' + there.Browse.Table + ' ' + a + ' on ' + Named(a, there.Browse, thereCol) + ' = ' +
         Named(alias, here.Browse, hereCol);
@@ -621,7 +641,15 @@ var
       end;
       if r.Summary in [suSum, suAverage] then kind := uDataSource.dkDecimal else kind := here.Browse.Columns[c].Kind;
     end;
-    Result := '(select ' + what + ' from ' + from + ' where ' + on_ + ')';
+    { With an index each line looks up its own, which is quick however large the other table is.  Without one that
+      would read the whole table once for every line, so it is grouped once and joined: one row for each value,
+      and so never a line more or less }
+    if byKey then exit('(select ' + what + ' from ' + from + ' where ' + on_ + ')');
+    Inc(subs);
+    a := 'g' + IntToStr(subs);
+    joins := joins + #10' left join (select ' + group + ' as k, ' + what + ' as n from ' + from + ' group by ' + group + ') ' + a +
+      ' on ' + a + '.k = ' + match;
+    if r.Summary = suCount then Result := 'coalesce(' + a + '.n, 0)' else Result := a + '.n';
   end;
 
   { only the rows reached from one record: there is a way back to it }

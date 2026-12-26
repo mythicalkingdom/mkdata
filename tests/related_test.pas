@@ -368,6 +368,49 @@ begin
   Db.Free;
 end;
 
+{ a large related table with no index on the linking column: still one reading of it, not one for every line }
+procedure Speed(const conn: TDbConn; const password, name: string);
+const
+  Big = 100000;
+var
+  db_: TDbSession;
+  src: TSqlSource;
+  view: TView;
+  l, big_: TLink;
+  t: QWord;
+  got: string;
+  rows: TRowset;
+begin
+  if conn.Kind = skSqlite then db_ := TLiteSession.Create else db_ := TPgSession.Create;
+  db_.Connect(conn, password, False);
+  db_.Exec('create table bigs(id integer primary key)');
+  db_.Exec('create table bits(id integer primary key, big_id integer references bigs(id))');
+  db_.BeginWrite;
+  db_.Exec(Format('insert into bigs with recursive n(i) as (select 1 union all select i + 1 from n where i < %d) select i from n', [Big div 10]));
+  db_.Exec(Format('insert into bits with recursive n(i) as (select 1 union all select i + 1 from n where i < %d) select i, 1 + i %% %d from n', [Big, Big div 10 - 1]));
+  db_.Commit;
+  if conn.Kind = skPostgres then db_.Exec('analyze');
+  src := TSqlSource.Create(name, conn, password);
+  Settle(src);
+  big_ := Default(TLink);
+  for l in src.Links do
+    if l.FromTable = 'bits' then big_ := l;
+  view := DefaultView(src, 'bigs');
+  Insert(PathRef(AddStep(nil, big_, False), '', suCount), view.Columns, Length(view.Columns));
+  SetLength(view.Order, 1);
+  view.Order[0].Ref := view.Columns[High(view.Columns)];
+  view.Order[0].Desc := False;
+  t := GetTickCount64;
+  rows := src.Rows(view);
+  got := At(src, rows, 0, view.Order[0].Ref);
+  t := GetTickCount64 - t;
+  { the last of the ten thousand has no bits: the fewest, and shown as 0 rather than nothing }
+  Check((got = '0') and (t < 3000), Format('%s: sorted by a count of %d unindexed rows in %d ms (%s)', [name, Big, t, got]));
+  rows.Free;
+  src.Free;
+  db_.Free;
+end;
+
 { the sample shop with every foreign key taken away: what names can give is suggested, and the false one is shown up }
 procedure Undeclared(const dir: string);
 var
@@ -443,6 +486,7 @@ begin
   conn.Database := dir + 'related.sqlite';
   FileClose(FileCreate(conn.Database));
   Run(conn, '', 'sqlite');
+  Speed(conn, '', 'sqlite');
   Undeclared(dir);
   for dir in [dir] do
   begin
@@ -460,6 +504,7 @@ begin
     conn.User := p[2];
     conn.Port := StrToInt(p[4]);
     Run(conn, p[3], 'postgres');
+    Speed(conn, p[3], 'postgres');
   end
   else WriteLn('PostgreSQL: skipped (MKDATA_PGTEST is not set)');
   WriteLn('related: ', Passed, '/', Checks, ' checks passed');

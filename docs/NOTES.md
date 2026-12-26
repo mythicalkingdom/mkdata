@@ -244,6 +244,7 @@ To be tried when the milestone needs it:
 * On a database a number without its row is not marked "(not in …)" in the grid: it would be a question for every cell.
 * Named views are kept in `views.json` beside `connections.ini`, one list for each database, not in `mkdata.sqlite` as DESIGN has it: the file can be read and copied. "Save view" asks for the name each time, filled in; the same name keeps the changes. A dot marks a changed view. Rows reached from one record cannot be saved.
 * "Link another table..." and "All links..." open one page: the link being made on top (column here, table, column there; what cannot match is greyed with the reason; examples of both and the check), then links in use, suggestions best first, and the ones said "Not related", which can be suggested again. DESIGN has a separate window and an ordinary tab; one page serves both.
+* Counts and totals from related rows are a sub-select for each line when the linking column is indexed. When it is not (PostgreSQL does not index a foreign key by itself) the related table is grouped once and joined: with 200,000 unindexed rows, 1.5 s for a page became 0.05 s, and sorting by the count went from over a minute to 0.05 s. Still not measured: millions of rows.
 * By hand only one column, and only onto a column that is unique. A kept hand link has `*` before its key in the settings.
 * Not yet: links of several columns (declared ones too: they stay sentences in the definition), go-between tables as one step, "Only" filters in the panel, remembered column widths.
 
