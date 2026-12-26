@@ -22,6 +22,8 @@ type
     Forward: Boolean;
     Table: string;       { at the far end }
     One: Boolean;
+    Through: Boolean;    { across a go-between: Link leads into it, Via on out of it }
+    Via: TLink;
   end;
   TBranches = array of TBranch;
 
@@ -37,6 +39,19 @@ begin
   end;
 end;
 
+{ the way from the table to a branch: one step, or two across a go-between }
+function BranchPath(const path: TLinkPath; const b: TBranch): TLinkPath;
+begin
+  Result := AddStep(path, b.Link, b.Forward);
+  if b.Through then Result := AddStep(Result, b.Via, True);
+end;
+
+function BranchKey(const path: TLinkPath; const b: TBranch): string;
+begin
+  Result := NodeKey(path);
+  if b.Through then Result := 'through/' + Result;       { not the same node as the two steps opened by hand }
+end;
+
 { the links that lead on from a table, without the way straight back }
 function Branches(st: TAppState; const table: string; const path: TLinkPath): TBranches;
 var
@@ -49,10 +64,29 @@ var
     if (Length(path) > 0) and (path[High(path)].Link = LinkKey(l)) and (path[High(path)].Forward <> forward) then exit;
     { after "several" only "several": anything else could count a row twice }
     if one and not PathIsOne(st.Source, path) then exit;
+    b := Default(TBranch);
     b.Link := l;
     b.Forward := forward;
     b.Table := target;
     b.One := one;
+    Insert(b, Result, Length(Result));
+  end;
+
+  { what is on the other side of a go-between that points here, next to the go-between itself }
+  procedure Across;
+  var
+    one, two, on_: TLink;
+    b: TBranch;
+  begin
+    if (Length(path) > 0) or l.FromUnique or not IsGoBetween(st.Source, l.FromTable, one, two) then exit;
+    if LinkKey(one) = LinkKey(l) then on_ := two
+    else if LinkKey(two) = LinkKey(l) then on_ := one
+    else exit;
+    b := Default(TBranch);
+    b.Link := l;
+    b.Through := True;
+    b.Via := on_;
+    b.Table := on_.ToTable;
     Insert(b, Result, Length(Result));
   end;
 
@@ -61,7 +95,11 @@ begin
   for l in st.Source.Links do
   begin
     if l.FromTable = table then Put(True, l.ToTable, l.ToUnique);
-    if l.ToTable = table then Put(False, l.FromTable, l.FromUnique);
+    if l.ToTable = table then
+    begin
+      Put(False, l.FromTable, l.FromUnique);
+      Across;
+    end;
   end;
 end;
 
@@ -73,6 +111,16 @@ var
 begin
   b := all[i];
   Result := TableLabel(st.Source, b.Table);
+  if b.Through then
+  begin
+    Result := Result + ' (through ' + TableLabel(st.Source, b.Link.FromTable) + ')';
+    { two ways through the same table: which of its links leads here }
+    same := 0;
+    for j := 0 to High(all) do
+      if all[j].Through and (all[j].Table = b.Table) and (all[j].Link.FromTable = b.Link.FromTable) then Inc(same);
+    if same > 1 then Result := Result + ', by ' + StringReplace(ColList(b.Link.FromCols), ',', ', ', [rfReplaceAll]);
+    exit;
+  end;
   same := 0;
   for j := 0 to High(all) do
     if all[j].Table = b.Table then Inc(same);
@@ -270,6 +318,32 @@ var
 
 begin
   t := st.Source.Info(b.Table);
+  if b.Through then
+  begin
+    n := 0;
+    if st.Rows.Count > 0 then
+    begin
+      n := st.Rows.RelatedCount(st.Row, path);
+      if n < 0 then Muted(p, 'counting the rows for this line…')
+      else
+      begin
+        if n = 1 then words := '1 ' + One(TableLabel(st.Source, b.Table))
+        else words := Thousands(n) + ' ' + TableLabel(st.Source, b.Table);
+        Muted(p, One(TableLabel(st.Source, st.View.Table)) + ' ' + st.Rows.RowKey(st.Row) + ' ↔ ' + words + ', each counted once');
+      end;
+    end;
+    Muted(p, TableLabel(st.Source, b.Link.FromTable) + ' says which belong together');
+    Tick(p, st, 'how many (COUNT)', PathRef(path, '', suCount));
+    p.NewLine(24);
+    if n > 0 then
+    begin
+      i := p.Add(ikButton, 'Open the ' + Rows_(n) + ' ›', cmOpenRows, [isSmall]);
+      p.ArgRef(i, PathRef(path, ''));
+      p.NewLine(22);
+    end;
+    Only;
+    exit;
+  end;
   if b.One then
   begin
     if st.Rows.Count > 0 then Muted(p, One(TableLabel(st.Source, st.View.Table)) + ' ' + st.Rows.RowKey(st.Row) + ' → ' + ExampleOf(st, path, b.Table));
@@ -343,7 +417,7 @@ begin
   begin
     sub := Branches(st, b.Table, path);
     for i := 0 to High(sub) do
-      Node(p, st, b.Table, AddStep(path, sub[i].Link, sub[i].Forward), sub, i, 0);
+      Node(p, st, b.Table, BranchPath(path, sub[i]), sub, i, 0);
   end;
 end;
 
@@ -356,7 +430,7 @@ var
   k, indent: Integer;
 begin
   b := all[i];
-  key := NodeKey(path);
+  key := BranchKey(path, b);
   open := (st.Expanded.IndexOf(key) >= 0) or (topCount in [1..4]) and (st.Shut.IndexOf(key) < 0);
   if open then mark := '▾ ' else mark := '▸ ';
   head := BranchTitle(st, all, i, from);
@@ -374,7 +448,7 @@ begin
     end;
     p.Add(ikText, words, 0, [isSmall]);
     p.NewLine(20);
-    if b.One then Muted(p, 'many-to-one') else Muted(p, 'one-to-many');
+    if b.Through then Muted(p, 'many-to-many') else if b.One then Muted(p, 'many-to-one') else Muted(p, 'one-to-many');
   end
   else
   begin
@@ -451,7 +525,7 @@ procedure BuildPanel(p: TPage; st: TAppState; const find: string);
 var
   root: string;
   all: TBranches;
-  i, k, j, found_, tried, n: Integer;
+  i, k, j, found_, tried, n, direct: Integer;
   order: array of Integer;
   share: array of Double;
   l: TLink;
@@ -480,8 +554,12 @@ begin
   p.NewLine(24);
   ColumnTicks(p, st, root, nil, 6);
   all := Branches(st, root, nil);
+  { the ways across go-betweens do not make the panel so full that everything is shut }
+  direct := 0;
   for i := 0 to High(all) do
-    Node(p, st, root, AddStep(nil, all[i].Link, all[i].Forward), all, i, Length(all));
+    if not all[i].Through then Inc(direct);
+  for i := 0 to High(all) do
+    Node(p, st, root, BranchPath(nil, all[i]), all, i, direct);
 
   { suggested links, best first }
   order := nil;
@@ -915,7 +993,7 @@ begin
     p.NewLine(24);
     for i := 0 to High(b) do
     begin
-      path := AddStep(nil, b[i].Link, b[i].Forward);
+      path := BranchPath(nil, b[i]);
       p.Add(ikText, BranchTitle(st, b, i, st.View.Table), 0);
       p.X := right + S_(170);
       if b[i].One then

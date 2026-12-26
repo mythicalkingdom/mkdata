@@ -39,6 +39,12 @@ function FilterText(src: TDataSource; const table: string; const f: TFilterItem)
 { links the database does not declare, judged by the names alone; nothing is checked or used here }
 function SuggestLinks(src: TDataSource): TLinks;
 
+{ a table that holds little but two links (order_lines, between orders and products) joins them many to many.
+  one and two are its links out }
+function IsGoBetween(src: TDataSource; const table: string; out one, two: TLink): Boolean;
+{ a path that goes into such a table and straight on out of it }
+function ThroughGoBetween(src: TDataSource; const path: TLinkPath; out between: string): Boolean;
+
 { 'orders.customer_id → customers.id', 'returns (order_id, line) → lines (order_id, line)' }
 function LinkSaid(source: TDataSource; const link: TLink): string;
 function EndSaid(source: TDataSource; const table: string; const cols: TStringArray): string;
@@ -47,6 +53,59 @@ function EndSaid(source: TDataSource; const table: string; const cols: TStringAr
 function TableLabel(source: TDataSource; const table: string): string;
 
 implementation
+
+function IsGoBetween(src: TDataSource; const table: string; out one, two: TLink): Boolean;
+const
+  OwnAtMost = 3;                     { quantity, price, when: more, and it is a thing in its own right }
+var
+  t: TTableInfo;
+  l: TLink;
+  i, k, out_, own, keyed: Integer;
+  pointedAt, inKey: Boolean;
+begin
+  one := Default(TLink);
+  two := Default(TLink);
+  Result := False;
+  out_ := 0;
+  pointedAt := False;
+  for l in src.Links do
+  begin
+    if l.ToTable = table then pointedAt := True;
+    if (l.FromTable <> table) or not l.ToUnique then continue;
+    Inc(out_);
+    if out_ = 1 then one := l else if out_ = 2 then two := l;
+  end;
+  if out_ <> 2 then exit;
+  for i := 0 to High(one.FromCols) do
+    if InCols(two.FromCols, one.FromCols[i]) then exit;
+  t := src.Info(table);
+  if t.Kind <> tkTable then exit;
+  { a key that is exactly the two links says it outright }
+  keyed := 0;
+  for k := 0 to High(t.Key) do
+    if InCols(one.FromCols, t.Columns[t.Key[k]].Name) or InCols(two.FromCols, t.Columns[t.Key[k]].Name) then Inc(keyed);
+  if (keyed = Length(t.Key)) and (keyed = Length(one.FromCols) + Length(two.FromCols)) then exit(True);
+  if pointedAt then exit;
+  own := 0;
+  for i := 0 to High(t.Columns) do
+  begin
+    inKey := False;
+    for k := 0 to High(t.Key) do inKey := inKey or (t.Key[k] = i);
+    if not inKey and not InCols(one.FromCols, t.Columns[i].Name) and not InCols(two.FromCols, t.Columns[i].Name) then Inc(own);
+  end;
+  Result := own <= OwnAtMost;
+end;
+
+function ThroughGoBetween(src: TDataSource; const path: TLinkPath; out between: string): Boolean;
+var
+  a, b, one, two: TLink;
+begin
+  between := '';
+  Result := (Length(path) = 2) and not path[0].Forward and path[1].Forward and src.FindLink(path[0].Link, a) and
+    src.FindLink(path[1].Link, b) and (a.FromTable = b.FromTable) and (path[0].Link <> path[1].Link) and
+    IsGoBetween(src, a.FromTable, one, two);
+  if Result then between := a.FromTable;
+end;
 
 function EndSaid(source: TDataSource; const table: string; const cols: TStringArray): string;
 begin
@@ -230,8 +289,25 @@ function ColTitle(src: TDataSource; const ref: TColRef): string;
 var
   s: TLinkStep;
   l: TLink;
-  way: string;
+  way, between: string;
+  direct: Boolean;
+  x, one, two: TLink;
 begin
+  { a count through a go-between is a count of what is on the other side: "products: how many" }
+  if (ref.Summary = suCount) and ThroughGoBetween(src, ref.Path, between) and src.FindLink(ref.Path[0].Link, l) and
+    src.FindLink(ref.Path[1].Link, x) then
+  begin
+    { unless that table is also linked directly, and the two numbers would have one name }
+    direct := False;
+    way := x.ToTable;
+    for x in src.Links do
+      direct := direct or ((x.FromTable = way) and (x.ToTable = l.ToTable)) or ((x.ToTable = way) and (x.FromTable = l.ToTable)) or
+        { or a second go-between reaches it }
+        ((x.ToTable = l.ToTable) and (x.FromTable <> between) and IsGoBetween(src, x.FromTable, one, two) and
+        ((one.ToTable = way) or (two.ToTable = way)));
+    if direct then exit(TableLabel(src, way) + ' through ' + TableLabel(src, between) + ': how many');
+    exit(TableLabel(src, way) + ': how many');
+  end;
   way := '';
   for s in ref.Path do
   begin

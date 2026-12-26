@@ -460,6 +460,28 @@ begin
   Check('and Back returns', (M.State.View.Table = 'orders') and (M.State.Face = faDefinition));
 end;
 
+{ products and orders are joined by the order lines: many to many, in one step }
+procedure AcrossLines;
+var
+  c: Integer;
+  first: string;
+begin
+  OpenShopTable('orders');
+  Click(M.LinesPage, '+ Columns, related tables');
+  Check('the other side of the lines is offered in one step', Has(M.PanelPage, 'products (through order_lines)')
+    and Has(M.PanelPage, 'many-to-many') and Has(M.PanelPage, 'each counted once'));
+  Click(M.PanelPage, 'how many (COUNT)', '▾ products (through order_lines)');
+  c := Column('products: how many');
+  Check('its number stands as a column', c >= 0);
+  if c < 0 then exit;
+  first := M.State.Rows.Value(0, c).Text;
+  M.State.Col := c;
+  M.State.Row := 0;
+  M.OpenCell;
+  Application.ProcessMessages;
+  Check('and opens those products', (M.State.View.Table = 'products') and (IntToStr(M.State.Rows.Count) = first));
+end;
+
 { A2, A9: keep this list under a name, and find it again }
 procedure NamedViews;
 var
@@ -710,6 +732,7 @@ begin
     Tasks;
     RecordAndRest;
     NamedViews;
+    AcrossLines;
     More;
     Room;
     if (size = 1) and (shot <> '') then

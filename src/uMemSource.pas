@@ -419,6 +419,8 @@ end;
 
 { ---- the rows of a view ---- }
 
+function Once(const rows: TIntArray): TIntArray; forward;
+
 constructor TMemRowset.Create(source: TMemSource; const view: TView);
 var
   i, j, n, origin: Integer;
@@ -435,7 +437,7 @@ begin
     origin := -1;
     for i := 0 to High(from.Rows) do
       if from.Rows[i][from.Info.Key[0]].Text = view.FromKey then origin := i;
-    if origin >= 0 then FAll := Reach(origin, view.FromPath, from, last);
+    if origin >= 0 then FAll := Once(Reach(origin, view.FromPath, from, last));
   end
   else
   begin
@@ -520,6 +522,28 @@ begin
   end;
 end;
 
+{ each row once, in the order first met: through a go-between the same one can be reached twice }
+function Once(const rows: TIntArray): TIntArray;
+var
+  i, j, n: Integer;
+  seen: Boolean;
+begin
+  Result := nil;
+  SetLength(Result, Length(rows));
+  n := 0;
+  for i := 0 to High(rows) do
+  begin
+    seen := False;
+    for j := 0 to n - 1 do seen := seen or (Result[j] = rows[i]);
+    if not seen then
+    begin
+      Result[n] := rows[i];
+      Inc(n);
+    end;
+  end;
+  SetLength(Result, n);
+end;
+
 function TMemRowset.Eval(baseRow: Integer; const ref: TColRef): TDbValue;
 var
   rows: TIntArray;
@@ -537,7 +561,7 @@ begin
     exit(FBase.Rows[baseRow][c]);
   end;
   rows := Reach(baseRow, ref.Path, FBase, last);
-  if ref.Summary = suCount then exit(DbValue(IntToStr(Length(rows))));
+  if ref.Summary = suCount then exit(DbValue(IntToStr(Length(Once(rows)))));
   c := FSource.ColumnIndex(last.Info.Name, ref.Column);
   if (c < 0) or (Length(rows) = 0) then exit(DbNull);
   if ref.Summary = suNone then exit(last.Rows[rows[0]][c]);
@@ -752,7 +776,7 @@ function TMemRowset.RelatedCount(row: Integer; const path: TLinkPath): Integer;
 var
   last: TMemTable;
 begin
-  Result := Length(Reach(FRows[row], path, FBase, last));
+  Result := Length(Once(Reach(FRows[row], path, FBase, last)));
 end;
 
 function TMemRowset.Values(const ref: TColRef; limit: Integer; out more: Boolean): TValueCounts;

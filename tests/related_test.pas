@@ -196,6 +196,8 @@ begin
   Db.Exec('create table pays(id integer primary key, order_id integer references orders(id), amount numeric(8,2))');
   Db.Exec('create table tags(id integer primary key, name text)');
   Db.Exec('create table order_tags(order_id integer not null references orders(id), tag_id integer not null references tags(id), primary key (order_id, tag_id))');
+  { a second go-between to the tags, with an id of its own: the same tag can be picked twice for one order }
+  Db.Exec('create table picks(id integer primary key, order_id integer references orders(id), tag_id integer references tags(id), qty integer)');
   { a link of two columns, declared; some rows point nowhere and some hold only half }
   Db.Exec('create table checks(id integer primary key, order_id integer, line integer, grade integer, foreign key (order_id, line) references lines(order_id, line))');
   { the same two names and no declaration: to be suggested }
@@ -211,6 +213,20 @@ begin
     for k := 1 to i mod 3 do Db.Exec(Format('insert into pays values (%d, %d, %d.50)', [i * 10 + k, i, k * 3 + i mod 4]));
     if i mod 2 = 0 then Db.Exec(Format('insert into order_tags values (%d, %d)', [i, 1 + i mod 3]));
   end;
+  k := 0;
+  for i := 1 to Orders do
+    if i mod 5 <> 0 then
+    begin
+      Inc(k);
+      Db.Exec(Format('insert into picks values (%d, %d, %d, 1)', [k, i, 1 + i mod 3]));
+      Inc(k);
+      Db.Exec(Format('insert into picks values (%d, %d, %d, 1)', [k, i, 1 + i mod 3]));
+      if i mod 4 = 0 then
+      begin
+        Inc(k);
+        Db.Exec(Format('insert into picks values (%d, %d, %d, 1)', [k, i, 1 + (i + 1) mod 3]));
+      end;
+    end;
   k := 0;
   for i := 1 to Orders do
     if i mod 4 >= 2 then
@@ -317,6 +333,56 @@ begin
   truth.Free;
 end;
 
+{ many to many: what is on the other side of a table of two links, each counted once }
+procedure GoBetween(src: TSqlSource; const name: string);
+var
+  picks, pickTag, l: TLink;
+  one, two: TLink;
+  view: TView;
+  tags_: TColRef;
+  path: TLinkPath;
+  got, truth: TStringList;
+  f: TFilterItem;
+begin
+  Check(IsGoBetween(src, 'picks', one, two) and IsGoBetween(src, 'order_tags', one, two) and not IsGoBetween(src, 'orders', one, two)
+    and not IsGoBetween(src, 'lines', one, two), name + ': which tables only join two others');
+  picks := LinkFrom(src, 'picks', 'order_id');
+  pickTag := LinkFrom(src, 'picks', 'tag_id');
+  path := AddStep(AddStep(nil, picks, False), pickTag, True);
+  tags_ := PathRef(path, '', suCount);
+  Check(ColTitle(src, tags_) = 'tags through picks: how many', name + ': named by the way, there being two: ' + ColTitle(src, tags_));
+  view := DefaultView(src, 'orders');
+  Insert(tags_, view.Columns, Length(view.Columns));
+  got := Walk(src, view, ['id'], [tags_]);
+  truth := Ask('select o.id, (select count(distinct tag_id) from picks p where p.order_id = o.id) from orders o order by o.id');
+  Check((got.Text = truth.Text) and (truth[3] = '4|2'), name + ': each tag counted once for an order, however often picked');
+  truth.Free;
+  truth := Ask(src.SqlText(view));
+  Check(truth.Count = got.Count, name + ': the statement shown gives those lines');
+  truth.Free;
+  got.Free;
+
+  f := Default(TFilterItem);
+  f.Ref := tags_;
+  f.Op := foIs;
+  f.Values := [uDataSource.DbValue('2')];
+  view.Filter := [f];
+  got := Walk(src, view, ['id'], []);
+  truth := Ask('select o.id from orders o where (select count(distinct tag_id) from picks p where p.order_id = o.id) = 2 order by o.id');
+  Check((got.Count > 0) and (got.Text = truth.Text), name + ': and filtered by that number');
+  got.Free;
+  truth.Free;
+
+  { going there: the tags themselves, each once }
+  view := DefaultView(src, 'tags');
+  view.FromTable := 'orders';
+  view.FromKey := '4';
+  view.FromPath := path;
+  got := Walk(src, view, ['id'], []);
+  Check((got.Count = 2) and Once(got) and (Ask(src.SqlText(view)).Count = 2), name + ': the tags of one order');
+  got.Free;
+end;
+
 procedure Run(const conn: TDbConn; const password, name: string);
 var
   src: TSqlSource;
@@ -341,7 +407,7 @@ begin
   Make(conn.Kind = skPostgres);
   src := TSqlSource.Create(name, conn, password);
   Settle(src);
-  Check(src.Ready and (Length(src.Links) = 9), Format('%s: the nine foreign keys are links (%d)', [name, Length(src.Links)]));
+  Check(src.Ready and (Length(src.Links) = 11), Format('%s: the eleven foreign keys are links (%d)', [name, Length(src.Links)]));
   truth := nil;
 
   { 1: whatever is added, the same lines }
@@ -453,6 +519,7 @@ begin
   got.Free;
 
   Compound(src, name);
+  GoBetween(src, name);
 
   { going there: only the rows reached from one record }
   v := DefaultView(src, 'lines');

@@ -583,6 +583,22 @@ var
     end;
   end;
 
+  { what tells one row of a table from another, as one value: its key, else the columns it was reached by }
+  function Identity(const alias: string; s: TSqlTable; const reached: TStringArray): string;
+  var
+    cols: TStringArray;
+    k: Integer;
+  begin
+    cols := nil;
+    for k := 0 to High(s.Info.Key) do Insert(s.Info.Columns[s.Info.Key[k]].Name, cols, Length(cols));
+    if Length(cols) = 0 then cols := reached;
+    Result := Named(alias, s.Browse, cols[0]);
+    for k := 1 to High(cols) do
+      if FDialect = sdPostgres then Result := Result + ', ' + Named(alias, s.Browse, cols[k])
+      else Result := Result + ' || char(31) || ' + Named(alias, s.Browse, cols[k]);
+    if (FDialect = sdPostgres) and (Length(cols) > 1) then Result := '(' + Result + ')';
+  end;
+
   { can the rows with one value be found without reading the whole table? }
   function Indexed(s: TSqlTable; const column: string): Boolean;
   var
@@ -603,7 +619,8 @@ var
     here, there: TSqlTable;
     alias, key, from, on_, a, what, group, groupBy, match: string;
     thereCols, hereCols: TStringArray;
-    byKey: Boolean;
+    byKey, twice: Boolean;
+    m: TLink;
   begin
     Result := '';
     kind := uDataSource.dkInteger;
@@ -645,6 +662,7 @@ var
     groupBy := '';
     match := '';
     byKey := False;
+    twice := False;
     while i <= High(r.Path) do
     begin
       if not Step(r.Path[i], there, thereCols, hereCols) then exit('');
@@ -669,12 +687,18 @@ var
           byKey := byKey or Indexed(there, thereCols[k]);
         end;
       end
-      else from := from + ' join ' + there.Browse.Table + ' ' + a + ' on ' + Equal(a, there, thereCols, alias, here, hereCols);
+      else
+      begin
+        from := from + ' join ' + there.Browse.Table + ' ' + a + ' on ' + Equal(a, there, thereCols, alias, here, hereCols);
+        { from several rows back to one each: the same one can be reached twice }
+        if r.Path[i].Forward and FindLink(r.Path[i].Link, m) and not m.FromUnique then twice := True;
+      end;
       here := there;
       alias := a;
       Inc(i);
     end;
-    if r.Summary = suCount then what := 'count(*)'
+    if (r.Summary = suCount) and twice then what := 'count(distinct ' + Identity(alias, here, thereCols) + ')'
+    else if r.Summary = suCount then what := 'count(*)'
     else
     begin
       c := ColumnOf(here.Browse, r.Column);

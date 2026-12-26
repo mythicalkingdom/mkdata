@@ -248,7 +248,8 @@ To be tried when the milestone needs it:
 * A database that declares no foreign keys is said to declare none, at the top of the panel. "All links..." is a button there, not a tab offered at the first opening.
 * Links of several columns (2026-12-26). All pairs are matched together; a NULL in any of them means there is no related row. Declared ones are read from the foreign keys of both databases. By hand: when the column chosen there is only a part of that table's primary key, the other parts are asked for; a unique index of several columns that is not the primary key cannot be chosen. By name: suggested when a table has all the columns of another table's primary key, same names and kinds (keys with `id` or `name` in them are left alone). A record with a key of several columns is named "3/2 bolts".
 * By hand a single column only onto a column that is unique. A kept hand link has `*` before its key in the settings.
-* Not yet: go-between tables as one step, "Only" filters in the panel, remembered column widths.
+* Go-between tables (2026-12-26). The other side is offered in one step, "products (through order_items)": how many (each once), open them, only rows with some or none; no totals there, those stay with the lines. A table is a go-between when it has exactly two links out and either its primary key is those links, or nothing points at it and it has at most 3 other columns besides its key. That is a judgement: a table with two links and few columns that nothing points at is taken for one even if it is a thing in its own right, which only adds an entry. A count along a way that can reach a row twice counts different rows.
+* Not yet: remembered column widths.
 
 ## Database fixes in mksheet since mkdb began
 

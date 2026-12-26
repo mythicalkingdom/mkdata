@@ -5,7 +5,7 @@ query to build first. In the spirit of Alpha Four and Adminer, going further wit
 
 Mainly for **PostgreSQL**, then **MariaDB**; also SQLite files. Free Pascal, Lazarus / LCL, with the look of its siblings mkwrite and mkcalc.
 
-**State (2026-12-26): PostgreSQL databases and SQLite files can be opened and browsed, read-only (milestone M3): filter, sort, search, records, table definitions, the SQL always shown. Related information (milestone M4) is mostly there: columns, counts and totals from related tables, suggested and hand-made links, saved views, links of one or several columns. Trying it with people is still to do.** Run `make gui`, then `build/mkdata` (or `build/mkdata file.sqlite`).
+**State (2026-12-26): PostgreSQL databases and SQLite files can be opened and browsed, read-only (milestone M3): filter, sort, search, records, table definitions, the SQL always shown. Related information (milestone M4) is mostly there: columns, counts and totals from related tables, suggested and hand-made links, saved views, links of one or several columns, and the other side of a go-between table in one step. Trying it with people is still to do.** Run `make gui`, then `build/mkdata` (or `build/mkdata file.sqlite`).
 
 ## Building
 
