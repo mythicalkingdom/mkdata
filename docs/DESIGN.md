@@ -187,7 +187,7 @@ The name is filled in from the database. With no connection yet, this form and t
 └─────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-* **Above the rows: what is shown.** Three lines, columns, filter, sort, each with what is in force and the button for more. Nothing in force reads "Filter (WHERE): none, all rows shown   [+ Filter]". Filter and sort share a line when there is room.
+* **Above the rows: what is shown.** Three lines, columns, filter, sort, each with what is in force and the button for more ("+ Columns, related tables", "+ Filter", "+ Sort"); the name at the start of a line does the same as its button. "+ Sort" adds a column to sort within the ones there. Nothing in force reads "Filter (WHERE): none, all rows shown   [+ Filter]". Filter and sort share a line when there is room.
 * **Under the rows: what can be done with the value one is on.** The first cell is selected on opening, so this is never empty and shows from the start that values can be clicked. It holds what a right-click would. On an ordinary value: "[Only rows with ...] [Not ...] [Copy]"; on a long text also "[Show all]"; on a count "[Open the 12 rows ›]".
 * **Below that: the SQL of what is shown**, without asking for it. Small and in the muted colour, so that it does not compete with the rows. See "The SQL behind it".
 * **At the bottom: where one is, and whether it can be changed**, always with the reason.
@@ -298,7 +298,7 @@ A grey button, when clicked, puts its reason under the grid ("Previous: this is 
 
 ### The SQL behind it
 
-It is always there, under the rows, without being asked for (owner, 2026-12-25). It is kept out of the way by its looks: a smaller size, the muted colour, the panel ground, and at most three lines. What does not fit ends in "[More]", which makes the strip taller, to this; its top edge can also be dragged. The height is remembered. It cannot be closed.
+It is always there, under the rows, without being asked for (owner, 2026-12-25). It is kept out of the way by its looks: a smaller size, the muted colour, the panel ground, and one line. What does not fit ends in "[More]", which makes the strip taller, to this; its top edge can also be dragged. The height is remembered. It cannot be closed.
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────────────────┐

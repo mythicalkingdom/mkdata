@@ -252,6 +252,31 @@ begin
   Click(M.LinesPage, 'ordered, newest first');
   Check('A10 the sort is gone', Length(M.State.View.Order) = 0);
 
+  { the Sort line has its own button, and its name does the same }
+  Steps := 0;
+  Click(M.LinesPage, 'Sort (ORDER BY)');
+  Check('the name of the line opens its choices', Has(M.PanePage, 'Sort by which column?'));
+  Click(M.PanePage, 'Close');
+  Steps := 0;
+  Click(M.LinesPage, '+ Sort');
+  Click(M.PanePage, 'paid');
+  Check('the rows follow the column picked', (Length(M.State.View.Order) = 1) and Has(M.LinesPage, 'paid, smallest first'));
+  Click(M.PanePage, 'largest first');
+  Check('sorted in 3 steps', (Steps <= 3) and M.State.View.Order[0].Desc);
+  Click(M.LinesPage, '+ Sort');
+  Click(M.PanePage, 'ordered');
+  Check('a second column sorts within the first', (Length(M.State.View.Order) = 2) and Has(M.LinesPage, 'then ordered, oldest first')
+    and (M.State.Rows.ValueOf(0, ColRef('paid')).Text = '1')
+    and (M.State.Rows.ValueOf(0, ColRef('ordered')).Text <= M.State.Rows.ValueOf(1, ColRef('ordered')).Text));
+  Click(M.PanePage, 'Close');
+  Click(M.LinesPage, 'then ordered, oldest first');
+  Click(M.LinesPage, 'paid, largest first');
+  Check('each is taken away with its ×', Length(M.State.View.Order) = 0);
+  Click(M.LinesPage, 'Filter (WHERE)');
+  Check('so does the name of the Filter line', Has(M.PanePage, 'Filter by which column?'));
+  Click(M.PanePage, 'Close');
+  Check('the SQL takes one line', (M.SqlPage.Height <= S_(28)) and (M.SqlPage.ContentHeight <= M.SqlPage.Height));
+
   { the ▾ of a column: its menu under the lines }
   Steps := 0;
   c := Column('paid');

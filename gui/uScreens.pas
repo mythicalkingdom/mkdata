@@ -49,6 +49,9 @@ const
   cmLookLink = 38;          { S: the node }
   cmDefTable = 39;          { S }
   cmFlipSort = 40;          { N }
+  cmAddSort = 41;
+  cmSortColumn = 42;        { Ref }
+  cmSortWay = 43;           { Ref, N = 1: downwards }
 
   NotYet = 'comes with a later version';
 
@@ -205,18 +208,21 @@ begin
   p.Done;
 end;
 
-function SortWords(st: TAppState; i: Integer): string;
-var
-  desc: Boolean;
+{ "oldest first", "A to Z": what upwards and downwards mean for this kind of value }
+function WayWords(st: TAppState; const ref: TColRef; desc: Boolean): string;
 begin
-  desc := st.View.Order[i].Desc;
-  Result := ColTitle(st.Source, st.View.Order[i].Ref) + ', ';
-  case RefKind(st.Source, st.View.Table, st.View.Order[i].Ref) of
-    dkDate: if desc then Result := Result + 'newest first' else Result := Result + 'oldest first';
-    dkInteger, dkDecimal, dkBool: if desc then Result := Result + 'largest first' else Result := Result + 'smallest first';
+  case RefKind(st.Source, st.View.Table, ref) of
+    dkDate: if desc then Result := 'newest first' else Result := 'oldest first';
+    dkInteger, dkDecimal, dkBool: if desc then Result := 'largest first' else Result := 'smallest first';
   else
-    if desc then Result := Result + 'Z to A' else Result := Result + 'A to Z';
+    if desc then Result := 'Z to A' else Result := 'A to Z';
   end;
+end;
+
+function SortWords(st: TAppState; i: Integer): string;
+begin
+  Result := ColTitle(st.Source, st.View.Order[i].Ref) + ', ' + WayWords(st, st.View.Order[i].Ref, st.View.Order[i].Desc);
+  if i > 0 then Result := 'then ' + Result;
 end;
 
 procedure BuildLines(p: TPage; st: TAppState);
@@ -294,7 +300,7 @@ begin
     own := 0;
     for ref in st.View.Columns do
       if Length(ref.Path) = 0 then Inc(own);
-    p.Add(ikText, 'Columns', 0, [isMuted]);
+    p.Add(ikText, 'Columns', cmPanel, [isMuted]);
     p.Gap;
     p.Add(ikText, st.View.Table + ': ' + IntToStr(own) + ' of ' + IntToStr(Length(t.Columns)), cmPanel);
     p.Gap(12);
@@ -318,7 +324,7 @@ begin
     p.NewLine(26);
   end;
 
-  p.Add(ikText, 'Filter (WHERE)', 0, [isMuted]);
+  p.Add(ikText, 'Filter (WHERE)', cmAddFilter, [isMuted]);
   p.Gap;
   limit := p.WidthOf(ikButton, '+ Filter') + p.WidthOf(ikButton, '+99 more') + p.Measure('99,999 of 99,999 rows') + S_(30);
   hidden := 0;
@@ -351,18 +357,26 @@ begin
   begin
     text := '';
     for i := 0 to High(st.View.Order) do text := text + SortWords(st, i);
-    k := p.Measure('Sort (ORDER BY)  ' + text) + S_(90);
+    k := p.Measure('Sort (ORDER BY)  ' + text) + p.WidthOf(ikButton, '+ Sort') + S_(90);
     if p.X + k > p.Width then p.NewLine(26) else p.Gap(24);
-    p.Add(ikText, 'Sort (ORDER BY)', 0, [isMuted]);
+    p.Add(ikText, 'Sort (ORDER BY)', cmAddSort, [isMuted]);
     p.Gap;
-    if Length(st.View.Order) = 0 then p.Add(ikText, 'the order of the key', 0)
+    if Length(st.View.Order) = 0 then
+    begin
+      p.Add(ikText, 'the order of the key', 0);
+      p.Gap;
+    end
     else
       for i := 0 to High(st.View.Order) do
       begin
+        if p.X + p.WidthOf(ikChip, SortWords(st, i)) > p.Width then p.NewLine(26);
         k := p.Add(ikChip, SortWords(st, i), cmRemoveSort);
         p.Arg(k, i);
         p.Words(k, cmFlipSort);
+        p.Gap(6);
       end;
+    if p.X + p.WidthOf(ikButton, '+ Sort') > p.Width then p.NewLine(26);
+    p.Add(ikButton, '+ Sort', cmAddSort);
     if st.MoreRight then
     begin
       p.Gap(24);
@@ -441,6 +455,34 @@ begin
         for ref in st.View.Columns do
           if Length(ref.Path) > 0 then Choice(ColTitle(st.Source, ref), cmPickColumn, ref);
         Choice('Close', cmPaneClose, ColRef(''));
+      end;
+    pnPickSort:
+      begin
+        p.Add(ikText, 'Sort by which column?', 0);
+        p.NewLine(26);
+        t := st.Source.Info(st.View.Table);
+        for c in t.Columns do Choice(c.Name, cmSortColumn, ColRef(c.Name));
+        for ref in st.View.Columns do
+          if Length(ref.Path) > 0 then Choice(ColTitle(st.Source, ref), cmSortColumn, ref);
+        Choice('Close', cmPaneClose, ColRef(''));
+      end;
+    pnSort:
+      begin
+        p.Add(ikText, 'Sort by ' + ColTitle(st.Source, st.PaneRef), 0, [isHeading]);
+        p.Gap(16);
+        f := 0;
+        for i := 0 to High(st.View.Order) do
+          if SameRef(st.View.Order[i].Ref, st.PaneRef) then f := Ord(st.View.Order[i].Desc);
+        for i := 0 to 1 do
+        begin
+          if i = f then k := p.Add(ikButton, WayWords(st, st.PaneRef, i = 1), cmSortWay, [isOn])
+          else k := p.Add(ikButton, WayWords(st, st.PaneRef, i = 1), cmSortWay);
+          p.ArgRef(k, st.PaneRef);
+          p.Arg(k, i);
+          p.Gap(4);
+        end;
+        p.Gap(12);
+        p.Add(ikButton, 'Close', cmPaneClose);
       end;
     pnColumnMenu:
       begin
@@ -618,11 +660,12 @@ begin
   p.Done;
 end;
 
+{ one line; "More" only when there is more than fits it }
 procedure BuildSql(p: TPage; st: TAppState);
 var
-  sql: string;
-  line: string;
-  i: Integer;
+  sql, line: string;
+  room, i: Integer;
+  long: Boolean;
 begin
   p.Clear;
   p.OnPanel := True;
@@ -631,25 +674,34 @@ begin
   p.Left_ := p.X;
   sql := '';
   if st.HasTable then sql := st.Source.SqlText(st.View);
-  if sql = '' then
-  begin
-    p.Add(ikText, 'The SQL for what you see stands here.', 0, [isSmall, isMuted]);
-    p.NewLine(17);
-    p.Add(ikText, 'The made-up data of this version has none: no database is behind it.', 0, [isSmall, isMuted]);
-  end
+  if sql = '' then p.Add(ikText, 'none: the made-up data has no database behind it', 0, [isSmall, isMuted])
   else
   begin
-    i := 0;
-    for line in sql.Split(#10) do
+    line := StringReplace(sql, #10, ' ', [rfReplaceAll]);
+    room := p.Width - p.X - p.WidthOf(ikButton, 'More', [isSmall]) - S_(20);
+    long := p.Measure(line, [isSmall, isMono]) > room;
+    if st.SqlTall and long then
     begin
-      if i > 0 then p.NewLine(17);
+      i := 0;
+      for line in sql.Split(#10) do
+      begin
+        if i > 0 then p.NewLine(17);
+        p.Add(ikText, line, 0, [isSmall, isMuted, isMono]);
+        Inc(i);
+      end;
+    end
+    else
+    begin
+      while (Length(UTF8Decode(line)) > 8) and (p.Measure(line, [isSmall, isMono]) > room) do line := Cut(line, Length(UTF8Decode(line)) - 4);
       p.Add(ikText, line, 0, [isSmall, isMuted, isMono]);
-      Inc(i);
+    end;
+    if long then
+    begin
+      p.X := p.Width - p.WidthOf(ikButton, 'More', [isSmall]) - S_(10);
+      p.Y := S_(4);
+      if st.SqlTall then p.Add(ikButton, 'Less', cmSqlMore, [isSmall]) else p.Add(ikButton, 'More', cmSqlMore, [isSmall]);
     end;
   end;
-  p.X := p.Width - p.WidthOf(ikButton, 'More', [isSmall]) - S_(10);
-  p.Y := S_(4);
-  if st.SqlTall then p.Add(ikButton, 'Less', cmSqlMore, [isSmall]) else p.Add(ikButton, 'More', cmSqlMore, [isSmall]);
   p.Done;
 end;
 

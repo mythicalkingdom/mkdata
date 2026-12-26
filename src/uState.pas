@@ -10,7 +10,7 @@ uses
 
 type
   TFace = (faTable, faRecord, faDefinition);
-  TPaneKind = (pnNone, pnPickColumn, pnColumnMenu, pnFilter, pnText);
+  TPaneKind = (pnNone, pnPickColumn, pnColumnMenu, pnFilter, pnText, pnPickSort, pnSort);
 
   { what Back returns to }
   TPlace = record
@@ -69,6 +69,8 @@ type
     procedure CycleSort(const ref: TColRef);
     procedure SortBy(const ref: TColRef; desc: Boolean);
     procedure RemoveSort(i: Integer);
+    procedure AddSort(const ref: TColRef; desc: Boolean);    { after the others; a column already there is turned }
+    procedure FlipSort(i: Integer);
     procedure RemoveFilter(i: Integer);
     function FilterOn(const ref: TColRef): Integer;
     { one filter for each column; values empty (where values are needed) takes it away }
@@ -395,6 +397,28 @@ procedure TAppState.RemoveSort(i: Integer);
 begin
   Push;
   Delete(View.Order, i, 1);
+  Refresh_;
+end;
+
+procedure TAppState.AddSort(const ref: TColRef; desc: Boolean);
+var
+  i, at: Integer;
+begin
+  at := Length(View.Order);
+  for i := 0 to High(View.Order) do
+    if SameRef(View.Order[i].Ref, ref) then at := i;
+  if (at < Length(View.Order)) and (View.Order[at].Desc = desc) then exit;
+  Push;
+  if at = Length(View.Order) then SetLength(View.Order, at + 1);
+  View.Order[at].Ref := ref;
+  View.Order[at].Desc := desc;
+  Refresh_;
+end;
+
+procedure TAppState.FlipSort(i: Integer);
+begin
+  Push;
+  View.Order[i].Desc := not View.Order[i].Desc;
   Refresh_;
 end;
 

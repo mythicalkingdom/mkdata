@@ -102,7 +102,8 @@ What made it easy to approach (choices listed on the screen, menus in plain word
 | mkdata has its own connection list, with an import from mkcalc | mkcalc promises to be read-only; one list with write flags would blur that |
 | Look and keys of mkgui and the GUI siblings, not of xbrowse | F2 edits a cell in mkcalc; two meanings in one family would be a trap |
 | M1 is not held to tasks A2, A9 and A12; A12 passes at M3, A2 and A9 at M4 | Named views come in M4, and the source in memory has no SQL |
-| The SQL is always on screen, small and muted, at most three lines unless made taller; it cannot be closed | The owner's wish. V8 still has to hold with it, to be measured at M1 |
+| The SQL is always on screen, small and muted, on one line unless made taller; it cannot be closed | The owner's wish, and: "SQL line can be reduced to 1 line if you need the space, it doesn't need the extensive explanation" |
+| The Sort line has "+ Sort", and the names of the three lines can be clicked | The owner clicked "Sort (ORDER BY)" and nothing happened; only the column titles sorted, and nothing on the line led there |
 | A table's definition is a third face beside table and record, read only | The owner's wish; helps to find columns in databases that are not documented |
 | One drawn widget (`TPage`) for everything around the grid; nothing added to mkgui | One thing to test: every item has words and a place, so the self test can find it, see that it is in view and click it. Can move to mkgui if a sibling wants it |
 | A click on the words of a removable item opens it (filter: change it; sort: turn it round); only the × takes it away | "the × on it" (A10), and a click on a filter comes to its editor (DESIGN section 3) |

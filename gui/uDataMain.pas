@@ -326,7 +326,7 @@ begin
   PutField(FField, x0 + field.Left, y0 + field.Top, field.Width, field.Height, FPaneP.Visible and (field.Width > 0));
   if FPaneP.Visible then Inc(y0, FPaneP.Height);
 
-  if FState.SqlTall then sqlH := S_(130) else sqlH := S_(48);
+  if FState.SqlTall then sqlH := S_(130) else sqlH := S_(28);
   Place(FSql, x0, bottom - sqlH, right - x0, sqlH, has);
   if has then
   begin
@@ -447,6 +447,7 @@ begin
   if Key = VK_RETURN then
   begin
     Key := 0;
+    FState.Pane := pnNone;
     FState.FindText(FFind.Text);
     ShowAll;
   end;
@@ -582,7 +583,15 @@ begin
     cmRemoveSort: FState.RemoveSort(Item.N);
     cmPickColumn, cmFilterColumn: OpenFilter(Item.Ref);
     cmEditFilter: OpenFilter(FState.View.Filter[Item.N].Ref);
-    cmFlipSort: FState.SortBy(FState.View.Order[Item.N].Ref, not FState.View.Order[Item.N].Desc);
+    cmFlipSort: FState.FlipSort(Item.N);
+    cmAddSort: FState.Pane := pnPickSort;
+    cmSortColumn:
+      begin
+        FState.AddSort(Item.Ref, False);          { at once; the other way round is one click more }
+        FState.Pane := pnSort;
+        FState.PaneRef := Item.Ref;
+      end;
+    cmSortWay: FState.AddSort(Item.Ref, Item.N = 1);
     cmSortUp, cmSortDown:
       begin
         FState.SortBy(Item.Ref, Cmd = cmSortDown);
