@@ -5,6 +5,7 @@ program mkdata;
   mkdata --selftest [--shot file.png]  checks the window (headless: xvfb-run). }
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
+  {$IFDEF WINDOWS}Windows,{$ENDIF}
   Interfaces, Forms, SysUtils, uTheme, uDataMain, uSelfTest, uVersion;
 
 {$R *.res}
@@ -14,7 +15,31 @@ var
   Shot, TestDir: string;
   Failed: Integer;
 
+{$IFDEF WINDOWS}
+function AttachConsole(process: DWORD): BOOL; stdcall; external 'kernel32.dll';
+
+{ The program has windows and no console, so that none opens beside it.  What --version, --help and --selftest
+  write goes where it was sent (a file, a pipe), else to the command window it was started from, else nowhere. }
+procedure FindSomewhereToWrite;
+const
+  ParentProcess = DWORD(-1);
+var
+  h: THandle;
 begin
+  h := GetStdHandle(STD_OUTPUT_HANDLE);
+  { (Free Pascal would show in a message box what a windowed program writes: reopened in every case) }
+  if (h <> 0) and (h <> INVALID_HANDLE_VALUE) then Assign(Output, '')
+  else if (Copy(ParamStr(1), 1, 1) = '-') and AttachConsole(ParentProcess) then Assign(Output, 'CON')
+  else Assign(Output, 'NUL');
+  Rewrite(Output);
+end;
+
+{$ENDIF}
+
+begin
+  {$IFDEF WINDOWS}
+  FindSomewhereToWrite;
+  {$ENDIF}
   AppName := 'mkdata';
   Application.Title := 'mkdata';
   if ParamStr(1) = '--version' then
