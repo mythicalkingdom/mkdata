@@ -217,6 +217,7 @@ begin
           else
             c.Kind := dkText;
           end;
+          c.Textual := c.Kind = dkText;
           c.TypeName := TypeNames[c.Kind];
           flags := p[3];
           ref := '';

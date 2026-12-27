@@ -273,7 +273,8 @@ begin
         value := '\x';
         for k := 1 to Length(row[i].Text) do value := value + LowerCase(IntToHex(Ord(row[i].Text[k]), 2));
       end;
-      FFile.Cell(ExportText(value, (i <= High(Spec.Bools)) and Spec.Bools[i]), row[i].State = uDbTypes.dsNull);
+      FFile.Cell(ExportText(value, (i <= High(Spec.Bools)) and Spec.Bools[i]), row[i].State = uDbTypes.dsNull,
+        (i <= High(Spec.Texts)) and Spec.Texts[i]);
     end;
     FFile.EndLine;
     Inc(N);
@@ -290,7 +291,7 @@ var
 begin
   FFile := TExportFile.Create(Spec.FileName, Spec.Tab);
   try
-    for h in Spec.Headers do FFile.Cell(h, False);
+    for h in Spec.Headers do FFile.Cell(h, False, True);
     FFile.EndLine;
     if not Stopping then s.Run(Sql, Params, @Take, cols);
     if FWrong <> '' then raise Exception.Create(FWrong);
@@ -432,6 +433,8 @@ begin
       col.Name := c.Columns[i].Name;
       col.TypeName := c.Columns[i].TypeName;
       col.Kind := SourceKind(c.Columns[i].Kind);
+      col.Textual := c.Columns[i].Kind in [uDbTypes.dkText, uDbTypes.dkEnum, uDbTypes.dkSet, uDbTypes.dkJson, uDbTypes.dkUuid,
+        uDbTypes.dkOther];
       col.NotNull := c.Columns[i].NotNull;
       col.AutoNumber := c.Columns[i].AutoNumber;
       col.Unique := c.Columns[i].Unique;

@@ -3,8 +3,9 @@ unit uExport;
 { Rows written to a CSV or TSV file.  It is written beside the file asked for, and takes its place only when every
   row is in: stopping or failing leaves no half file, and an older file of that name stays as it was.
 
-  A value is quoted when it holds the separator, a quote or a line break, and when it is empty: so an empty text ("")
-  is told from NULL (nothing at all). }
+  Text is always quoted, the titles too, so that a program reading the file can tell it from numbers.  Anything else is
+  quoted only if it must be: it holds the separator, a quote or a line break, or is empty.  NULL is nothing at all, so
+  it is told from an empty text (""). }
 
 interface
 
@@ -25,7 +26,7 @@ type
   public
     constructor Create(const fileName: string; tab: Boolean);
     destructor Destroy; override;
-    procedure Cell(const value: RawByteString; isNull: Boolean);
+    procedure Cell(const value: RawByteString; isNull, isText: Boolean);
     procedure EndLine;
     procedure Done;                 { the file takes its name }
   end;
@@ -78,7 +79,7 @@ begin
   if Length(FBuffer) >= 65536 then Flush;
 end;
 
-procedure TExportFile.Cell(const value: RawByteString; isNull: Boolean);
+procedure TExportFile.Cell(const value: RawByteString; isNull, isText: Boolean);
 var
   i, from: Integer;
   quoted: Boolean;
@@ -86,7 +87,7 @@ begin
   if FStarted then Put(FSep);
   FStarted := True;
   if isNull then exit;
-  quoted := value = '';
+  quoted := isText or (value = '');
   for i := 1 to Length(value) do
     if (value[i] = FSep) or (value[i] in ['"', #10, #13]) then
     begin

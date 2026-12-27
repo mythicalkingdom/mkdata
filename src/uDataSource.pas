@@ -21,6 +21,7 @@ type
     Name, TypeName: string;
     Kind: TDbKind;
     NotNull, AutoNumber, Unique: Boolean;
+    Textual: Boolean;            { holds text, which an exported file quotes; dates and times are not }
     DefaultText, Comment: string;
   end;
 
@@ -205,6 +206,7 @@ type
     Grouped: Boolean;
     Headers: TStringArray;           { one for each column of the file }
     Bools: array of Boolean;         { and whether it holds yes and no, written true and false }
+    Texts: array of Boolean;         { or text, which is always quoted }
   end;
 
   TDataSource = class
@@ -307,14 +309,14 @@ var
 
   procedure Put(const v: TDbValue; col: Integer);
   begin
-    f.Cell(ExportText(v.Text, spec.Bools[col]), v.State = dsNull);
+    f.Cell(ExportText(v.Text, spec.Bools[col]), v.State = dsNull, (col <= High(spec.Texts)) and spec.Texts[col]);
   end;
 
 begin
   try
     f := TExportFile.Create(spec.FileName, spec.Tab);
     try
-      for h in spec.Headers do f.Cell(h, False);
+      for h in spec.Headers do f.Cell(h, False, True);
       f.EndLine;
       if spec.Grouped then
       begin
@@ -324,7 +326,7 @@ begin
         for i := 0 to High(lines) do
         begin
           for c := 0 to High(lines[i].Keys) do Put(lines[i].Keys[c], c);
-          f.Cell(IntToStr(lines[i].Count), False);
+          f.Cell(IntToStr(lines[i].Count), False, False);
           for c := 0 to High(lines[i].Totals) do Put(lines[i].Totals[c], Length(lines[i].Keys) + 1 + c);
           f.EndLine;
         end;

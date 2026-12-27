@@ -33,6 +33,7 @@ function PathIsOne(src: TDataSource; const path: TLinkPath): Boolean;
 function LinkRole(const link: TLink): string;                             { billing_address_id -> billing_address }
 function ColTitle(src: TDataSource; const ref: TColRef): string;
 function RefKind(src: TDataSource; const table: string; const ref: TColRef): TDbKind;
+function RefTextual(src: TDataSource; const table: string; const ref: TColRef): Boolean;
 function ShowValue(kind: TDbKind; const v: TDbValue): string;
 { does the column hold dates, with or without the time of day? }
 function IsDated(src: TDataSource; const table: string; const ref: TColRef; out timed: Boolean): Boolean;
@@ -340,6 +341,17 @@ begin
   t := PathTable(src, table, ref.Path);
   c := src.ColumnIndex(t, ref.Column);
   if c < 0 then Result := dkText else Result := src.Info(t).Columns[c].Kind;
+end;
+
+function RefTextual(src: TDataSource; const table: string; const ref: TColRef): Boolean;
+var
+  t: string;
+  c: Integer;
+begin
+  if ref.Summary in [suCount, suSum, suAverage] then exit(False);
+  t := PathTable(src, table, ref.Path);
+  c := src.ColumnIndex(t, ref.Column);
+  Result := (c < 0) or src.Info(t).Columns[c].Textual;
 end;
 
 function IsDated(src: TDataSource; const table: string; const ref: TColRef; out timed: Boolean): Boolean;

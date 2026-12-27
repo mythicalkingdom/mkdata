@@ -1530,7 +1530,7 @@ var
   spec: TExportSpec;
   i, n: Integer;
 
-  procedure Add(const title: string; yesNo: Boolean);
+  procedure Add(const title: string; yesNo, text: Boolean);
   var
     k: Integer;
   begin
@@ -1539,11 +1539,13 @@ var
     SetLength(spec.Bools, k + 1);
     spec.Headers[k] := title;
     spec.Bools[k] := yesNo;
+    SetLength(spec.Texts, k + 1);
+    spec.Texts[k] := text;
   end;
 
   procedure Column(const title: string; const ref: TColRef);
   begin
-    Add(title, RefKind(FState.Source, FState.View.Table, ref) = dkBool);
+    Add(title, RefKind(FState.Source, FState.View.Table, ref) = dkBool, RefTextual(FState.Source, FState.View.Table, ref));
   end;
 
 begin
@@ -1558,15 +1560,23 @@ begin
     begin
       Column(GroupTitle(FState.Source, FState.View, i), FState.View.Group[i]);
       { a year or a month is a text, whatever the column is }
-      if GroupPart(FState.View, i) <> dpWhole then spec.Bools[High(spec.Bools)] := False;
+      if GroupPart(FState.View, i) <> dpWhole then
+      begin
+        spec.Bools[High(spec.Bools)] := False;
+        spec.Texts[High(spec.Texts)] := False;
+      end;
     end;
-    Add('rows', False);
+    Add('rows', False, False);
     for i := 0 to High(FState.View.Totals) do
     begin
       n := Length(spec.Headers);
       Column(SummaryWords[FState.View.Totals[i].How] + ' of ' + ColTitle(FState.Source, FState.View.Totals[i].Ref),
         FState.View.Totals[i].Ref);
-      if FState.View.Totals[i].How in [suSum, suAverage] then spec.Bools[n] := False;
+      if FState.View.Totals[i].How in [suSum, suAverage] then
+      begin
+        spec.Bools[n] := False;
+        spec.Texts[n] := False;
+      end;
     end;
   end
   else

@@ -414,7 +414,7 @@ Asked for by the owner.
 
 * What is exported is what is shown: every row that matches (not only those loaded), the shown columns, related ones too, in the order of the screen; in Group, the groups. Not from Definition or the record's links.
 * The button is at the right of the SQL line: the statement and the file say the same thing. Also File menu and Ctrl+E. The toolbar had no room (a second line of it cost the rows their 65 %).
-* UTF-8 (with a byte-order mark on Windows, for Excel), the system's line endings. A value is quoted when it holds the separator, a quote or a line break, or is empty: NULL is nothing, an empty text `""`. TSV is quoted the same way.
+* UTF-8 (with a byte-order mark on Windows, for Excel), the system's line endings. Text and titles are always quoted (the owner, 0.1.5), so an importer can tell text from numbers. Text means text, enum, set, json, uuid and types mkdb does not know, by the column's type; dates and times are not. Anything else is quoted only if it must be. NULL is nothing, an empty text `""`. TSV is quoted the same way.
 * Yes and no are written `true` and `false`; bytes as `\x` and hexadecimal; everything else in the database's own notation.
 * The rows are streamed on a connection of their own, so browsing goes on. The file is written as `name.part` and renamed when whole: stopping (Esc) or failing leaves an older file as it was. Closing the tab stops it.
 * **Formulas are not guarded against.** A text beginning with `=`, `+`, `-` or `@` may be run as a formula by a spreadsheet program. Marking such values would change data (telephone numbers begin with `+`). Decided by the owner (2026-12-27): values are kept as they are; reading one as text is for the importing side.

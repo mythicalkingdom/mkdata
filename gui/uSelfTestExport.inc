@@ -45,10 +45,12 @@ begin
   lines := TStringList.Create;
   try
     lines.Text := rows;
-    Check('a line of titles, then every row that matches', (lines.Count = M.State.Rows.Count + 1) and (Pos('id,ordered,', lines[0]) = 1)
+    Check('a line of titles, then every row that matches', (lines.Count = M.State.Rows.Count + 1) and (Pos('"id","ordered",', lines[0]) = 1)
       and (Pos('customer › name', lines[0]) > 0) and (Pos(',false,', lines[1]) > 0));
     first := M.State.Rows.Value(0, 0).Text;
     Check('in the order of the screen', Pos(first + ',', lines[1]) = 1);
+    Check('text is quoted, numbers and dates are not', (Pos(',"' + M.State.Rows.Value(0, 3).Text + '",', lines[1]) > 0) and
+      (Pos(first + ',' + M.State.Rows.Value(0, 1).Text + ',', lines[1]) = 1));
   finally
     lines.Free;
   end;
@@ -62,7 +64,7 @@ begin
   M.ExportTo(fileName);
   Settle;
   groups := FileText(fileName);
-  Check('the groups, with their titles', Pos('ordered by month,rows,total of total', groups) = 1);
+  Check('the groups, with their titles', Pos('"ordered by month","rows","total of total"', groups) = 1);
   DeleteFile(fileName);
 
   if not ShopDb then MadeUpExport := rows + groups

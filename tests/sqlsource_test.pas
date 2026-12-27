@@ -436,26 +436,32 @@ begin
   spec.Headers := TStringArray.Create('id', 't', 'flag', 'raw');
   SetLength(spec.Bools, 4);
   spec.Bools[2] := True;
+  SetLength(spec.Texts, 4);
+  spec.Texts[1] := True;
+  with src.Info('outs') do
+    Check(not Columns[0].Textual and Columns[1].Textual and not Columns[2].Textual and not Columns[3].Textual,
+      name + ': which columns hold text');
   src.StartExport(DefaultView(src, 'outs'), spec);
   Settle(src);
-  was := 'id,t,flag,raw' + LineEnding
+  was := '"id","t","flag","raw"' + LineEnding
     + '1,"a,b",true,\x00ff' + LineEnding
     + '2,"say ""hi""",false,' + LineEnding
     + '3,"",,' + LineEnding
     + '4,,,' + LineEnding
     + '5,"two' + #10 + 'lines é",,' + LineEnding
-    + '6,tab' + #9 + 'here,,' + LineEnding;
+    + '6,"tab' + #9 + 'here",,' + LineEnding;
   Check(Contents(file_) = was, name + ': the CSV file: ' + Contents(file_));
   Check(src.ExportSaid = 'Exported 6 rows to ' + file_, name + ': and it is said: ' + src.ExportSaid);
   spec.Tab := True;
   src.StartExport(DefaultView(src, 'outs'), spec);
   Settle(src);
-  Check((Pos('1' + #9 + 'a,b' + #9 + 'true', Contents(file_)) > 0) and (Pos('"tab' + #9 + 'here"', Contents(file_)) > 0),
-    name + ': with tabs, a value holding one is quoted');
+  Check((Pos('1' + #9 + '"a,b"' + #9 + 'true', Contents(file_)) > 0) and (Pos('"tab' + #9 + 'here"', Contents(file_)) > 0),
+    name + ': with tabs too, text is quoted');
   spec.Tab := False;
   { all of a large table }
   spec.Headers := TStringArray.Create('id', 'a', 'b', 'c', 'd', 'e');
   SetLength(spec.Bools, 6);
+  SetLength(spec.Texts, 0);
   spec.Bools[2] := False;
   spec.Bools[5] := True;
   src.StartExport(DefaultView(src, 'big'), spec);
