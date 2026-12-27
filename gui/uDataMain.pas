@@ -250,8 +250,9 @@ begin
   InitScale;
   ApplyThemeColors(GetSetting('dark', '0') = '1');
   Caption := 'mkdata';
-  Width := S_(1200);
-  Height := S_(800);
+  { never larger than the screen has room for: a scaled laptop screen has less than one thinks }
+  Width := Min(S_(1200), Screen.WorkAreaWidth - S_(16));
+  Height := Min(S_(800), Screen.WorkAreaHeight - S_(48));      { the title bar is on top of this }
   Position := poScreenCenter;
   KeyPreview := True;
   OnKeyDown := @FormKey;
