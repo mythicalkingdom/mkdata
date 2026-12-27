@@ -34,11 +34,7 @@ Also left out: dragging columns, remembered column widths; see [NOTES.md](NOTES.
 
 mkdata and mkcalc now share one list of connections (NOTES). To look at once on the owner's machine: the first start of either brings the old lists in; open each database once and see that no password is asked for again.
 
-**Windows** (branch `windows`, with mkdb's branch of the same name; not pushed): the installer works on Windows 11 (NOTES, "Windows"). Next: the owner tries an SQLite file, their PostgreSQL and MariaDB databases, TLS if used, and "keep the password". Then merge both branches and attach the `setup.exe` to a release.
-
-## Asked for, for later
-
-* Tabs: built on the branch `tabs` (NOTES, "Tabs"), for the owner to try. Merge `windows` first, then `tabs`.
+**0.1.1 is released** (2026-12-27): tabs, and a Windows installer. To try on Windows: an SQLite file, PostgreSQL and MariaDB databases, TLS if used, and "keep the password".
 
 ## To check before building on the sibling projects
 

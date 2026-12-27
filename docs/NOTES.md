@@ -348,12 +348,13 @@ and "the line is lost" is the server ending the connections, not a silent line (
 * The sample shop is compiled into the program, so the package needs no data files.
 * Public at https://github.com/mythicalkingdom/mkdata since 2026-12-26, GPL-3.0-or-later; releases carry the `.deb`.
 * "Linux only": built and tried on Debian 13 (amd64). Other distributions are not tried.
+* 0.1.1 (2026-12-27): tabs; releases also carry the Windows `setup.exe`.
 
-## Windows (2026-12-26, branch `windows`)
+## Windows (2026-12-26)
 
 An installer is built on Linux (`make installer`, [installer/README.md](../installer/README.md)).
 
-Tried on **Windows 11** (the test VM of the mkpresent project, 2026-12-26): silent install for one user, the window's self test (without its database part), no console window, and the database tests of `tests/` and mkdb against throwaway PostgreSQL, MariaDB and SQLite with the installed libraries (all but `sqlwrite_test`'s three comparisons with command line clients). The owner installed it on a machine and opened the sample shop.
+Tried on **Windows 11** (a virtual machine, 2026-12-26): silent install for one user, the window's self test (without its database part), no console window, and the database tests of `tests/` and mkdb against throwaway PostgreSQL, MariaDB and SQLite with the installed libraries (all but `sqlwrite_test`'s three comparisons with command line clients).
 
 The program is a windowed one (no console opens beside it); Free Pascal would show what it writes in a message box, so `mkdata.lpr` reopens the output. The window opens no larger than the screen.
 
@@ -378,7 +379,7 @@ Short of Linux:
 
 Not tried: TLS, MariaDB's newer login plugins, Credential Manager's own window, a high-DPI screen, installing for all users, upgrading over an installed version.
 
-## Tabs (2026-12-26, branch `tabs`, on top of `windows`)
+## Tabs (2026-12-26)
 
 A tab holds a database, a table of it, and everything chosen about how it is shown. Asked for by the owner: two tables, or two databases, at a time; and a right click on a table to open it in a new tab.
 
