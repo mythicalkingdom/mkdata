@@ -156,7 +156,7 @@ end;
 
 procedure ShowAbout(AOwner: TComponent);
 begin
-  AboutDialog(AOwner, VERSION, 'mkdata', 'https://github.com/mythicalkingdom', 'A database browser and editor for ' +
+  AboutDialog(AOwner, VERSION, 'mkdata', 'https://github.com/mythicalkingdom/mkdata', 'A database browser and editor for ' +
     'PostgreSQL, MariaDB and SQLite. What can be done is on the screen. Drawn with BGRABitmap and BGRAControls on Lazarus.');
 end;
 

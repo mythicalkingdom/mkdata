@@ -8,7 +8,7 @@
 * **M4 is mostly built** on real databases: columns, counts and totals from related tables; going there and back; suggested links checked against the data; linking by hand; links of several columns; go-between tables in one step; the page of all links; "only rows with / without"; named views; the SQL of it all.
 * `make test` runs everything on throwaway servers. `tests/related_test.pas` holds most of M4's conditions from [PLAN.md](PLAN.md): the same lines whatever is added, totals equal to those counted apart, paging by related columns, the shown SQL, the sample shop with its foreign keys taken away.
 * The database library is the submodule `mkdb`. To work on it in `../mkdb`, use `MKDB=../mkdb`; `gui/mkdata.lpi` (opening in the Lazarus IDE) points at the submodule. After pushing mkdb, move the submodule and commit it here.
-* mkdata is local only.
+* mkdata is public: https://github.com/mythicalkingdom/mkdata. A release is a tag `v<version>` with the `.deb` attached.
 * The owner asked for Claude Opus to write the design plan, and it did.
 
 **M7 is done** (2026-12-26): `src/uSqlWrite.pas` and `src/uDataUndo.pas`, tested by `tests/sqlwrite_test.pas` on all three databases and on Aria.

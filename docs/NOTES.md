@@ -348,6 +348,6 @@ and "the line is lost" is the server ending the connections, not a silent line (
 * Help is one sheet in the program (`gui/uHelp.pas`): a button on the first screen, the Help menu, F1. It stays open beside the window. About is mkgui's.
 * Man page `docs/mkdata.1`; menu entry opens SQLite files too.
 * The sample shop is compiled into the program, so the package needs no data files.
-* The package names no homepage: mkdata has no public repository.
+* Public at https://github.com/mythicalkingdom/mkdata since 2026-12-26, GPL-3.0-or-later; releases carry the `.deb`.
 * "Linux only": built and tried on Debian 13 (amd64). Other distributions are not tried.
 * PLAN's M9 comes after rounds 1 to 3 with people; they have not been held, so 0.1.0 is a version to hold them with.

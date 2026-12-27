@@ -9,10 +9,10 @@ Mainly for **PostgreSQL**, then **MariaDB**; also SQLite files. Free Pascal, Laz
 
 ## Installing
 
-On Debian 13 or a system like it, build the package (below) and install it:
+On Debian 13 or a system like it, download the package from [Releases](https://github.com/mythicalkingdom/mkdata/releases) (or build it, below) and install it:
 
 ```sh
-sudo apt install ./build/mkdata_0.1.0_amd64.deb
+sudo apt install ./mkdata_0.1.0_amd64.deb
 ```
 
 That puts mkdata in the menu under Office. The client libraries of the databases you use (`libpq5`, `libmariadb3`, `libsqlite3-0`) and `libsecret-1-0` for keeping passwords are recommended by the package, so `apt` brings them.
@@ -25,7 +25,7 @@ Your own database is added with **+ Add a database** (PostgreSQL, MariaDB) or **
 
 ## Building
 
-Needs Free Pascal and Lazarus with BGRABitmap and BGRAControls. Get the submodules ([mkgui](https://github.com/mythicalkingdom/mkgui), [mkdb](https://github.com/mythicalkingdom/mkdb)) with `git submodule update --init`.
+Needs Free Pascal and Lazarus with BGRABitmap and BGRAControls. Clone with `git clone --recurse-submodules https://github.com/mythicalkingdom/mkdata`; the submodules are [mkgui](https://github.com/mythicalkingdom/mkgui) and [mkdb](https://github.com/mythicalkingdom/mkdb).
 
 ```sh
 make gui      # build/mkdata
