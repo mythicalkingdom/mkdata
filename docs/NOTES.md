@@ -349,6 +349,7 @@ and "the line is lost" is the server ending the connections, not a silent line (
 * Public at https://github.com/mythicalkingdom/mkdata since 2026-12-26, GPL-3.0-or-later; releases carry the `.deb`.
 * "Linux only": built and tried on Debian 13 (amd64). Other distributions are not tried.
 * 0.1.1 (2026-12-27): tabs; releases also carry the Windows `setup.exe`.
+* 0.1.2 (2026-12-27): in 0.1.0 and 0.1.1 a database clicked in the list could open with its host, database and user lost (PostgreSQL then said the login name's role does not exist) or stop with an access violation: `StartOpen` held a reference into the list, which closing the database before read anew. The self test had listed saved databases and never opened one by clicking; it does now.
 
 ## Windows (2026-12-26)
 

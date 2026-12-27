@@ -62,6 +62,7 @@ var
   fileName, dir, title, first: string;
   conn: TDbConn;
   db: TDbSession;
+  listed: TDbSaved;
 begin
   Where := 'tabs';
   Fresh;
@@ -186,6 +187,23 @@ begin
   while M.TabCount > 1 do ShutTab(M.TabCount - 1);
   ShutTab(0);
   Check('closing the only tab closes its database', (M.TabCount = 1) and (M.State.Source = nil) and not M.TabBar.Visible);
+  { a database of the list, clicked on the start screen: what is opened is what the list says }
+  listed := Default(TDbSaved);
+  listed.Name := 'Saved file';
+  listed.Conn := conn;
+  PutConnection(M.ConnectionsFile, '', listed);
+  M.ShowAll;
+  Click(M.StartPage, 'Saved file');
+  Settle;
+  Check('a database of the list opens', (M.State.Source <> nil) and (M.State.Source.Title = 'Saved file'));
+  if M.State.Source <> nil then
+  begin
+    Click(M.SidePage, 'authors');
+    Settle;
+    Check('with its own tables', M.State.HasTable and (M.State.Rows.Count = 1));
+  end;
+  M.CloseDatabase;
+  DropConnection(M.ConnectionsFile, 'Saved file');
   DeleteFile(fileName);
   RemoveDir(dir);
 end;

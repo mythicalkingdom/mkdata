@@ -158,7 +158,9 @@ type
     procedure ShowAll;                                    { lay out and draw again from the state }
     procedure ShowSelection;                              { only what follows the cell one is on }
     { Quiet: never ask and never touch the keyring (tests) }
-    procedure StartOpen(const saved: TDbSaved; const password: string);
+    { a copy of saved, not a reference: it may come from the list, which the start screen reads anew while the
+      database before is being closed }
+    procedure StartOpen(saved: TDbSaved; const password: string);
     procedure OpenSaved(i: Integer);
     procedure ForgetConnection(i: Integer);
     procedure NewTab;
@@ -448,7 +450,7 @@ begin
   ShowAll;
 end;
 
-procedure TDataMain.StartOpen(const saved: TDbSaved; const password: string);
+procedure TDataMain.StartOpen(saved: TDbSaved; const password: string);
 begin
   CloseDatabase;
   FreeAndNil(FOpening);

@@ -34,7 +34,7 @@ Also left out: dragging columns, remembered column widths; see [NOTES.md](NOTES.
 
 mkdata and mkcalc now share one list of connections (NOTES). To look at once on the owner's machine: the first start of either brings the old lists in; open each database once and see that no password is asked for again.
 
-**0.1.1 is released** (2026-12-27): tabs, and a Windows installer. To try on Windows: an SQLite file, PostgreSQL and MariaDB databases, TLS if used, and "keep the password".
+**0.1.2 is released** (2026-12-27): tabs, a Windows installer, and in 0.1.2 the fix for opening a database from the list. To try on Windows: an SQLite file, PostgreSQL and MariaDB databases, TLS if used, and "keep the password".
 
 ## To check before building on the sibling projects
 
