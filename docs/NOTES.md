@@ -374,3 +374,18 @@ Short of Linux:
 
 Not tried: real Windows, TLS, MariaDB's newer login plugins, Credential Manager's own window, a high-DPI screen, installing for all users, upgrading over an installed version.
 
+## Tabs (2026-12-26, branch `tabs`, on top of `windows`)
+
+A tab holds a database, a table of it, and everything chosen about how it is shown. Asked for by the owner: two tables, or two databases, at a time; and a right click on a table to open it in a new tab.
+
+Decided:
+
+* The tabs stand beside the menu, so the rows lose no height. "+ New tab" is there whenever a database is open: the right click is a second way, not the only one.
+* A new tab is the start screen, which offers the databases open in other tabs again with one click.
+* Each tab has its own connection. The password that opened a database is kept in memory for this, and nowhere else.
+* A record with changes is saved when its tab is left, as when its row is left. If it cannot be saved, the tab stays.
+* Coming back to a tab: its rows are read again if anything was saved since; the choices about links, saved views and whether changes are allowed are taken as they are kept now.
+* Each tab of the made-up sample shop is a copy of its own: a change in one is not seen in another.
+
+Not done: tabs are not remembered over a restart ("Continue where you were" opens the one last looked at); tabs cannot be dragged into another order; a tab that is not shown does not notice a lost connection until it is shown.
+

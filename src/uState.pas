@@ -120,6 +120,7 @@ type
     function LinkFromKey(const key: string; out l: TLink): Boolean;
     procedure DropLink(const key: string);       { stop using a link that was taken into use; it is suggested again }
     procedure LoadLinkChoices(const used, notRelated: string);
+    procedure SyncLinkChoices(const used, notRelated: string);   { as kept now: another tab may have changed them }
     function UsedLinkKeys: string;
     function WhyReadOnly: string;
   end;
@@ -913,6 +914,40 @@ begin
 end;
 
 { used: keys, a '*' before those made by hand }
+procedure TAppState.SyncLinkChoices(const used, notRelated: string);
+var
+  have, want: TStringList;
+  key, added: string;
+
+  function Listed(const s: string): TStringList;
+  begin
+    Result := TStringList.Create;
+    Result.CaseSensitive := True;
+    Result.Delimiter := ';';
+    Result.StrictDelimiter := True;
+    Result.DelimitedText := s;
+  end;
+
+begin
+  have := Listed(UsedLinkKeys);
+  want := Listed(used);
+  try
+    for key in have do
+      if want.IndexOf(key) < 0 then DropLink(Copy(key, 1 + Ord(Copy(key, 1, 1) = '*'), MaxInt));
+    added := '';
+    for key in want do
+      if have.IndexOf(key) < 0 then
+      begin
+        if added <> '' then added := added + ';';
+        added := added + key;
+      end;
+    LoadLinkChoices(added, notRelated);
+  finally
+    have.Free;
+    want.Free;
+  end;
+end;
+
 procedure TAppState.LoadLinkChoices(const used, notRelated: string);
 var
   i: Integer;

@@ -101,6 +101,10 @@ const
   cmDetails = 102;          { what the server itself said about a refusal }
   cmHelp = 103;
   cmDropLink = 54;          { S: the link's key }
+  cmTab = 150;              { N: the tab }
+  cmTabClose = 151;
+  cmTabNew = 152;
+  cmSameDb = 153;           { N: the tab whose database is wanted again }
   cmMoveSort = 53;          { a drag: N from, DropAt to }
 
   NotYet = 'comes with a later version';
@@ -118,6 +122,8 @@ type
     Error: string;               { why the last one did not open }
     Connecting: string;          { the one being opened; '' none }
     Last: string;                { what was looked at last time: "orders in Office"; '' nothing }
+    Again: array of string;             { databases open in other tabs, and in which }
+    AgainTab: array of Integer;
   end;
 
 procedure BuildStart(p: TPage; const list: TStartList);
@@ -197,6 +203,17 @@ begin
       p.NewLine(22);
     end;
     p.NewLine(20);
+  end;
+  if (Length(list.Again) > 0) and (list.Connecting = '') then
+  begin
+    Heading(p, 'OPEN IN ANOTHER TAB');
+    for i := 0 to High(list.Again) do
+    begin
+      k := p.Add(ikButton, 'Look at ' + Cut(list.Again[i], 50) + ' here too', cmSameDb, [isOn]);
+      p.Arg(k, list.AgainTab[i]);
+      p.NewLine(32);
+    end;
+    p.NewLine(24);
   end;
   if (list.Last <> '') and (list.Connecting = '') then
   begin

@@ -227,6 +227,7 @@ begin
   case r.State of
     wsSaved:
       begin
+        Inc(FWrites);
         said := r.Said;
         if r.NoUndo <> '' then said := said + ' ' + r.NoUndo
         else if (r.What <> wwUndo) and FState.Source.CanUndo(False) then said := said + ' Ctrl+Z takes it back.';
@@ -281,7 +282,9 @@ begin
     Act(cmd, item);
     FState.Why := said;
   end
-  else if cmd = CmdCloseDb then CloseDatabase;
+  else if cmd = CmdNewTab then NewTab
+  else if cmd = CmdSelectTab then SelectTab(item.N)
+  else if cmd = CmdCloseTab then CloseTab(item.N);
 end;
 
 { the row of a record, once the rows have come.  Rows are fetched as they are looked at, so a new record that is not

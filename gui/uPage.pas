@@ -34,7 +34,7 @@ type
   private
     FItems: array of TPageItem;
     FCount, FScroll, FHover, FContent: Integer;
-    FOnItem: TItemEvent;
+    FOnItem, FOnContext: TItemEvent;
     procedure DoRedraw(Sender: TObject; B: TBGRABitmap);
     function ItemAt(X, Y: Integer): Integer;
     function FontSize(const style: TItemStyle): Integer;
@@ -80,11 +80,13 @@ type
     property ContentHeight: Integer read FContent;
     property Scroll: Integer read FScroll;
     property OnItem: TItemEvent read FOnItem write FOnItem;
+    property OnContext: TItemEvent read FOnContext write FOnContext;   { a right click on an item }
     { the first item with this text, from number from; -1 none }
     function Find(const s: string; from: Integer = 0): Integer;
     function InView(i: Integer): Boolean;       { the whole of it is inside the control }
     procedure ScrollTo(i: Integer);
     procedure ClickItem(i: Integer);             { through the mouse, at its middle }
+    procedure RightClick(i: Integer);
     function AllText: string;
   end;
 
@@ -424,6 +426,15 @@ var
   was: Boolean;
 begin
   inherited MouseUp(Button, Shift, X, Y);
+  if (Button = mbRight) and Assigned(FOnContext) then
+  begin
+    i := ItemAt(X, Y);
+    if i >= 0 then
+    begin
+      it := FItems[i];
+      FOnContext(Self, it);
+    end;
+  end;
   if Button <> mbLeft then exit;
   was := FDragging;
   FDragging := False;
@@ -491,6 +502,11 @@ begin
   if FItems[i].Kind = ikChip then px := FItems[i].R.Right - S_(10);      { its × }
   py := (FItems[i].R.Top + FItems[i].R.Bottom) div 2 - FScroll;
   MouseUp(mbLeft, [], px, py);
+end;
+
+procedure TPage.RightClick(i: Integer);
+begin
+  MouseUp(mbRight, [], FItems[i].R.Left + S_(12), (FItems[i].R.Top + FItems[i].R.Bottom) div 2 - FScroll);
 end;
 
 function TPage.AllText: string;

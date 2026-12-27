@@ -830,6 +830,7 @@ begin
 end;
 
 {$I uSelfTestEdit.inc}
+{$I uSelfTestTabs.inc}
 
 { help is on the first screen and a key away, and fits }
 procedure Helping;
@@ -990,6 +991,8 @@ begin
     Where := name + ' editing ' + IntToStr(M.ClientWidth) + ' × ' + IntToStr(M.ClientHeight);
     Editing;
   end;
+  Where := name + ' tabs';
+  TabbedServer(name);
   ShopDb := False;
   Fresh;
 end;
@@ -1049,6 +1052,7 @@ begin
   if shot <> '' then ShotBase := ChangeFileExt(shot, '');
   SharedList;
   Helping;
+  Tabbed;
   Databases;
   ShopOnServer(skPostgres);
   ShopOnServer(skMysql);

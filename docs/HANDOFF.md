@@ -38,7 +38,7 @@ mkdata and mkcalc now share one list of connections (NOTES). To look at once on 
 
 ## Asked for, for later
 
-* Tabs, so that more than one database or table can be looked at at a time (the owner, 2026-12-26). DESIGN already plans tabs for several open tables; several databases at once is new.
+* Tabs: built on the branch `tabs` (NOTES, "Tabs"), for the owner to try. Merge `windows` first, then `tabs`.
 
 ## To check before building on the sibling projects
 

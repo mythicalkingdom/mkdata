@@ -21,7 +21,7 @@ A **Windows** installer can be built ([installer/README.md](installer/README.md)
 
 ## First steps
 
-Start mkdata and click **Open the sample shop**: invented data, built in, nothing can be harmed. Click a table, click a value, try "Only rows with ...". "+ Columns, related tables" puts a customer's name beside each order. **F1** shows the rest.
+Start mkdata and click **Open the sample shop**: invented data, built in, nothing can be harmed. Click a table, click a value, try "Only rows with ...". "+ Columns, related tables" puts a customer's name beside each order. **+ New tab**, beside the menu, or a right click on a table, shows a second table or database alongside. **F1** shows the rest.
 
 Your own database is added with **+ Add a database** (PostgreSQL, MariaDB) or **Open an SQLite file...**, or by `mkdata file.sqlite`. It is only looked at until you choose **Allow changes...** for it.
 

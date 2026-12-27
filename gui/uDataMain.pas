@@ -22,10 +22,29 @@ const
   mcRedo = 10;
   mcHelp = 11;
   mcAbout = 12;
+  mcNewTab = 13;
+  mcNextTab = 14;
+  mcPrevTab = 15;
 
-  CmdCloseDb = -1;       { to be done after the record has been saved: close the database }
+  { done after the record has been saved }
+  CmdNewTab = -2;
+  CmdSelectTab = -3;
+  CmdCloseTab = -4;
 
 type
+  { a tab while another is shown: see uTabs.inc }
+  TDataTab = class
+    State: TAppState;
+    Model: TRowModel;
+    Opening: TSqlSource;
+    OpeningSaved, Saved: TDbSaved;       { being opened; the one that is open }
+    OpeningPassword, Password: string;   { in memory only }
+    KeepPassword, Resume, SeekEnd: Boolean;
+    StartError, LinkStore, Where, Remembered, Pending, Seek, SideFind, PanelFind, DefFind: string;
+    Writes: Integer;                     { how many saves there had been when it was left }
+    destructor Destroy; override;
+  end;
+
   TDataMain = class(TForm)
   private
     FState: TAppState;
@@ -56,7 +75,24 @@ type
     FAfterItem: TPageItem;
     FSeek: string;                       { the record to go to once the rows are read anew }
     FSeekEnd: Boolean;                   { and whether to look at the end for it }
+    FTabs: array of TDataTab;
+    FTab: Integer;                       { the one shown: its fields are the ones above }
+    FTabBar: TPage;
+    FOpened: TDbSaved;                   { the database that is open, to open it again in another tab }
+    FOpenedPassword: string;
+    FPendingTable: string;               { to be shown once the database is open }
+    FWrites: Integer;
+    FContext: TFlatContextMenu;
+    FContextTable: string;
     FFillField: Boolean;
+    procedure StoreTab;
+    procedure ShowTab(i: Integer);
+    procedure ApplyKept;
+    function MayLeaveTab(cmd: Integer; const item: TPageItem): Boolean;
+    function NewTabState: TDataTab;
+    procedure BuildTabs;
+    procedure SideContext(Page: TPage; const Item: TPageItem);
+    procedure ContextCommand(Cmd: Integer);
     function WhyCellNot(c: Integer): string;
     function CellTypeable(r, c: Integer): Boolean;
     function EditRow(r: Integer): Boolean;
@@ -124,6 +160,12 @@ type
     procedure StartOpen(const saved: TDbSaved; const password: string);
     procedure OpenSaved(i: Integer);
     procedure ForgetConnection(i: Integer);
+    procedure NewTab;
+    procedure SelectTab(i: Integer);
+    procedure CloseTab(i: Integer);
+    procedure OpenAgain(i: Integer; const table: string);
+    function TabName(i: Integer): string;
+    function TabCount: Integer;
     procedure OpenFile(const fileName: string);
     procedure EditConnection(i: Integer);                 { -1 a new one }
     procedure CloseDatabase;
@@ -140,6 +182,9 @@ type
     property Grid: TFlatGrid read FGrid;
     property StartPage: TPage read FStart;
     property SidePage: TPage read FSide;
+    property TabBar: TPage read FTabBar;
+    property TabIndex: Integer read FTab;
+    property Context: TFlatContextMenu read FContext;
     property SideFind: TEdit read FSideFind;
     procedure LoadLinks;        { what is kept for the open database: its views, links and shut schemas }
     property ToolsPage: TPage read FTools;
@@ -165,6 +210,20 @@ type
 implementation
 
 {$I uDataEdit.inc}
+{$I uTabs.inc}
+
+destructor TDataTab.Destroy;
+begin
+  FreeAndNil(Opening);
+  FreeAndNil(Model);
+  FreeAndNil(State);
+  inherited Destroy;
+end;
+
+function TDataMain.TabCount: Integer;
+begin
+  Result := Length(FTabs);
+end;
 
 function TDataMain.NewPage: TPage;
 begin
@@ -205,7 +264,10 @@ begin
   FMenu.AddMenu('File', 'F');
   FMenu.AddItem('Add a database...', mcAddConn, VK_N, [ssCtrl, ssShift]);
   FMenu.AddItem('Open an SQLite file...', mcOpenFile, VK_O, [ssCtrl]);
-  FMenu.AddItem('Close the database', mcClose, VK_W, [ssCtrl]);
+  FMenu.AddItem('New tab', mcNewTab, VK_T, [ssCtrl]);
+  FMenu.AddItem('Next tab', mcNextTab, VK_NEXT, [ssCtrl]);
+  FMenu.AddItem('Previous tab', mcPrevTab, VK_PRIOR, [ssCtrl]);
+  FMenu.AddItem('Close the tab', mcClose, VK_W, [ssCtrl]);
   FMenu.AddItem('Quit', mcQuit, VK_Q, [ssCtrl]);
   FMenu.AddMenu('Record', 'R');
   FMenu.AddItem('New record', mcNewRec, VK_N, [ssCtrl]);
@@ -225,6 +287,12 @@ begin
   FStart := NewPage;
   FSide := NewPage;
   FSide.OnPanel := True;
+  FSide.OnContext := @SideContext;
+  FTabBar := NewPage;
+  FContext := TFlatContextMenu.Create(Self);
+  FContext.Parent := Self;
+  FContext.Visible := False;
+  FContext.OnCommand := @ContextCommand;
   FTools := NewPage;
   FLines := NewPage;
   FPaneP := NewPage;
@@ -266,6 +334,12 @@ begin
   FMemo.ScrollBars := ssAutoVertical;
   OnCloseQuery := @MayClose;
 
+  { the first tab is what was just made }
+  SetLength(FTabs, 1);
+  FTabs[0] := TDataTab.Create;
+  FTabs[0].State := FState;
+  FTabs[0].Model := FModel;
+
   LoadSaved;
   FTimer := TTimer.Create(Self);
   FTimer.Interval := 30;
@@ -275,12 +349,14 @@ begin
 end;
 
 destructor TDataMain.Destroy;
+var
+  i: Integer;
 begin
   FTimer.Enabled := False;
-  FreeAndNil(FOpening);
   FGrid.Model := nil;
-  FreeAndNil(FModel);
-  FreeAndNil(FState);
+  StoreTab;
+  for i := 0 to High(FTabs) do FTabs[i].Free;
+  FTabs := nil;
   inherited Destroy;
 end;
 
@@ -297,7 +373,7 @@ end;
 
 function TDataMain.StartList: TStartList;
 var
-  i: Integer;
+  i, j, n: Integer;
   c: TDbConn;
 begin
   Result := Default(TStartList);
@@ -317,6 +393,20 @@ begin
       else Result.Kinds[i] := Result.Kinds[i] + c.Database + ' on ' + c.Host;
     end;
   end;
+  { the databases of the other tabs, each once: another look at one is a click }
+  for i := 0 to High(FTabs) do
+    if (i <> FTab) and (FTabs[i].State.Source <> nil) then
+    begin
+      n := -1;
+      for j := 0 to High(Result.Again) do
+        if Result.Again[j] = FTabs[i].State.Source.Title then n := j;
+      if n >= 0 then continue;
+      n := Length(Result.Again);
+      SetLength(Result.Again, n + 1);
+      SetLength(Result.AgainTab, n + 1);
+      Result.Again[n] := FTabs[i].State.Source.Title;
+      Result.AgainTab[n] := i;
+    end;
   Result.Error := FStartError;
   if FOpening <> nil then Result.Connecting := FOpeningSaved.Name;
 end;
@@ -348,6 +438,8 @@ procedure TDataMain.CloseDatabase;
 begin
   FAfterCmd := 0;
   FSeek := '';
+  FPendingTable := '';
+  FOpenedPassword := '';
   FState.CloseSource;
   Caption := 'mkdata';
   FSideFind.Text := '';
@@ -471,6 +563,8 @@ begin
     FOpening := nil;
     if FKeepPassword and not Quiet then
       StorePassword(FOpeningSaved.Conn, 'mkdata: ' + FOpeningSaved.Name, FOpeningPassword, why);
+    FOpened := FOpeningSaved;
+    FOpenedPassword := FOpeningPassword;
     FOpeningPassword := '';
     FState.Open(src);
     FLinkStore := LinkStoreOf(FOpeningSaved.Conn);
@@ -480,6 +574,11 @@ begin
     if (FWhere = '') and (FOpeningSaved.Conn.Kind = skSqlite) then FWhere := 'file:' + FOpeningSaved.Conn.Database;
     LoadLinks;
     if FResume then Resume;
+    if FPendingTable <> '' then
+    begin
+      if src.HasTable(FPendingTable) then FState.OpenTable(FPendingTable);
+      FPendingTable := '';
+    end;
     Caption := 'mkdata — ' + FOpeningSaved.Name;
     ShowAll;
   end
@@ -626,12 +725,24 @@ begin
   w := ClientWidth;
   menuH := S_(28);
   statusH := S_(26);
-  FMenu.SetBounds(0, 0, w, menuH);
+  started := FState.Source <> nil;
+  { the tabs stand beside the menu, so that the rows lose no height to them }
+  if started or (Length(FTabs) > 1) then
+  begin
+    FMenu.SetBounds(0, 0, S_(270), menuH);
+    FTabBar.SetBounds(S_(270), 0, Max(1, w - S_(270)), menuH);
+    FTabBar.Visible := True;
+    BuildTabs;
+  end
+  else
+  begin
+    FMenu.SetBounds(0, 0, w, menuH);
+    FTabBar.Visible := False;
+  end;
   FStatus.SetBounds(0, ClientHeight - statusH, w, statusH);
   FStatus.LeftText := StatusText(FState);
   y0 := menuH;
   bottom := ClientHeight - statusH;
-  started := FState.Source <> nil;
   has := started and FState.HasTable;
   onTable := has and (FState.Face = faTable);
 
@@ -1087,6 +1198,12 @@ var
   end;
 
 begin
+  case Cmd of
+    cmTab: begin SelectTab(Item.N); exit; end;
+    cmTabClose: begin CloseTab(Item.N); exit; end;
+    cmTabNew: begin NewTab; exit; end;
+    cmSameDb: begin OpenAgain(Item.N, ''); exit; end;
+  end;
   KeepScroll;
   FState.Why := '';
   if (FState.Source <> nil) and EditAct(Cmd, Item) then
@@ -1333,12 +1450,10 @@ begin
     mcAbout: ShowAbout(Self);
     mcQuit: Close;
     mcAddConn: EditConnection(-1);
-    mcClose:
-      begin
-        FreeAndNil(FOpening);
-        item := Default(TPageItem);
-        if (FState.Source = nil) or not FState.HasTable or ReadyToLeave(CmdCloseDb, item) then CloseDatabase;
-      end;
+    mcClose: CloseTab(FTab);
+    mcNewTab: NewTab;
+    mcNextTab: SelectTab((FTab + 1) mod Length(FTabs));
+    mcPrevTab: SelectTab((FTab + High(FTabs)) mod Length(FTabs));
     mcNewRec, mcSaveRec, mcDelRec, mcUndo, mcRedo:
       if (FState.Source <> nil) and FState.HasTable then
       begin
