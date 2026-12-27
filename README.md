@@ -17,6 +17,8 @@ sudo apt install ./mkdata_0.1.0_amd64.deb
 
 That puts mkdata in the menu under Office. The client libraries of the databases you use (`libpq5`, `libmariadb3`, `libsqlite3-0`) and `libsecret-1-0` for keeping passwords are recommended by the package, so `apt` brings them.
 
+A **Windows** installer can be built ([installer/README.md](installer/README.md)); it has not been tried on Windows yet, and none is released.
+
 ## First steps
 
 Start mkdata and click **Open the sample shop**: invented data, built in, nothing can be harmed. Click a table, click a value, try "Only rows with ...". "+ Columns, related tables" puts a customer's name beside each order. **F1** shows the rest.
@@ -30,6 +32,7 @@ Needs Free Pascal and Lazarus with BGRABitmap and BGRAControls. Clone with `git 
 ```sh
 make gui      # build/mkdata
 make deb      # build/mkdata_<version>_<arch>.deb
+make installer  # the Windows installer, cross compiled: installer/README.md
 make test     # everything; also needs xvfb, python3, and (else skipped) the PostgreSQL and MariaDB server programs
 ```
 

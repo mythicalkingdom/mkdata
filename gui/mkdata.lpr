@@ -7,6 +7,8 @@ uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   Interfaces, Forms, SysUtils, uTheme, uDataMain, uSelfTest, uVersion;
 
+{$R *.res}
+
 var
   MainForm: TDataMain;
   Shot, TestDir: string;

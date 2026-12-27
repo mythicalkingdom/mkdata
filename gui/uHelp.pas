@@ -6,7 +6,7 @@ unit uHelp;
 interface
 
 uses
-  Classes, SysUtils, Math, Forms, Controls, Graphics, LCLType, uTheme, uPage, uAboutDlg, uVersion;
+  Classes, SysUtils, Math, Forms, Controls, Graphics, LCLType, uTheme, uPage, uAboutDlg, uVersion, uKeyring;
 
 type
   THelpForm = class(TForm)
@@ -45,7 +45,7 @@ const
   Databases: array[0..4] of string = (
     '"+ Add a database" for PostgreSQL or MariaDB,',
     '  "Open an SQLite file..." for a file.',
-    'A password can be kept in the system''s keyring.',
+    'A password can be kept in ' + KeyringName + '.',
     'The list of databases is shared with mkcalc.',
     'Nothing you do to the sample shop is kept.');
   Changing: array[0..13] of string = (
@@ -54,7 +54,7 @@ const
     'Type into a cell, or press F2. A value that points to',
     '  another table is chosen from a list.',
     'A record is saved when you leave its row, or with "Save',
-    '  record". Until then it is marked ✎; Esc gives it up.',
+    '  record". Until then it is marked ' + {$IFDEF WINDOWS}'*'{$ELSE}'✎'{$ENDIF} + '; Esc gives it up.',
     '"New record", "Delete record". Deleting asks first and',
     '  says what else points at the record.',
     '"Undo" writes the old values back. A delete that took',

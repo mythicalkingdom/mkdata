@@ -7,6 +7,10 @@ interface
 uses
   Classes, SysUtils, Graphics, Math, uGrid, uTheme, uDataSource, uViews, uState, uEdit;
 
+const
+  { in front of a value or a line that is not saved; Windows' usual fonts have no pencil }
+  EditMark = {$IFDEF WINDOWS}'* '{$ELSE}'✎ '{$ENDIF};
+
 type
   TCanEditCell = function(row, col: Integer): Boolean of object;        { row from 0, of the rows }
   TSetCellText = function(row, col: Integer; const text: string): Boolean of object;
@@ -150,7 +154,7 @@ begin
   if (c >= Length(FWidths)) or (r >= RowCount) then exit('');
   if r = 0 then exit(TitleText(FState, c));
   if not Pending(r, c, v) then exit(CellShow(FState, r - 1, c));
-  Result := '✎ ' + ShowValue(RefKind(FState.Source, FState.View.Table, FState.View.Columns[c]), v);
+  Result := EditMark + ShowValue(RefKind(FState.Source, FState.View.Table, FState.View.Columns[c]), v);
 end;
 
 function TRowModel.CellIsFigure(r, c: Integer): Boolean;

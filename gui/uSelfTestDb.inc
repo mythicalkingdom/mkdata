@@ -752,6 +752,11 @@ begin
   Application.ProcessMessages;
   Check('the start screen offers both ways in', (ItemOf(M.StartPage, '+ Add a database') >= 0) and (ItemOf(M.StartPage, 'Open an SQLite file...') >= 0));
   Dialogs_;
+  {$IFDEF WINDOWS}
+  { the rest compares with psql, sqlite3 and the python tools, which are the Linux ones }
+  WriteLn('  databases in the window: skipped on Windows');
+  exit;
+  {$ENDIF}
 
   dir := GetTempDir + 'mkdata-self-' + IntToStr(GetProcessID) + PathDelim;
   ForceDirectories(dir);

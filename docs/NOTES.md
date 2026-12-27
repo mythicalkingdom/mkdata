@@ -348,3 +348,29 @@ and "the line is lost" is the server ending the connections, not a silent line (
 * The sample shop is compiled into the program, so the package needs no data files.
 * Public at https://github.com/mythicalkingdom/mkdata since 2026-12-26, GPL-3.0-or-later; releases carry the `.deb`.
 * "Linux only": built and tried on Debian 13 (amd64). Other distributions are not tried.
+
+## Windows (2026-12-26, branch `windows`)
+
+An installer is built on Linux (`make installer`, [installer/README.md](../installer/README.md)). Everything below was tried **under Wine only**, not on Windows.
+
+Decided:
+
+* The program looks for its libraries beside itself; the installer brings them, taken from their makers' downloads with checksums (`tools/get-win64-dlls.sh`): SQLite from sqlite.org, `libpq` from EDB, MariaDB's from the MariaDB server zip.
+  The `sqlite3.dll` files that came with two Python installs under Wine crashed; the official one works.
+* Passwords go to the Windows Credential Manager (`uKeyring`), per user, on this machine only.
+* The mark for "not saved" is `*`, not ✎, which Wine's fonts do not have.
+* Installed for the current user by default. Unsigned, so SmartScreen warns.
+
+Found and fixed in mkdb (Linux was not affected):
+
+* C's `unsigned long` is 32 bits on 64 bit Windows: the MariaDB declarations took 64, and opening crashed.
+* Free Pascal there writes a Double with 15 digits at most, so SQLite decimals lost their last digits; the C library writes and reads them now.
+* Two first PostgreSQL connections made at the same moment ended the program from inside `libpq`: until one has connected, they now go one at a time. Not known whether real Windows does this too.
+
+Short of Linux:
+
+* A silently dead MariaDB connection is not noticed quickly (the socket settings are Linux only).
+* The window's self test skips its database part (it compares with `psql`, `sqlite3` and the python tools); the database tests of `tests/` were run against throwaway servers from Wine instead. `sqlwrite_test`'s three comparisons with the command line clients cannot run there.
+
+Not tried: real Windows, TLS, MariaDB's newer login plugins, Credential Manager's own window, a high-DPI screen, installing for all users, upgrading over an installed version.
+

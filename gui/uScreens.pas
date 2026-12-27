@@ -957,8 +957,8 @@ begin
       and st.Edit.Changed(st.Source.ColumnIndex(st.View.Table, ref.Column), pending) then
     begin
       if pending.State = dsNull then s := 'NULL' else s := Cut(ShowValue(kind, pending), 40);
-      Room(p.Measure('✎ not saved: becomes ' + s));
-      p.Add(ikText, '✎ not saved: becomes ' + s, 0, [isAccent]);
+      Room(p.Measure(EditMark + 'not saved: becomes ' + s));
+      p.Add(ikText, EditMark + 'not saved: becomes ' + s, 0, [isAccent]);
       p.Gap(20);
     end;
     if st.LinkAt(ref, l) then
@@ -1069,7 +1069,7 @@ begin
   end;
   if st.WhyReadOnly <> '' then Result := Result + '     READ-ONLY · ' + st.WhyReadOnly
   else if st.Source.Writing then Result := Result + '     Saving…'
-  else if st.Edit <> nil then Result := Result + '     ✎ Not saved yet · saved when you leave the row'
+  else if st.Edit <> nil then Result := Result + '     ' + EditMark + 'Not saved yet · saved when you leave the row'
   else Result := Result + '     Changes allowed · saved when you leave the row';
 end;
 

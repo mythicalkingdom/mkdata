@@ -5,7 +5,7 @@ unit uConnDlg;
 interface
 
 uses
-  Classes, SysUtils, Forms, Controls, StdCtrls, Dialogs, uTheme, uDbSession, uDbConnList;
+  Classes, SysUtils, Forms, Controls, StdCtrls, Dialogs, uTheme, uDbSession, uDbConnList, uKeyring;
 
 type
   TConnDialog = class(TForm)
@@ -109,7 +109,7 @@ begin
   FPassword.EchoMode := emPassword;
   FKeep := TCheckBox.Create(Self);
   FKeep.Parent := Self;
-  FKeep.Caption := 'Keep the password in the keyring';
+  FKeep.Caption := 'Keep the password in ' + KeyringName;
   FKeep.Checked := True;
   FKeep.Font.Color := Theme.Text;
   FKeep.SetBounds(S_(124), Row, S_(300), S_(28));
@@ -261,7 +261,7 @@ begin
     e.EchoMode := emPassword;
     c := TCheckBox.Create(f);
     c.Parent := f;
-    c.Caption := 'Keep it in the keyring';
+    c.Caption := 'Keep it in ' + KeyringName;
     c.Checked := canKeep;
     c.Enabled := canKeep;
     c.Font.Color := Theme.Text;

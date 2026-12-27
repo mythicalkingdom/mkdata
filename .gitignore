@@ -5,3 +5,4 @@ build/
 backup/
 lib/
 __pycache__/
+installer/Output/

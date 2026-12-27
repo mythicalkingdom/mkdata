@@ -3,6 +3,8 @@
 #   make gui     build the program (build/mkdata) with lazbuild
 #   make install   into PREFIX (/usr/local; DESTDIR for packaging) with menu entry and icon
 #   make deb       Debian package build/mkdata_<version>_<arch>.deb
+#   make win       the Windows program build/mkdata.exe, cross compiled (tools/cross-win64.sh)
+#   make installer that, and installer/Output/mkdata-<version>-setup.exe (Inno Setup under wine)
 #   make clean
 # mkgui (widgets) is a git submodule (MKGUI=../mkgui for a sibling checkout).
 MKGUI ?= mkgui
@@ -43,4 +45,10 @@ uninstall:
 deb: gui
 	tools/mkdeb.sh
 
-.PHONY: gui test clean install uninstall deb
+win:
+	MKGUI=$(MKGUI) MKDB=$(MKDB) tools/cross-win64.sh
+
+installer:
+	MKGUI=$(MKGUI) MKDB=$(MKDB) tools/cross-win64.sh installer
+
+.PHONY: gui test clean install uninstall deb win installer

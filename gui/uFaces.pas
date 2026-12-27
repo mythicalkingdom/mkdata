@@ -5,7 +5,7 @@ unit uFaces;
 interface
 
 uses
-  Classes, SysUtils, Math, uPage, uTheme, uDataSource, uViews, uState, uScreens, uEdit;
+  Classes, SysUtils, Math, uPage, uTheme, uDataSource, uViews, uState, uScreens, uRowModel, uEdit;
 
 procedure BuildPanelHead(p: TPage);
 procedure BuildPanel(p: TPage; st: TAppState; const find: string);
@@ -951,7 +951,7 @@ begin
     begin
       if v.State = dsNull then s := 'NULL (no value)' else s := ShowValue(c.Kind, v);
       if s = '' then s := '(empty text)';
-      if changed then s := '✎ ' + s;
+      if changed then s := EditMark + s;
       k := p.Add(ikButton, Cut(s, 34), cmEditField);
       p.Arg(k, i);
       if (v.State = dsFull) and (Length(v.Text) > 34) then

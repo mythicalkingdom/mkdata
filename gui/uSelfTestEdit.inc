@@ -196,7 +196,7 @@ begin
     end;
     Check('not saved while on the row, and said so', (M.State.Edit <> nil) and (Pos('Not saved yet', M.Status.LeftText) > 0)
       and (M.ToolsPage.Find('Save record') >= 0) and (Stored(2, cPhone) = was2));
-    Check('the typed value is shown, marked', M.Grid.Model.CellText(3, cPhone) = '✎ 999' + sz);
+    Check('the typed value is shown, marked', M.Grid.Model.CellText(3, cPhone) = EditMark + '999' + sz);
     WholeAndWorded('an unsaved change');
     Snap('editing');
     Menu(VK_S, [ssCtrl]);
@@ -211,7 +211,7 @@ begin
     { Esc gives up }
     TypeCell(3, cPhone, '123', VK_TAB);
     Menu(VK_ESCAPE, []);
-    Check('Esc gives the change up', (M.State.Edit = nil) and (M.Grid.Model.CellText(4, cPhone) <> '✎ 123'));
+    Check('Esc gives the change up', (M.State.Edit = nil) and (M.Grid.Model.CellText(4, cPhone) <> EditMark + '123'));
 
     { what is no value stays in the editor }
     Goto_(0, Column('since'));
@@ -377,7 +377,7 @@ begin
         Sleep(50);
         Application.ProcessMessages;
       end;
-      Check('the change is still there when the line has gone', (M.State.Edit <> nil) and (M.Grid.Model.CellText(7, cPhone) = '✎ 777' + sz));
+      Check('the change is still there when the line has gone', (M.State.Edit <> nil) and (M.Grid.Model.CellText(7, cPhone) = EditMark + '777' + sz));
       Menu(VK_S, [ssCtrl]);
       for i := 1 to 100 do
       begin
