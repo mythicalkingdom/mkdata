@@ -409,3 +409,13 @@ Asked for by the owner.
 * **The list to tick** for a filter already appeared by itself for a column with 50 or fewer values. Telling whether there are few means reading the rows, and a limit does not shorten that without an index, so it is now given up after 3 seconds and the value is typed instead. A kind that cannot be grouped (PostgreSQL's `json`) used to be asked for again and again; now it is asked once.
 * Fixed on the way: the average of a `real` or `double precision` column failed on PostgreSQL.
 
+
+## Export to CSV or TSV (0.1.4, 2026-12-27)
+
+* What is exported is what is shown: every row that matches (not only those loaded), the shown columns, related ones too, in the order of the screen; in Group, the groups. Not from Definition or the record's links.
+* The button is at the right of the SQL line: the statement and the file say the same thing. Also File menu and Ctrl+E. The toolbar had no room (a second line of it cost the rows their 65 %).
+* UTF-8 (with a byte-order mark on Windows, for Excel), the system's line endings. A value is quoted when it holds the separator, a quote or a line break, or is empty: NULL is nothing, an empty text `""`. TSV is quoted the same way.
+* Yes and no are written `true` and `false`; bytes as `\x` and hexadecimal; everything else in the database's own notation.
+* The rows are streamed on a connection of their own, so browsing goes on. The file is written as `name.part` and renamed when whole: stopping (Esc) or failing leaves an older file as it was. Closing the tab stops it.
+* **Formulas are not guarded against.** A text beginning with `=`, `+`, `-` or `@` may be run as a formula by a spreadsheet program. Marking such values would change data (telephone numbers begin with `+`). Decided by the owner (2026-12-27): values are kept as they are; reading one as text is for the importing side.
+* FPC 3.2.2 crashes (internal error 2011010304) on `Insert` into a dynamic array of a record's field from a nested procedure here; `SetLength` is used instead.

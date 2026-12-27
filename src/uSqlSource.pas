@@ -7,6 +7,7 @@ unit uSqlSource;
 interface
 
 uses
+  uExport,
   Classes, SysUtils, Math, uDbTypes, uDbSession, uDbCatalog, uSqlText, uDataSource, uViews, uSqlBrowse, uDataWorker,
   uSqlWrite, uWriteWorker;
 
@@ -56,10 +57,14 @@ type
     FPassword: string;
     FAllowed, FReported: Boolean;
     FWriter: TWriteWorker;              { made with the first write }
+    FExportWorker: TWorker;             { while a file is written: a connection of its own, so browsing goes on }
+    FExportJob: TJob;
+    FExportShown: Int64;
     FReport: TWriteReport;
     function TableOfName(const name: string): TSqlTable;
     function ShotOf(t: TSqlTable; const row: TDbRow; const key: string): TRecordShot;
     procedure Send(job: TWriteJob);
+    procedure ExportOver;
     procedure Written(job: TWriteJob);
   public
     Ready: Boolean;                    { the tables are known }
@@ -91,6 +96,8 @@ type
     function SqlText(const view: TView): string; override;
     function Groups(const view: TView; limit: Integer; out more, pending: Boolean; out why: string): TGroupLines; override;
     function GroupSqlText(const view: TView): string; override;
+    procedure StartExport(const view: TView; const spec: TExportSpec); override;
+    function Exporting(out got: Int64): Boolean; override;
     function Related: Boolean; override;
     function ValueList(const view: TView; const ref: TColRef; limit: Integer; out more, pending: Boolean): TValueCounts; override;
     procedure Forget; override;
@@ -152,6 +159,18 @@ type
   end;
 
   TGroupJob = class(TAskJob)           { a grouped view: kept when stopped, so that it does not start over }
+  end;
+
+  TExportJob = class(TJob)
+    Sql: string;
+    Params: uDbTypes.TDbValues;
+    Spec: TExportSpec;
+    N: Int64;                          { rows written so far }
+    Stopping: Boolean;
+    FFile: TExportFile;
+    FWrong: string;
+    procedure Take(const row: TDbRow; var stop: Boolean);
+    procedure Execute(s: TDbSession); override;
   end;
 
   TSqlShot = class(TRecordShot)
@@ -239,6 +258,49 @@ begin
   s.Exec('select 1');
 end;
 
+{ on the export worker's thread, one row after another: nothing is held }
+procedure TExportJob.Take(const row: TDbRow; var stop: Boolean);
+var
+  i, k: Integer;
+  value: RawByteString;
+begin
+  try
+    for i := 0 to High(row) do
+    begin
+      value := row[i].Text;
+      if (row[i].Kind = uDbTypes.dkBinary) and (row[i].State <> uDbTypes.dsNull) then
+      begin
+        value := '\x';
+        for k := 1 to Length(row[i].Text) do value := value + LowerCase(IntToHex(Ord(row[i].Text[k]), 2));
+      end;
+      FFile.Cell(ExportText(value, (i <= High(Spec.Bools)) and Spec.Bools[i]), row[i].State = uDbTypes.dsNull);
+    end;
+    FFile.EndLine;
+    Inc(N);
+  except
+    on e: Exception do FWrong := e.Message;       { a full disk: not through the client library }
+  end;
+  stop := Stopping or (FWrong <> '');
+end;
+
+procedure TExportJob.Execute(s: TDbSession);
+var
+  cols: TDbResultColumns;
+  h: string;
+begin
+  FFile := TExportFile.Create(Spec.FileName, Spec.Tab);
+  try
+    for h in Spec.Headers do FFile.Cell(h, False);
+    FFile.EndLine;
+    if not Stopping then s.Run(Sql, Params, @Take, cols);
+    if FWrong <> '' then raise Exception.Create(FWrong);
+    if Stopping then raise Exception.Create('stopped');
+    FFile.Done;
+  finally
+    FreeAndNil(FFile);
+  end;
+end;
+
 procedure TQueryJob.Take(const row: TDbRow; var stop: Boolean);
 begin
   if N = Length(Rows) then SetLength(Rows, N * 2 + 64);
@@ -294,6 +356,11 @@ destructor TSqlSource.Destroy;
 begin
   if FPageWorker <> nil then FPageWorker.Stop;
   if FWriter <> nil then FWriter.Stop;
+  if FExportWorker <> nil then
+  begin
+    TExportJob(FExportJob).Stopping := True;
+    FExportWorker.Stop;
+  end;
   if FSideWorker <> nil then FSideWorker.Stop;
   FValues.Free;
   FAsked.Free;
@@ -1223,6 +1290,7 @@ begin
     until False;
   end;
   if FWriter <> nil then Written(FWriter.Take);
+  ExportOver;
   if (FSideWorker.BusyMs > 2000) and (FSideWorker.CurrentJob is TCheckJob) then FSideWorker.Forget(FSideWorker.CurrentJob.Owner);
   if (FSideWorker.BusyMs > CountLimitMs) and (FSideWorker.CurrentJob is TCountJob) then FSideWorker.Forget(FSideWorker.CurrentJob.Owner);
   if (FSideWorker.BusyMs > ValuesLimitMs) and (FSideWorker.CurrentJob is TValuesJob) then FSideWorker.Forget(FSideWorker.CurrentJob.Owner);
@@ -1240,11 +1308,12 @@ end;
 function TSqlSource.BusyMs: Int64;
 begin
   Result := Max(FPageWorker.BusyMs, FSideWorker.BusyMs);
+  if FExportWorker <> nil then Result := Max(Result, FExportWorker.BusyMs);
 end;
 
 function TSqlSource.Idle: Boolean;
 begin
-  Result := FPageWorker.Idle and FSideWorker.Idle;
+  Result := FPageWorker.Idle and FSideWorker.Idle and (FExportWorker = nil);
 end;
 
 procedure TSqlSource.CancelAll;
@@ -1263,6 +1332,11 @@ begin
   end;
   FPageWorker.CancelAll;
   FSideWorker.CancelAll;
+  if FExportWorker <> nil then
+  begin
+    TExportJob(FExportJob).Stopping := True;
+    FExportWorker.CancelAll;
+  end;
   Changed(puAll);
 end;
 
@@ -1535,6 +1609,96 @@ begin
     SetLength(Result[i].Totals, Length(totals));
     for k := 0 to High(totals) do Result[i].Totals[k] := Value(e.Rows[i], Length(keys) + 1 + k);
   end;
+end;
+
+procedure TSqlSource.StartExport(const view: TView; const spec: TExportSpec);
+var
+  shaped: TBrowse;
+  binder: TBinder;
+  keys, totals, cols: array of Integer;
+  job: TExportJob;
+  sql: string;
+  i: Integer;
+begin
+  if FExportWorker <> nil then
+  begin
+    FExportSaid := 'One export at a time: the last one is still being written';
+    exit;
+  end;
+  binder := TBinder.Create;
+  try
+    binder.Dialect := FDialect;
+    if spec.Grouped then
+    begin
+      shaped := Shape(Tbl(view.Table), view, GroupRefs(view));
+      SetLength(keys, Length(view.Group));
+      SetLength(totals, Length(view.Totals));
+      if not GroupColumns(shaped, view, keys, totals) then
+      begin
+        FExportSaid := 'Export failed: a column of it is no longer there';
+        exit;
+      end;
+      sql := GroupSql(shaped, view, keys, totals, 0, binder);
+    end
+    else
+    begin
+      shaped := Shape(Tbl(view.Table), view, []);
+      SetLength(cols, Length(view.Columns));
+      for i := 0 to High(view.Columns) do
+      begin
+        cols[i] := RefColumn(shaped, view.Columns[i]);
+        if cols[i] < 0 then
+        begin
+          FExportSaid := 'Export failed: a column of it is no longer there';
+          exit;
+        end;
+      end;
+      sql := ExportSql(shaped, view, cols, binder);
+    end;
+    job := TExportJob.Create;
+    job.Sql := sql;
+    job.Params := binder.Params;
+    job.Spec := spec;
+  finally
+    binder.Free;
+  end;
+  FExportSaid := '';
+  FExportShown := 0;
+  FExportJob := job;
+  FExportWorker := TWorker.Create(FConn, FPassword);
+  FExportWorker.Add(job);
+end;
+
+function TSqlSource.Exporting(out got: Int64): Boolean;
+begin
+  Result := FExportWorker <> nil;
+  if Result then got := TExportJob(FExportJob).N else got := 0;
+end;
+
+{ has the export ended?  Else: has it got further? }
+procedure TSqlSource.ExportOver;
+var
+  job: TExportJob;
+begin
+  if FExportWorker = nil then exit;
+  job := TExportJob(FExportWorker.Take);
+  if job = nil then
+  begin
+    if TExportJob(FExportJob).N <> FExportShown then
+    begin
+      FExportShown := TExportJob(FExportJob).N;
+      Changed(puCells);
+    end;
+    exit;
+  end;
+  if job.Dropped or job.Stopping or (job.ErrClass = ecCancelled) then FExportSaid := 'Export stopped: no file was written'
+  else if job.Error <> '' then FExportSaid := 'Export failed: ' + StringReplace(job.Error, #10, ' ', [rfReplaceAll])
+  else FExportSaid := 'Exported ' + ExportCount(job.N) + ' rows to ' + job.Spec.FileName;
+  job.Free;
+  FExportJob := nil;
+  FExportWorker.Stop;
+  FExportWorker := nil;
+  Changed(puAll);
 end;
 
 procedure TSqlSource.ClearValues;

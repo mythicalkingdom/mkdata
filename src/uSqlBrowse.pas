@@ -64,6 +64,8 @@ function ValuesSql(const b: TBrowse; const view: TView; column, limit: Integer; 
 function GroupSql(const b: TBrowse; const view: TView; const keys, totals: array of Integer; limit: Integer; binder: TBinder): string;
 { the year, month or day of a date, as text: '2026-03' }
 function PartSql(dialect: TSqlDialect; part: TDatePart; const what: string): string;
+{ every row of the view with the columns cols, in order, to be written to a file }
+function ExportSql(const b: TBrowse; const view: TView; const cols: array of Integer; binder: TBinder): string;
 { an average with two places }
 function AverageSql(dialect: TSqlDialect; const what: string): string;
 { all rows of the view as shown, to be read, or run elsewhere }
@@ -393,6 +395,24 @@ begin
   if order <> '' then Result := Result + ' order by ' + order;
   Result := Result + ' limit ' + IntToStr(limit);
   if offset > 0 then Result := Result + ' offset ' + IntToStr(offset);
+end;
+
+function ExportSql(const b: TBrowse; const view: TView; const cols: array of Integer; binder: TBinder): string;
+var
+  i: Integer;
+  list, w, order: string;
+begin
+  list := '';
+  for i := 0 to High(cols) do
+  begin
+    if list <> '' then list := list + ', ';
+    list := list + Name_(b, cols[i]);
+  end;
+  Result := 'select ' + list + ' from ' + b.Table;
+  w := WhereSql(b, view, binder);
+  if w <> '' then Result := Result + ' where ' + w;
+  order := OrderSql(b, SortOf(b, view), False);
+  if order <> '' then Result := Result + ' order by ' + order;
 end;
 
 function CountSql(const b: TBrowse; const view: TView; binder: TBinder): string;

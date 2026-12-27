@@ -25,6 +25,7 @@ const
   mcNewTab = 13;
   mcNextTab = 14;
   mcPrevTab = 15;
+  mcExport = 16;
 
   { done after the record has been saved }
   CmdNewTab = -2;
@@ -186,6 +187,9 @@ type
     property StartPage: TPage read FStart;
     property SidePage: TPage read FSide;
     property TabBar: TPage read FTabBar;
+    { what is shown, to this file; a name ending .tsv or .tab gives tabs, else commas }
+    procedure ExportTo(const fileName: string);
+    procedure AskExport;
     property TabIndex: Integer read FTab;
     property Context: TFlatContextMenu read FContext;
     property SideFind: TEdit read FSideFind;
@@ -269,6 +273,7 @@ begin
   FMenu.AddMenu('File', 'F');
   FMenu.AddItem('Add a database...', mcAddConn, VK_N, [ssCtrl, ssShift]);
   FMenu.AddItem('Open an SQLite file...', mcOpenFile, VK_O, [ssCtrl]);
+  FMenu.AddItem('Export what is shown...', mcExport, VK_E, [ssCtrl]);
   FMenu.AddItem('New tab', mcNewTab, VK_T, [ssCtrl]);
   FMenu.AddItem('Next tab', mcNextTab, VK_NEXT, [ssCtrl]);
   FMenu.AddItem('Previous tab', mcPrevTab, VK_PRIOR, [ssCtrl]);
@@ -887,6 +892,7 @@ end;
 procedure TDataMain.GridSelected(Sender: TObject);
 begin
   if FSelecting or not FState.HasTable then exit;
+  if FState.Source <> nil then FState.Source.ExportSaid := '';
   FState.Why := '';
   if (FGrid.Row > 0) and (FGrid.Row <= FState.Rows.Count) then FState.Row := FGrid.Row - 1;
   if (FGrid.Col >= 0) and (FGrid.Col < Length(FState.View.Columns)) then FState.Col := FGrid.Col;
@@ -1227,11 +1233,12 @@ begin
   if (FState.Source <> nil) and FState.HasTable and (Cmd in [cmTable, cmBack, cmRefresh, cmFaceDef, cmToggleRef, cmRemoveFilter,
     cmRemoveSort, cmFlipSort, cmClearSort, cmMoveSort, cmSortUp, cmSortDown, cmSortColumn, cmSortWay, cmTickValue, cmDateWords,
     cmOnly, cmNot, cmOnlyWith, cmOpenLink, cmOpenRows, cmOpenView, cmDefTable, cmLinks, cmLinkByHand, cmPrev, cmNext,
-    cmUseLink, cmDropLink, cmOneRow, cmFaceGroup]) then
+    cmUseLink, cmDropLink, cmOneRow, cmFaceGroup, cmExport]) then
     if not ReadyToLeave(Cmd, Item) then exit;
   { a pane of changing closes with anything else }
   if (FState.Source <> nil) and (FState.Pane in [pnField, pnDelete, pnAllow]) and (Cmd <> cmStop) and (Cmd <> cmSqlMore) then CloseEditPane;
   if Item.N = 1 then v := DbNull else v := DbValue(Item.S);
+  if FState.Source <> nil then FState.Source.ExportSaid := '';     { it has been read }
   case Cmd of
     cmOpenShop:
       begin
@@ -1249,6 +1256,7 @@ begin
     cmFaceGroup: FState.ShowFace(faGroup);
     cmGroupAdd: FState.AddGroup(Item.Ref);
     cmGroupRemove: FState.RemoveGroup(Item.N);
+    cmExport: AskExport;
     cmGroupPart: FState.SetGroupPart(Item.N, TDatePart(StrToIntDef(Item.S, 0)));
     cmTotalWay:
       if FState.TotalWay = TSummary(Item.N) then FState.TotalWay := suNone else FState.TotalWay := TSummary(Item.N);
@@ -1477,6 +1485,11 @@ begin
     mcAbout: ShowAbout(Self);
     mcQuit: Close;
     mcAddConn: EditConnection(-1);
+    mcExport:
+      begin
+        item := Default(TPageItem);
+        Act(cmExport, item);
+      end;
     mcClose: CloseTab(FTab);
     mcNewTab: NewTab;
     mcNextTab: SelectTab((FTab + 1) mod Length(FTabs));
@@ -1509,6 +1522,89 @@ begin
         ApplyLook(not Dark);
         PutSetting('dark', IntToStr(Ord(Dark)));
       end;
+  end;
+end;
+
+procedure TDataMain.ExportTo(const fileName: string);
+var
+  spec: TExportSpec;
+  i, n: Integer;
+
+  procedure Add(const title: string; yesNo: Boolean);
+  var
+    k: Integer;
+  begin
+    k := Length(spec.Headers);
+    SetLength(spec.Headers, k + 1);
+    SetLength(spec.Bools, k + 1);
+    spec.Headers[k] := title;
+    spec.Bools[k] := yesNo;
+  end;
+
+  procedure Column(const title: string; const ref: TColRef);
+  begin
+    Add(title, RefKind(FState.Source, FState.View.Table, ref) = dkBool);
+  end;
+
+begin
+  if (FState.Source = nil) or not FState.HasTable then exit;
+  spec := Default(TExportSpec);
+  spec.FileName := fileName;
+  spec.Tab := SameText(ExtractFileExt(fileName), '.tsv') or SameText(ExtractFileExt(fileName), '.tab');
+  spec.Grouped := (FState.Face = faGroup) and (Length(FState.View.Group) > 0);
+  if spec.Grouped then
+  begin
+    for i := 0 to High(FState.View.Group) do
+    begin
+      Column(GroupTitle(FState.Source, FState.View, i), FState.View.Group[i]);
+      { a year or a month is a text, whatever the column is }
+      if GroupPart(FState.View, i) <> dpWhole then spec.Bools[High(spec.Bools)] := False;
+    end;
+    Add('rows', False);
+    for i := 0 to High(FState.View.Totals) do
+    begin
+      n := Length(spec.Headers);
+      Column(SummaryWords[FState.View.Totals[i].How] + ' of ' + ColTitle(FState.Source, FState.View.Totals[i].Ref),
+        FState.View.Totals[i].Ref);
+      if FState.View.Totals[i].How in [suSum, suAverage] then spec.Bools[n] := False;
+    end;
+  end
+  else
+    for i := 0 to High(FState.View.Columns) do
+      Column(ColTitle(FState.Source, FState.View.Columns[i]), FState.View.Columns[i]);
+  FState.Source.StartExport(FState.View, spec);
+  ShowAll;
+end;
+
+procedure TDataMain.AskExport;
+var
+  d: TSaveDialog;
+  chosen: string;
+begin
+  if (FState.Source = nil) or not FState.HasTable or (FState.Face in [faDefinition, faLinks]) or
+    ((FState.Face = faGroup) and (Length(FState.View.Group) = 0)) then exit;
+  if Quiet then exit;                        { nothing may wait to be answered in the self test }
+  d := TSaveDialog.Create(Self);
+  try
+    d.Title := 'Export what is shown';
+    d.Filter := 'CSV, separated by commas (*.csv)|*.csv|TSV, separated by tabs (*.tsv)|*.tsv';
+    d.Options := d.Options + [ofOverwritePrompt];
+    d.InitialDir := GetSetting('export.dir', GetUserDir);
+    { without an ending, so that the kind chosen gives it }
+    d.FileName := TableLabel(FState.Source, FState.View.Table);
+    if not d.Execute then exit;
+    chosen := d.FileName;
+    if ExtractFileExt(chosen) = '' then
+    begin
+      if d.FilterIndex = 2 then chosen := chosen + '.tsv' else chosen := chosen + '.csv';
+      { the dialog has asked about the name without the ending, not about this one }
+      if FileExists(chosen) and (QuestionDlg('mkdata', 'Replace ' + ExtractFileName(chosen) + '?', mtConfirmation,
+        [mrYes, 'Replace it', mrNo, 'Keep it'], 0) <> mrYes) then exit;
+    end;
+    PutSetting('export.dir', ExtractFilePath(chosen));
+    ExportTo(chosen);
+  finally
+    d.Free;
   end;
 end;
 

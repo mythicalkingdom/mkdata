@@ -1,4 +1,4 @@
-.TH MKDATA 1 "2026-12-27" "mkdata 0.1.3" "User Commands"
+.TH MKDATA 1 "2026-12-27" "mkdata 0.1.4" "User Commands"
 .SH NAME
 mkdata \- look at and change the data in databases
 .SH SYNOPSIS
@@ -30,6 +30,11 @@ beside the menu or Ctrl+T, or a right click on a table. Drag a tab to move it. C
 .B Group
 gives one line for each value of one to three columns, with the number of rows and, if wanted, totals, averages, smallest
 and largest values. Dates are grouped by year, month or day. A click on a line shows its rows.
+.PP
+.B Export...
+(Ctrl+E) writes what is shown to a CSV file, or to a TSV file if the name ends in .tsv: every row that matches the filters, with
+the columns and order shown, or in Group the groups. NULL is written as nothing and an empty text as "". Values are written as they
+are in the database; a spreadsheet program may take a text beginning with = for a formula. Esc stops.
 .SH OPTIONS
 .TP
 .I file

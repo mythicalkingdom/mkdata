@@ -5,7 +5,7 @@ program sqlsource_test;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  Classes, SysUtils, Math, uDbTypes, uDbSession, uSqlText, uDbPg, uDbLite, uDbMy, uDataSource, uViews, uSqlSource;
+  Classes, SysUtils, Math, uDbTypes, uDbSession, uSqlText, uDbPg, uDbLite, uDbMy, uDataSource, uViews, uSqlSource, uExport;
 
 type
   TIds = array of Integer;
@@ -184,6 +184,21 @@ begin
   rows.Free;
 end;
 
+function Contents(const fileName: string): RawByteString;
+var
+  f: TFileStream;
+begin
+  Result := '';
+  if not FileExists(fileName) then exit;
+  f := TFileStream.Create(fileName, fmOpenRead);
+  try
+    SetLength(Result, f.Size);
+    if f.Size > 0 then f.ReadBuffer(Result[1], f.Size);
+  finally
+    f.Free;
+  end;
+end;
+
 procedure Run(const conn: TDbConn; const password, name: string);
 var
   src: TSqlSource;
@@ -195,7 +210,9 @@ var
   more, pending, pg, my: Boolean;
   n, i: Integer;
   groups: TGroupLines;
-  why, column: string;
+  why, column, file_: string;
+  was: RawByteString;
+  spec: TExportSpec;
   part: TDatePart;
   expect: Integer;
 
@@ -403,6 +420,59 @@ begin
       Check((why = '') and (n = 5) and (Length(groups) = expect), name + ': ' + column + ' grouped by part ' + IntToStr(Ord(part)) +
         ': ' + IntToStr(Length(groups)) + ' ' + why);
     end;
+
+  { to a file: every row, not only those that were loaded; quotes, line breaks, empty and NULL told apart }
+  Db.Exec('create table outs(id integer primary key, t ' + BoolToStr(my, 'varchar(100)', 'text') + ', flag boolean, raw ' +
+    BoolToStr(pg, 'bytea', 'blob') + ')');
+  Db.Exec('insert into outs values (1, ''a,b'', true, ' + BoolToStr(pg, '''\x00ff''', 'x''00ff''') + '), ' +
+    '(2, ''say "hi"'', false, null), (3, '''', null, null), (4, null, null, null), (5, ''two' + #10 + 'lines é'', null, null), ' +
+    '(6, ''tab' + #9 + 'here'', null, null)');
+  src.Free;
+  src := TSqlSource.Create(name, conn, password);
+  Settle(src);
+  file_ := GetTempDir + 'mkdata-export-' + IntToStr(GetProcessID) + '.csv';
+  spec := Default(TExportSpec);
+  spec.FileName := file_;
+  spec.Headers := TStringArray.Create('id', 't', 'flag', 'raw');
+  SetLength(spec.Bools, 4);
+  spec.Bools[2] := True;
+  src.StartExport(DefaultView(src, 'outs'), spec);
+  Settle(src);
+  was := 'id,t,flag,raw' + LineEnding
+    + '1,"a,b",true,\x00ff' + LineEnding
+    + '2,"say ""hi""",false,' + LineEnding
+    + '3,"",,' + LineEnding
+    + '4,,,' + LineEnding
+    + '5,"two' + #10 + 'lines é",,' + LineEnding
+    + '6,tab' + #9 + 'here,,' + LineEnding;
+  Check(Contents(file_) = was, name + ': the CSV file: ' + Contents(file_));
+  Check(src.ExportSaid = 'Exported 6 rows to ' + file_, name + ': and it is said: ' + src.ExportSaid);
+  spec.Tab := True;
+  src.StartExport(DefaultView(src, 'outs'), spec);
+  Settle(src);
+  Check((Pos('1' + #9 + 'a,b' + #9 + 'true', Contents(file_)) > 0) and (Pos('"tab' + #9 + 'here"', Contents(file_)) > 0),
+    name + ': with tabs, a value holding one is quoted');
+  spec.Tab := False;
+  { all of a large table }
+  spec.Headers := TStringArray.Create('id', 'a', 'b', 'c', 'd', 'e');
+  SetLength(spec.Bools, 6);
+  spec.Bools[2] := False;
+  spec.Bools[5] := True;
+  src.StartExport(DefaultView(src, 'big'), spec);
+  Settle(src);
+  Check(src.ExportSaid = 'Exported ' + ExportCount(Big) + ' rows to ' + file_, name + ': the large table: ' + src.ExportSaid);
+  { stopped: the file of before is still there, whole, and nothing else }
+  was := Contents(file_);
+  src.StartExport(DefaultView(src, 'big'), spec);
+  src.CancelAll;
+  Settle(src);
+  Check((Pos('Export stopped', src.ExportSaid) = 1) and (Contents(file_) = was) and not FileExists(file_ + '.part'),
+    name + ': stopped, nothing written: ' + src.ExportSaid);
+  spec.FileName := file_ + PathDelim + 'no' + PathDelim + 'such.csv';
+  src.StartExport(DefaultView(src, 'outs'), spec);
+  Settle(src);
+  Check(Pos('Export failed', src.ExportSaid) = 1, name + ': a place that cannot be written to: ' + src.ExportSaid);
+  DeleteFile(file_);
 
   { grouped: the numbers the database gives when asked directly, NULL last }
   v := DefaultView(src, 'loose');

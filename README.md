@@ -5,23 +5,23 @@ query to build first. In the spirit of Alpha Four and Adminer, going further wit
 
 Mainly for **PostgreSQL**, then **MariaDB**; also SQLite files. Free Pascal, Lazarus / LCL, with the look of its siblings mkwrite and mkcalc.
 
-**Version 0.1.3 (2026-12-27), for Linux and Windows.** PostgreSQL and MariaDB databases and SQLite files can be opened, browsed and changed: filter, sort, search, records, table definitions, related information, saved views, the SQL always shown; editing, adding and deleting with undo, once "Allow changes..." has been chosen for a database.
+**Version 0.1.4 (2026-12-27), for Linux and Windows.** PostgreSQL and MariaDB databases and SQLite files can be opened, browsed and changed: filter, sort, search, records, table definitions, related information, saved views, the SQL always shown; editing, adding and deleting with undo, once "Allow changes..." has been chosen for a database.
 
 ## Installing
 
 On Debian 13 or a system like it, download the package from [Releases](https://github.com/mythicalkingdom/mkdata/releases) (or build it, below) and install it:
 
 ```sh
-sudo apt install ./mkdata_0.1.3_amd64.deb
+sudo apt install ./mkdata_0.1.4_amd64.deb
 ```
 
 That puts mkdata in the menu under Office. The client libraries of the databases you use (`libpq5`, `libmariadb3`, `libsqlite3-0`) and `libsecret-1-0` for keeping passwords are recommended by the package, so `apt` brings them.
 
-On **Windows** (64 bit), download `mkdata-0.1.3-setup.exe` from Releases and run it. It brings the database libraries and installs for the current user. It is not signed, so SmartScreen may warn: "More info", "Run anyway". It has been tried on Windows 11 ([installer/README.md](installer/README.md)).
+On **Windows** (64 bit), download `mkdata-0.1.4-setup.exe` from Releases and run it. It brings the database libraries and installs for the current user. It is not signed, so SmartScreen may warn: "More info", "Run anyway". It has been tried on Windows 11 ([installer/README.md](installer/README.md)).
 
 ## First steps
 
-Start mkdata and click **Open the sample shop**: invented data, built in, nothing can be harmed. Click a table, click a value, try "Only rows with ...". "+ Columns, related tables" puts a customer's name beside each order. **Group** counts and totals the rows by the values of a column. **+ New tab**, beside the menu, or a right click on a table, shows a second table or database alongside. **F1** shows the rest.
+Start mkdata and click **Open the sample shop**: invented data, built in, nothing can be harmed. Click a table, click a value, try "Only rows with ...". "+ Columns, related tables" puts a customer's name beside each order. **Group** counts and totals the rows by the values of a column. **Export...** writes what is shown to a CSV or TSV file. **+ New tab**, beside the menu, or a right click on a table, shows a second table or database alongside. **F1** shows the rest.
 
 Your own database is added with **+ Add a database** (PostgreSQL, MariaDB) or **Open an SQLite file...**, or by `mkdata file.sqlite`. It is only looked at until you choose **Allow changes...** for it.
 

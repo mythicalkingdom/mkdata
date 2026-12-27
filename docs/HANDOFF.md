@@ -36,6 +36,8 @@ mkdata and mkcalc now share one list of connections (NOTES). To look at once on 
 
 **0.1.2 is released** (2026-12-27): tabs, a Windows installer, and in 0.1.2 the fix for opening a database from the list. To try on Windows: an SQLite file, PostgreSQL and MariaDB databases, TLS if used, and "keep the password".
 
+**0.1.4 is released** (2026-12-27): export to CSV or TSV (NOTES, "Export").
+
 **0.1.3 is released** (2026-12-27): "Group by" (dates by year, month or day) and a time limit on the lists of values (NOTES, "Group by").
 
 ## To check before building on the sibling projects

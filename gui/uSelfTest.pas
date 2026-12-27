@@ -832,6 +832,7 @@ end;
 {$I uSelfTestEdit.inc}
 {$I uSelfTestTabs.inc}
 {$I uSelfTestGroup.inc}
+{$I uSelfTestExport.inc}
 
 { help is on the first screen and a key away, and fits }
 procedure Helping;
@@ -994,6 +995,8 @@ begin
   end;
   Where := name + ' grouped';
   Grouped;
+  Where := name + ' export';
+  Exporting;
   Where := name + ' tabs';
   TabbedServer(name);
   ShopDb := False;
@@ -1058,6 +1061,8 @@ begin
   Tabbed;
   Where := 'grouped';
   Grouped;
+  Where := 'export';
+  Exporting;
   Databases;
   ShopOnServer(skPostgres);
   ShopOnServer(skMysql);

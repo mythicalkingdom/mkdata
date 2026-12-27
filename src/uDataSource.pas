@@ -198,7 +198,18 @@ type
   end;
   TReferrers = array of TReferrer;
 
+  { what is written to a file: the rows of the view, or its groups }
+  TExportSpec = record
+    FileName: string;
+    Tab: Boolean;                    { TSV; else CSV }
+    Grouped: Boolean;
+    Headers: TStringArray;           { one for each column of the file }
+    Bools: array of Boolean;         { and whether it holds yes and no, written true and false }
+  end;
+
   TDataSource = class
+  protected
+    FExportSaid: string;
   public
     function Title: string; virtual; abstract;
     function Tables: TStringArray; virtual; abstract;
@@ -218,6 +229,10 @@ type
     { the rows of the view grouped by view.Group, at most limit of them.  pending: not here yet; why: could not be done }
     function Groups(const view: TView; limit: Integer; out more, pending: Boolean; out why: string): TGroupLines; virtual;
     function GroupSqlText(const view: TView): string; virtual;       { '' as SqlText }
+    { writes the file, at once or in the background; how it went is then in ExportSaid }
+    procedure StartExport(const view: TView; const spec: TExportSpec); virtual;
+    function Exporting(out got: Int64): Boolean; virtual;
+    property ExportSaid: string read FExportSaid write FExportSaid;
     { links, related columns and suggestions work on this source }
     function Related: Boolean; virtual;
     { the values for a filter's list.  pending: asked for, not here yet }
@@ -264,7 +279,85 @@ function DbNull: TDbValue;
 { which column is "the name" of a record; -1 none }
 function NameColumnOf(const t: TTableInfo): Integer;
 
+{ a value as it goes into a file }
+function ExportText(const s: RawByteString; isBool: Boolean): RawByteString;
+
 implementation
+
+uses
+  uExport;
+
+function ExportText(const s: RawByteString; isBool: Boolean): RawByteString;
+begin
+  if not isBool then exit(s);
+  if (s = '1') or (s = 't') or (s = 'true') then Result := 'true'
+  else if (s = '0') or (s = 'f') or (s = 'false') then Result := 'false'
+  else Result := s;
+end;
+
+procedure TDataSource.StartExport(const view: TView; const spec: TExportSpec);
+var
+  f: TExportFile;
+  r: TRowset;
+  lines: TGroupLines;
+  more, pending: Boolean;
+  why: string;
+  i, c, n: Integer;
+  h: string;
+
+  procedure Put(const v: TDbValue; col: Integer);
+  begin
+    f.Cell(ExportText(v.Text, spec.Bools[col]), v.State = dsNull);
+  end;
+
+begin
+  try
+    f := TExportFile.Create(spec.FileName, spec.Tab);
+    try
+      for h in spec.Headers do f.Cell(h, False);
+      f.EndLine;
+      if spec.Grouped then
+      begin
+        lines := Groups(view, MaxInt - 1, more, pending, why);
+        if why <> '' then raise Exception.Create(why);
+        n := Length(lines);
+        for i := 0 to High(lines) do
+        begin
+          for c := 0 to High(lines[i].Keys) do Put(lines[i].Keys[c], c);
+          f.Cell(IntToStr(lines[i].Count), False);
+          for c := 0 to High(lines[i].Totals) do Put(lines[i].Totals[c], Length(lines[i].Keys) + 1 + c);
+          f.EndLine;
+        end;
+      end
+      else
+      begin
+        r := Rows(view);
+        try
+          n := r.Count;
+          for i := 0 to n - 1 do
+          begin
+            for c := 0 to High(view.Columns) do Put(r.Value(i, c), c);
+            f.EndLine;
+          end;
+        finally
+          r.Free;
+        end;
+      end;
+      f.Done;
+      FExportSaid := 'Exported ' + ExportCount(n) + ' rows to ' + spec.FileName;
+    finally
+      f.Free;
+    end;
+  except
+    on e: Exception do FExportSaid := 'Export failed: ' + e.Message;
+  end;
+end;
+
+function TDataSource.Exporting(out got: Int64): Boolean;
+begin
+  got := 0;
+  Result := False;
+end;
 
 function TRecordShot.Copy_: TRecordShot;
 begin

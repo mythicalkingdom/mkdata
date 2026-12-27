@@ -984,7 +984,7 @@ Cancel works until `COMMIT` is sent, not after.
 * Every `UPDATE` and `DELETE` names one record by its whole key and must match exactly one row, or the transaction is rolled back.
 * No data values, no SQL with values and no passwords in log files. A trace for hunting bugs is switched on by hand and leaves values out.
 * What a database holds is data: it is never run, never used as a format, and names and messages from a server are shown as plain text. Values copied to the clipboard are
-  copied as text; guarding against formulas belongs to the program they are pasted into and to step 4's CSV.
+  copied as text; guarding against formulas belongs to the program they are pasted into. The CSV export writes values as they are (NOTES, "Export").
 
 ## 15 Later
 

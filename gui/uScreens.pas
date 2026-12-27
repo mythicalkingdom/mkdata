@@ -6,6 +6,7 @@ unit uScreens;
 interface
 
 uses
+  uExport,
   Classes, SysUtils, Math, Types, uPage, uTheme, uDataSource, uViews, uState, uRowModel, uEdit;
 
 const
@@ -110,6 +111,7 @@ const
   cmGroupSort = 166;        { N: the column of the result, from 1 }
   cmGroupRow = 167;         { N: the line }
 
+  cmExport = 169;           { what is shown, to a CSV or TSV file }
   cmGroupPart = 168;        { N: which of the group columns; S: Ord(TDatePart) }
 
   GroupsShown = 1000;       { lines of a grouped view }
@@ -1297,14 +1299,28 @@ end;
 procedure BuildSql(p: TPage; st: TAppState);
 var
   sql, line: string;
-  room, i: Integer;
+  room, i, right: Integer;
   long: Boolean;
+
+  { at the right end of the first line, whatever the statement needs }
+  procedure ExportButton;
+  var
+    k: Integer;
+  begin
+    if not st.HasTable or (st.Face in [faDefinition, faLinks]) then exit;
+    p.X := right;
+    p.Y := S_(4);
+    k := p.Add(ikButton, 'Export…', cmExport, [isSmall]);
+    if (st.Face = faGroup) and (Length(st.View.Group) = 0) then p.Refuse(k, 'Export: choose a column to group by first');
+  end;
+
 begin
   p.Clear;
   p.OnPanel := True;
   p.Add(ikText, 'SQL', 0, [isSmall, isHeading]);
   p.Gap;
   p.Left_ := p.X;
+  right := p.Width - p.WidthOf(ikButton, 'Export…', [isSmall]) - S_(10);
   sql := '';
   if st.HasTable then
     if (st.Face = faGroup) and (Length(st.View.Group) > 0) then sql := st.Source.GroupSqlText(st.View)
@@ -1313,7 +1329,7 @@ begin
   else
   begin
     line := StringReplace(sql, #10, ' ', [rfReplaceAll]);
-    room := p.Width - p.X - p.WidthOf(ikButton, 'More', [isSmall]) - S_(20);
+    room := right - p.X - p.WidthOf(ikButton, 'More', [isSmall]) - S_(20);
     long := p.Measure(line, [isSmall, isMono]) > room;
     if st.SqlTall and long then
     begin
@@ -1332,17 +1348,22 @@ begin
     end;
     if long then
     begin
-      p.X := p.Width - p.WidthOf(ikButton, 'More', [isSmall]) - S_(10);
+      p.X := right - p.WidthOf(ikButton, 'More', [isSmall]) - S_(6);
       p.Y := S_(4);
       if st.SqlTall then p.Add(ikButton, 'Less', cmSqlMore, [isSmall]) else p.Add(ikButton, 'More', cmSqlMore, [isSmall]);
     end;
   end;
+  ExportButton;
   p.Done;
 end;
 
 function StatusText(st: TAppState): string;
+var
+  written: Int64;
 begin
   if st.Source = nil then exit('Click a database to see its tables');
+  if st.Source.Exporting(written) then exit('Exporting… ' + ExportCount(written) + ' rows · Esc stops');
+  if st.Source.ExportSaid <> '' then exit(st.Source.ExportSaid);
   if not st.HasTable then exit('Choose a table to see its rows');
   if st.Rows.Loading then Result := 'Waiting for the database… Esc stops'
   else if st.Rows.Count = 0 then Result := 'No rows in ' + TableLabel(st.Source, st.View.Table)
