@@ -351,7 +351,11 @@ and "the line is lost" is the server ending the connections, not a silent line (
 
 ## Windows (2026-12-26, branch `windows`)
 
-An installer is built on Linux (`make installer`, [installer/README.md](../installer/README.md)). Everything below was tried **under Wine only**, not on Windows.
+An installer is built on Linux (`make installer`, [installer/README.md](../installer/README.md)).
+
+Tried on **Windows 11** (the test VM of the mkpresent project, 2026-12-26): silent install for one user, the window's self test (without its database part), no console window, and the database tests of `tests/` and mkdb against throwaway PostgreSQL, MariaDB and SQLite with the installed libraries (all but `sqlwrite_test`'s three comparisons with command line clients). The owner installed it on a machine and opened the sample shop.
+
+The program is a windowed one (no console opens beside it); Free Pascal would show what it writes in a message box, so `mkdata.lpr` reopens the output. The window opens no larger than the screen.
 
 Decided:
 
@@ -372,5 +376,5 @@ Short of Linux:
 * A silently dead MariaDB connection is not noticed quickly (the socket settings are Linux only).
 * The window's self test skips its database part (it compares with `psql`, `sqlite3` and the python tools); the database tests of `tests/` were run against throwaway servers from Wine instead. `sqlwrite_test`'s three comparisons with the command line clients cannot run there.
 
-Not tried: real Windows, TLS, MariaDB's newer login plugins, Credential Manager's own window, a high-DPI screen, installing for all users, upgrading over an installed version.
+Not tried: TLS, MariaDB's newer login plugins, Credential Manager's own window, a high-DPI screen, installing for all users, upgrading over an installed version.
 

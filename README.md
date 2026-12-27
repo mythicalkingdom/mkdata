@@ -17,7 +17,7 @@ sudo apt install ./mkdata_0.1.0_amd64.deb
 
 That puts mkdata in the menu under Office. The client libraries of the databases you use (`libpq5`, `libmariadb3`, `libsqlite3-0`) and `libsecret-1-0` for keeping passwords are recommended by the package, so `apt` brings them.
 
-A **Windows** installer can be built ([installer/README.md](installer/README.md)); it has not been tried on Windows yet, and none is released.
+A **Windows** installer can be built ([installer/README.md](installer/README.md)); it has been tried in a Windows 11 virtual machine, and none is released yet.
 
 ## First steps
 

@@ -16,4 +16,4 @@ On Linux: `make installer` cross-compiles `build/mkdata.exe` and runs Inno Setup
 
 The installer is unsigned, so Windows SmartScreen may warn on first run ("More info", "Run anyway").
 
-Tried under Wine only, not yet on Windows itself; see "Windows" in [docs/NOTES.md](../docs/NOTES.md).
+Tried under Wine and in a Windows 11 virtual machine; see "Windows" in [docs/NOTES.md](../docs/NOTES.md).
