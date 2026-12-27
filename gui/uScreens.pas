@@ -99,6 +99,7 @@ const
   cmAddAgain = 100;
   cmSeveralLines = 101;
   cmDetails = 102;          { what the server itself said about a refusal }
+  cmHelp = 103;
   cmDropLink = 54;          { S: the link's key }
   cmMoveSort = 53;          { a drag: N from, DropAt to }
 
@@ -233,6 +234,10 @@ begin
   p.Add(ikButton, 'Open the sample shop', cmOpenShop, [isOn]);
   p.Gap;
   p.Add(ikText, 'invented data; nothing you do there can harm anything', 0, [isMuted]);
+  p.NewLine(36);
+  p.Add(ikButton, 'How to use mkdata', cmHelp);
+  p.Gap;
+  p.Add(ikText, 'or press F1 at any time', 0, [isMuted]);
   p.Done;
 end;
 

@@ -20,6 +20,15 @@ begin
     WriteLn('mkdata ', VERSION);
     Exit;
   end;
+  if (ParamStr(1) = '--help') or (ParamStr(1) = '-h') then
+  begin
+    WriteLn('mkdata ', VERSION, ': look at and change the data in databases');
+    WriteLn('  mkdata              the start screen');
+    WriteLn('  mkdata file         open an SQLite database');
+    WriteLn('  mkdata --version');
+    WriteLn('In the program, F1 shows how it is used.');
+    Exit;
+  end;
   if ParamStr(1) = '--selftest' then
   begin
     { never the user's own settings: a fresh folder for each run }

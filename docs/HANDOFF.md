@@ -17,7 +17,9 @@
 
 ## Next
 
-The owner tries changing data (sample shop first, then throwaway data after "Allow changes..."), then round 3 ([ROUND1.md](ROUND1.md)). After that PLAN's M9.
+The owner tries changing data (sample shop first, then throwaway data after "Allow changes..."), then round 3 ([ROUND1.md](ROUND1.md)).
+
+**M9 is done** (2026-12-26): version 0.1.0, `make deb`. Help, man page, menu entry, README. Still open from the plan: rounds 1 to 3 with people, and the owner's own trial on real databases. Then "After that" in [PLAN.md](PLAN.md): the owner chooses the order.
 
 Left of M4:
 

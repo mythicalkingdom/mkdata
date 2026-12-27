@@ -1,0 +1,48 @@
+.TH MKDATA 1 "2026-12-26" "mkdata 0.1.0" "User Commands"
+.SH NAME
+mkdata \- look at and change the data in databases
+.SH SYNOPSIS
+.B mkdata
+.RI [ file ]
+.br
+.B mkdata
+.BR \-\-help | \-\-version
+.SH DESCRIPTION
+.B mkdata
+is a desktop database browser and editor for PostgreSQL, MariaDB (and MySQL) and SQLite.
+A table is opened by a click; rows are filtered and sorted by clicking; columns, counts and totals
+of related tables are added from a list.
+The SQL that was asked of the database is shown.
+.PP
+A database is only looked at until
+.B Allow changes
+is chosen for it.
+Records can then be edited, added and deleted; a record is saved when its row is left.
+.PP
+A sample shop of invented data is built in.
+.B F1
+shows how the program is used.
+.SH OPTIONS
+.TP
+.I file
+An SQLite database to open at once.
+.TP
+.B \-\-help
+Say how to start the program, and leave.
+.TP
+.B \-\-version
+Print the version and leave.
+.SH FILES
+.TP
+.I ~/.config/mk/connections.ini
+The list of databases, shared with
+.BR mkcalc (1).
+It holds no passwords; these can be kept in the system's keyring.
+.TP
+.I ~/.config/mk/views.json
+Named views.
+.TP
+.I ~/.config/mkdata/
+The program's own settings, among them which databases may be changed.
+.SH LICENSE
+GNU General Public License, version 3 or later.

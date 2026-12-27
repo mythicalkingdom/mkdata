@@ -342,3 +342,12 @@ Short of DESIGN:
 Tested by the window's self test through keys and clicks, on the sample shop, PostgreSQL and MariaDB at both window sizes. "Someone else" there is a second database connection, not a second running mkdata,
 and "the line is lost" is the server ending the connections, not a silent line (M7's tests cut lines during writes). Closing the window with an unsaved change asks first; that question is not tested by machine.
 **Round 3 with people is not done** (ROUND1.md).
+
+## M9: release 0.1.0 (2026-12-26)
+
+* Help is one sheet in the program (`gui/uHelp.pas`): a button on the first screen, the Help menu, F1. It stays open beside the window. About is mkgui's.
+* Man page `docs/mkdata.1`; menu entry opens SQLite files too.
+* The sample shop is compiled into the program, so the package needs no data files.
+* The package names no homepage: mkdata has no public repository.
+* "Linux only": built and tried on Debian 13 (amd64). Other distributions are not tried.
+* PLAN's M9 comes after rounds 1 to 3 with people; they have not been held, so 0.1.0 is a version to hold them with.

@@ -27,13 +27,16 @@ clean:          # the packages stay (tools/mkdeb.sh keeps the last 3)
 PREFIX ?= /usr/local
 DESTDIR ?=
 install: gui
-	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/share/doc/mkdata $(DESTDIR)$(PREFIX)/share/applications $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps
+	install -d $(DESTDIR)$(PREFIX)/bin $(DESTDIR)$(PREFIX)/share/doc/mkdata $(DESTDIR)$(PREFIX)/share/applications $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps $(DESTDIR)$(PREFIX)/share/man/man1
 	install -m 755 build/mkdata $(DESTDIR)$(PREFIX)/bin/mkdata
 	install -m 644 tools/mkdata.desktop $(DESTDIR)$(PREFIX)/share/applications/mkdata.desktop
 	install -m 644 icons/mkdata.svg $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/mkdata.svg
 	install -m 644 README.md LICENSE $(DESTDIR)$(PREFIX)/share/doc/mkdata/
+	gzip -9nc docs/mkdata.1 > $(DESTDIR)$(PREFIX)/share/man/man1/mkdata.1.gz
+	chmod 644 $(DESTDIR)$(PREFIX)/share/man/man1/mkdata.1.gz
 
 uninstall:
+	rm -f $(PREFIX)/share/man/man1/mkdata.1.gz
 	rm -f $(PREFIX)/bin/mkdata $(PREFIX)/share/applications/mkdata.desktop $(PREFIX)/share/icons/hicolor/scalable/apps/mkdata.svg
 	rm -rf $(PREFIX)/share/doc/mkdata
 

@@ -15,7 +15,6 @@ strip --strip-unneeded "$STAGE/usr/bin/mkdata"
 cat > "$STAGE/usr/share/doc/mkdata/copyright" <<EOT
 Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
 Upstream-Name: mkdata
-Source: https://github.com/mythicalkingdom/mkdata
 
 Files: *
 Copyright: 2026 The mkdata authors
@@ -49,11 +48,11 @@ Recommends: libsqlite3-0, libpq5, libmariadb3, libsecret-1-0
 Suggests: fonts-lato, fonts-noto-core, fonts-dejavu-core
 Installed-Size: $SIZE
 Maintainer: $MAINT
-Homepage: https://github.com/mythicalkingdom/mkdata
 Description: Database browser and editor
  mkdata is a desktop program for looking at and changing the data in
- PostgreSQL, MariaDB and SQLite databases. This version is the skeleton:
- it opens an empty window.
+ PostgreSQL, MariaDB and SQLite databases. Tables are filtered, sorted and
+ joined with their related tables by clicking, and records are edited,
+ added and deleted with undo. A sample shop of invented data is built in.
 EOT
 find "$STAGE" -type d -exec chmod 755 {} +
 find "$STAGE/usr/share" -type f -exec chmod 644 {} +

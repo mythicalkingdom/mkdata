@@ -831,6 +831,60 @@ end;
 
 {$I uSelfTestEdit.inc}
 
+{ help is on the first screen and a key away, and fits }
+procedure Helping;
+var
+  i: Integer;
+  ok: Boolean;
+  p: TPage;
+  b: TBitmap;
+  pic: TPicture;
+begin
+  Fresh;
+  Click(M.StartPage, 'How to use mkdata');
+  Check('help opens from the first screen', (M.Help <> nil) and M.Help.Visible);
+  if M.Help = nil then exit;
+  M.Help.Close;
+  Press(VK_F1);
+  Check('and with F1', M.Help.Visible);
+  Application.ProcessMessages;
+  p := M.Help.Page;
+  ok := p.Count > 40;
+  for i := 0 to p.Count - 1 do
+  begin
+    if (p.Items[i].R.Right > p.Width) or (p.Items[i].R.Bottom > p.Height) then
+    begin
+      ok := False;
+      WriteLn('  cut off in help: "', p.Items[i].Text, '"');
+    end;
+    { the two columns do not run into one another }
+    if (p.Items[i].R.Left < S_(515)) and (p.Items[i].R.Right > S_(515)) then
+    begin
+      ok := False;
+      WriteLn('  across the columns: "', p.Items[i].Text, '"');
+    end;
+  end;
+  Check('all of the help can be read', ok);
+  Check('it says how changes are saved and the keys', Has(p, 'saved when you leave its row') and Has(p, 'Ctrl+Delete'));
+  if ShotBase <> '' then
+  begin
+    b := TBitmap.Create;
+    pic := TPicture.Create;
+    try
+      b.SetSize(M.Help.ClientWidth, M.Help.ClientHeight);
+      p.Invalidate;
+      Application.ProcessMessages;
+      b.Canvas.CopyRect(Rect(0, 0, b.Width, b.Height), M.Help.Canvas, Rect(0, 0, b.Width, b.Height));
+      pic.Assign(b);
+      pic.SaveToFile(ShotBase + '-help.png');
+    finally
+      pic.Free;
+      b.Free;
+    end;
+  end;
+  M.Help.Close;
+end;
+
 { A1 to A13 and V1 to V8 again, on the sample shop in a database of its own on a server }
 procedure ShopOnServer(kind: TDbServerKind);
 var
@@ -994,6 +1048,7 @@ begin
 
   if shot <> '' then ShotBase := ChangeFileExt(shot, '');
   SharedList;
+  Helping;
   Databases;
   ShopOnServer(skPostgres);
   ShopOnServer(skMysql);

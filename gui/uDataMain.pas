@@ -7,7 +7,7 @@ interface
 uses
   Classes, SysUtils, Math, Types, Forms, Controls, Graphics, StdCtrls, ExtCtrls, LCLType, Clipbrd,
   Dialogs, uTheme, uFlat, uGrid, uPage, uDataSource, uMemSource, uViews, uState, uRowModel, uScreens, uFaces, uVersion,
-  uSaved, uSqlSource, uDbSession, uDbConnList, uKeyring, uConnDlg, uEdit, uEditPages;
+  uSaved, uSqlSource, uDbSession, uDbConnList, uKeyring, uConnDlg, uEdit, uEditPages, uHelp;
 
 const
   mcQuit = 1;
@@ -20,6 +20,8 @@ const
   mcDelRec = 8;
   mcUndo = 9;
   mcRedo = 10;
+  mcHelp = 11;
+  mcAbout = 12;
 
   CmdCloseDb = -1;       { to be done after the record has been saved: close the database }
 
@@ -49,6 +51,7 @@ type
     FResume: Boolean;                    { the database being opened is to show what was looked at last }
     FQuiet: Boolean;
     FMemo: TMemo;                        { a long value being typed }
+    FHelp: THelpForm;                    { made when first asked for }
     FAfterCmd: Integer;                  { what waits for the record to be saved; 0 nothing }
     FAfterItem: TPageItem;
     FSeek: string;                       { the record to go to once the rows are read anew }
@@ -151,6 +154,8 @@ type
     property FindField: TEdit read FFind;
     procedure OpenCell;                  { what Enter does on a cell that leads somewhere }
     procedure EditCellNow;               { what F2 does }
+    procedure ShowHelp;
+    property Help: THelpForm read FHelp;
     procedure SaveEdit;
     property LongField: TMemo read FMemo;
     property ValueField: TEdit read FField;
@@ -210,6 +215,9 @@ begin
   FMenu.AddItem('Redo', mcRedo, VK_Y, [ssCtrl]);
   FMenu.AddMenu('View', 'V');
   FMenu.AddCheck('Dark', mcDark);
+  FMenu.AddMenu('Help', 'H');
+  FMenu.AddItem('How to use mkdata', mcHelp, VK_F1, []);
+  FMenu.AddItem('About mkdata', mcAbout);
   FStatus := TFlatStatus.Create(Self);
   FStatus.Parent := Self;
   FStatus.RightText := 'mkdata ' + VERSION;
@@ -326,6 +334,14 @@ procedure TDataMain.MayClose(Sender: TObject; var CanClose: Boolean);
 begin
   CanClose := Quiet or (FState.Edit = nil) or FState.Edit.Empty or (QuestionDlg('mkdata',
     'A record has changes that are not saved. Close without them?', mtConfirmation, [mrYes, 'Close without them', mrNo, 'Stay'], 0) = mrYes);
+end;
+
+procedure TDataMain.ShowHelp;
+begin
+  { made anew, so that it has the look there is now }
+  FreeAndNil(FHelp);
+  FHelp := THelpForm.CreateHelp(Self);
+  FHelp.Show;
 end;
 
 procedure TDataMain.CloseDatabase;
@@ -1257,6 +1273,7 @@ begin
       end;
     cmOnlyWith: FState.OnlyWith(Item.Ref, Item.N = 1);
     cmContinue: Continue_;
+    cmHelp: ShowHelp;
     cmDropLink:
       begin
         FState.DropLink(Item.S);
@@ -1312,6 +1329,8 @@ begin
     end;
   end;
   case Cmd of
+    mcHelp: ShowHelp;
+    mcAbout: ShowAbout(Self);
     mcQuit: Close;
     mcAddConn: EditConnection(-1);
     mcClose:
