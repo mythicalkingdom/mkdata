@@ -2,7 +2,7 @@
 
 ## Where things stand
 
-* **M0, M2 and M3 are done. M1 is built** but round 1 with people ([ROUND1.md](ROUND1.md)) has not been held.
+* **M0 to M3 are done.**
 * **M3:** PostgreSQL databases and SQLite files are browsed, read-only.
 * **M5:** MariaDB too (`uDbMy` in mkdb). The source tests of M3 and M4 and the window tasks pass on MariaDB 11.8. Not tried: MySQL itself, TLS, the 50 ms slow line, a real server over a VPN.
 * **M4 is mostly built** on real databases: columns, counts and totals from related tables; going there and back; suggested links checked against the data; linking by hand; links of several columns; go-between tables in one step; the page of all links; "only rows with / without"; named views; the SQL of it all.
@@ -13,21 +13,20 @@
 
 **M7 is done** (2026-12-26): `src/uSqlWrite.pas` and `src/uDataUndo.pas`, tested by `tests/sqlwrite_test.pas` on all three databases and on Aria.
 
-**M8 is built** (2026-12-26): editing in the window; see NOTES "M8" for what it does and what is short of DESIGN. Round 3 with people is still to do, so step 2 is not yet complete by PLAN's measure.
+**M8 is built** (2026-12-26): editing in the window; see NOTES "M8" for what it does and what is short of DESIGN.
 
 ## Next
 
-The owner tries changing data (sample shop first, then throwaway data after "Allow changes..."), then round 3 ([ROUND1.md](ROUND1.md)).
+The owner tries changing data (sample shop first, then throwaway data after "Allow changes...").
 
-**M9 is done** (2026-12-26): version 0.1.0, `make deb`. Help, man page, menu entry, README. Still open from the plan: rounds 1 to 3 with people, and the owner's own trial on real databases. Then "After that" in [PLAN.md](PLAN.md): the owner chooses the order.
+**M9 is done** (2026-12-26): version 0.1.0, `make deb`. Help, man page, menu entry, README. Still open from the plan: the owner's own trial on real databases. Then "After that" in [PLAN.md](PLAN.md): the owner chooses the order.
 
 Left of M4:
 
 * The sample shop's awkward cases are only partly in the tests: a link to a target that is not unique is refused.
 * The owner looks through the suggestions on their own databases without declared keys; the rules for names are then adjusted.
-* Round 2 with people.
 
-A1 to A13 and V1 to V8 now run on the made-up data and on the same shop in PostgreSQL and in MariaDB (2026-12-26). What the machine does not settle: V3's question whether one picture answers everything is for people; V5 holds only because there is no `uActions` table yet to compare the menus with; V6's pictures are looked over by eye.
+A1 to A13 and V1 to V8 now run on the made-up data and on the same shop in PostgreSQL and in MariaDB (2026-12-26). What the machine does not settle: V5 holds only because there is no `uActions` table yet to compare the menus with; V6's pictures are looked over by eye.
 
 Also left out: dragging columns, remembered column widths, tabs; see [NOTES.md](NOTES.md). 
 

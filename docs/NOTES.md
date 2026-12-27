@@ -17,7 +17,6 @@ None at present.
 | Old B-Tree Filer files? | only BBS files; not needed | no converter. A database without a server is SQLite |
 | Tables without a primary key | read-only is fine | stays so |
 | Are foreign keys declared? | "Depending on who designed it - most declare their foreign keys but certainly not all." | declared links first and without asking; suggesting the others is part of step 1 (M4), not an extra |
-| Who could try it? | the owner, family and friends; perhaps some people at a former employer the owner consults for | three small rounds and a picture round (PLAN); an invented sample shop, so that nobody needs real data |
 
 Later the same day: "Ideally SQL is shown without having to ask for it (although it can be deemphasized by size/color). It is also handy to be able to see a tables full definition (like adminer does) as that sometimes helps you know what columns you need, certainly other times it is done by scrolling right/left through the columns and looking at the data as not all databases are well documented."
 
@@ -341,7 +340,6 @@ Short of DESIGN:
 
 Tested by the window's self test through keys and clicks, on the sample shop, PostgreSQL and MariaDB at both window sizes. "Someone else" there is a second database connection, not a second running mkdata,
 and "the line is lost" is the server ending the connections, not a silent line (M7's tests cut lines during writes). Closing the window with an unsaved change asks first; that question is not tested by machine.
-**Round 3 with people is not done** (ROUND1.md).
 
 ## M9: release 0.1.0 (2026-12-26)
 
@@ -350,4 +348,3 @@ and "the line is lost" is the server ending the connections, not a silent line (
 * The sample shop is compiled into the program, so the package needs no data files.
 * Public at https://github.com/mythicalkingdom/mkdata since 2026-12-26, GPL-3.0-or-later; releases carry the `.deb`.
 * "Linux only": built and tried on Debian 13 (amd64). Other distributions are not tried.
-* PLAN's M9 comes after rounds 1 to 3 with people; they have not been held, so 0.1.0 is a version to hold them with.

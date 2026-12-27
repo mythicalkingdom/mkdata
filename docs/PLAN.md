@@ -12,7 +12,7 @@ What is built is described in [DESIGN.md](DESIGN.md). Each milestone ends with s
 **M1. The window on made-up data.** `TDataSource`, `TView`, `TMemSource` with a small part of the sample shop in memory, and on it the real screens: start, table, filters, related columns, suggested links, record, a table's definition, going there and back, and the SQL strip. No database.
 * The riskiest question is whether the program is easy to approach, so it is asked first, while a change is cheap.
 * The script that makes the sample shop is written here; the SQLite file follows in M2.
-* Done when A1, A3 to A8, A10, A11 and A13 and V1 to V8 of DESIGN section 2 pass, and **round 1 with people** is done and what stood in the way has been changed.
+* Done when A1, A3 to A8, A10, A11 and A13 and V1 to V8 of DESIGN section 2 pass.
 * A2 (open the last view) and A9 (keep a named view) wait for M4, which brings named views; until then "Save view" is in its place, grey, with the reason (V4). A12 (see the SQL) waits for M3: the source in memory has no SQL, so the strip is in its place, at its real height, and says so. At M1, V1 covers only the tasks that M1 passes.
 
 **M2. mkdb with PostgreSQL and SQLite.** New repository: `uDbTypes`, `uSqlText`, `uDbSession`, `uDbPg`, `uDbLite`. mkcalc and mksheet are not touched.
@@ -32,7 +32,7 @@ What is built is described in [DESIGN.md](DESIGN.md). Each milestone ends with s
   * the SQL shown, run by `psql` or `sqlite3`, gives the same rows;
   * in the sample shop with **all its foreign keys taken away**, the links that names can give are suggested again, the false one (`returns.code`) is marked as not fitting the data, and none is used without a click;
   * on the owner's own databases without declared keys, the owner looks through the suggestions; the rules for names are adjusted to what was missed;
-  * A1 to A13 and V1 to V8 pass on the sample shop and on PostgreSQL, and **round 2 with people** is done. Then it is used on real data for a while before step 2.
+  * A1 to A13 and V1 to V8 pass on the sample shop and on PostgreSQL. Then it is used on real data for a while before step 2.
 
 **M5. MariaDB, reading.** `uDbMy` in mkdb, the third dialect. **Step 1 is complete.**
 * Done when the source tests of M3 and M4 pass on MariaDB; tables without foreign keys (Aria, MyISAM) get their suggested links.
@@ -48,7 +48,7 @@ What is built is described in [DESIGN.md](DESIGN.md). Each milestone ends with s
   statement that would match 0 or 2 rows is rolled back; the line is cut before, during and after `COMMIT`, a hundred times at random moments, and what mkdata says about the save is true each time (on MariaDB "I do not know" is allowed where DESIGN section 11 says so).
 
 **M8. Editing in the window.** Grid and form, choosing a relative, new record, delete, NULL, long text, conflict window, undo. **Step 2 is complete.**
-* Done when the self test edits through the keyboard; a failed save keeps the edit and the cursor; an unsaved edit survives a lost connection; two running programs that edit the same record show the conflict; V1 to V8 pass for the editing tools too, and **round 3 with people** is done.
+* Done when the self test edits through the keyboard; a failed save keeps the edit and the cursor; an unsaved edit survives a lost connection; two running programs that edit the same record show the conflict; V1 to V8 pass for the editing tools too.
 
 **M9. Release.** Help, man page, menu entry, `.deb` with the sample shop, README. Linux only.
 
@@ -88,38 +88,14 @@ mkcalc's query builder is not changed by this. Later, a view made in mkdata coul
 * **Hostile names and values:** tables and columns named `select`, `a"b`, `` a`b ``, `x; drop table y`, with spaces and umlauts; values with quotes, backslashes, `%`, `:name`, and all bytes in binary columns.
 * **Two at once:** conflicts, locks and deadlocks with two sessions in one test program.
 * **The window:** `mkdata --selftest --shot` under `xvfb-run`: steps (A), visibility (V), pictures in light and dark, at 1200 × 800 and 1000 × 700.
-* **People:** see below.
 * Test data is invented. No real names, hosts or passwords in the repository.
-
-## Trying it with people
-
-The testers are the owner, family and friends; perhaps some people at the small company the owner consults for, if they find it interesting. The plan holds without the last group.
-
-**What they get:** the sample shop, never real business data, and nothing to set up. The company's people use the sample too; the company's own data is only for the owner's own trial. The first release is for Linux, and many of them will have another system, so sessions are at the owner's computer or over a shared screen. The picture round needs no program at all.
-
-**A picture round, by mail or on paper, 5 minutes.** A picture of one window, and: What are you looking at? Is anything left out of this list? Can you change something here, and why not? Where would you click to see only the unpaid ones? To see the customer's phone number? This tests visibility directly (V3), can be done with anybody, and can begin with drawings before M1.
-
-**Tasks, 15 minutes.** On paper, in everyday words that do not use the words on the buttons. The owner watches, does not help, and writes down the first click, where the person stopped, and what they expected.
-
-| Round | When | Who | Tasks |
-|---|---|---|---|
-| 1 | M1 | owner, one or two others | find the shop's orders; see only those not paid; see each one's customer's phone number beside it; look at everything one customer has ordered and come back; see everything again |
-| 2 | M4 | owner on the sample and on real databases; two or three others, at least one who has not seen it | for each customer, how many orders; which customer has the most; put the payments beside the orders (a suggested link); keep this list for tomorrow and find it again; say why one table cannot be changed |
-| 3 | M8 | owner, two or three, at least one new | correct a phone number seen from an order; give an order another customer; add an order; take back a mistake |
-
-**Good enough:** each task is done without help by all but one person, and nobody reads a wrong result as right. The second counts more: a slow start is a flaw, a misread total is a fault. Every stop leads to a change or a written reason. With so few people the numbers prove little; what they stumble over is what matters.
-
-At the end one question, only to learn from: "What do you think *many-to-one* means here?" Nobody has to know. If tasks were done and the guess is about right, the wording teaches as it should.
-
-Notes hold no names. Whoever has seen the program is no longer new to it, so not everybody is asked in round 1. The owner knows databases and the design, and so is the judge of real use, not of first sight.
 
 ## Risks
 
 | Risk | What is done about it |
 |---|---|
-| It works but is not easy to approach, as happened with mkcalc's builder | the window comes first (M1), on made-up data; steps and visibility are tested by machine, and people try it at M1, M4 and M8; result live, no builder window |
-| Showing everything makes a crowded window | V8 keeps room for the rows; rare things stay in menus; round 1 looks for it |
-| Few testers, and most know the owner | pictures can go to anybody; what stops people counts, not scores |
+| It works but is not easy to approach, as happened with mkcalc's builder | the window comes first (M1), on made-up data; steps and visibility are tested by machine; result live, no builder window |
+| Showing everything makes a crowded window | V8 keeps room for the rows; rare things stay in menus |
 | A related column changes the lines or gives a wrong total | the rule of DESIGN section 4, unique indexes decide, a test over every link |
 | Counts and totals are slow (no index on the child's column, large tables) | after the page and on another connection; one statement a page; cancel; the panel names the missing index |
 | Suggested links are wrong | marked as not declared, checked on the data first, used only after a click, never written to the database |

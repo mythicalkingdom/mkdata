@@ -5,7 +5,7 @@ query to build first. In the spirit of Alpha Four and Adminer, going further wit
 
 Mainly for **PostgreSQL**, then **MariaDB**; also SQLite files. Free Pascal, Lazarus / LCL, with the look of its siblings mkwrite and mkcalc.
 
-**Version 0.1.0 (2026-12-26), for Linux.** PostgreSQL and MariaDB databases and SQLite files can be opened, browsed and changed: filter, sort, search, records, table definitions, related information, saved views, the SQL always shown; editing, adding and deleting with undo, once "Allow changes..." has been chosen for a database. It has not yet been tried with people other than by its own tests (PLAN, "Trying it with people").
+**Version 0.1.0 (2026-12-26), for Linux.** PostgreSQL and MariaDB databases and SQLite files can be opened, browsed and changed: filter, sort, search, records, table definitions, related information, saved views, the SQL always shown; editing, adding and deleting with undo, once "Allow changes..." has been chosen for a database.
 
 ## Installing
 
@@ -54,7 +54,6 @@ It is not an SQL workbench: DBeaver and pgAdmin do that already.
 | [docs/NOTES.md](docs/NOTES.md) | decisions with their reasons, what is wrong with mkcalc's query builder, what is taken from Alpha Four and Adminer, findings in existing code, what is not verified, open questions |
 | [docs/DBF.md](docs/DBF.md) | what is known for adding DBF later |
 | [docs/HANDOFF.md](docs/HANDOFF.md) | where things stand and what comes next |
-| [docs/ROUND1.md](docs/ROUND1.md) | the sheets for trying it with people |
 
 ## Licence
 

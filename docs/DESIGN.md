@@ -91,7 +91,7 @@ A1 to A13 are counted by the self test, which works the real controls.
 |---|---|---|
 | V1 | Before each step of A1 to A13, the thing to click is visible. (In a long list of tables or columns, scrolling or the find box is allowed) | the self test asks before every click, and fails otherwise |
 | V2 | It carries words, not only a picture. Alone may stand: `×` on a named thing, `▾` in a named column, `›` in a cell; for `▾` and `›` the same is in words under the grid or in the panel | the self test: every tool has a text |
-| V3 | One picture of the window answers: which database and table, what each row is, which filters, which sort, which columns come from elsewhere, can it be changed, and if not, why | the self test compares these lines with the view's real state; people are asked the questions with only the picture in front of them |
+| V3 | One picture of the window answers: which database and table, what each row is, which filters, which sort, which columns come from elsewhere, can it be changed, and if not, why | the self test compares these lines with the view's real state |
 | V4 | An action that is not possible now stays in its place, grey, and its reason is visible at once or after one click on it | every action has a `WhyNot`; the test puts the window in each such state and looks for the text |
 | V5 | Nothing is only in a menu, right-click, hint or key, apart from the short list of rare things | all actions are in one table (`uActions`); the test compares it with what is visible |
 | V6 | A term at a place of decision has its plain words beside it | the table of terms names each place; pictures are looked over at each milestone |
@@ -100,11 +100,9 @@ A1 to A13 are counted by the self test, which works the real controls.
 
 And: no modal window while looking at data, except the password and an error that stops everything; first rows on the screen within 1 second on a line with 50 ms delay (section 11).
 
-**People decide.** Clicks and visible buttons can be counted and the program still be puzzling. PLAN, "Trying it with people", has three rounds.
-
 ### The sample shop
 
-mkdata comes with a small invented shop as an SQLite file. It needs no server, holds nobody's real data, and is what testers, the help and the self tests use. "Open the sample shop" on the start screen makes a copy in the user's data folder; Help > Start the Sample Afresh makes a new one. So in step 2 everything can be tried on it, deleting too; the copy allows changes from the start.
+mkdata comes with a small invented shop as an SQLite file. It needs no server, holds nobody's real data, and is what the help and the self tests use. "Open the sample shop" on the start screen makes a copy in the user's data folder; Help > Start the Sample Afresh makes a new one. So in step 2 everything can be tried on it, deleting too; the copy allows changes from the start.
 
 | In it | For |
 |---|---|
