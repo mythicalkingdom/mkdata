@@ -91,6 +91,7 @@ type
     function MayLeaveTab(cmd: Integer; const item: TPageItem): Boolean;
     function NewTabState: TDataTab;
     procedure BuildTabs;
+    procedure MoveTab(from, into: Integer);
     procedure SideContext(Page: TPage; const Item: TPageItem);
     procedure ContextCommand(Cmd: Integer);
     function WhyCellNot(c: Integer): string;
@@ -1203,6 +1204,7 @@ begin
     cmTab: begin SelectTab(Item.N); exit; end;
     cmTabClose: begin CloseTab(Item.N); exit; end;
     cmTabNew: begin NewTab; exit; end;
+    cmTabMove: begin MoveTab(Item.N, Item.DropAt); exit; end;
     cmSameDb: begin OpenAgain(Item.N, ''); exit; end;
   end;
   KeepScroll;

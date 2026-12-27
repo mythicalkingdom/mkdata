@@ -170,6 +170,26 @@ begin
   gone.Free;
 end;
 
+{ a tab dragged to another place.  Nothing of it is left or taken up, so nothing has to be saved }
+procedure TDataMain.MoveTab(from, into: Integer);
+var
+  t: TDataTab;
+begin
+  if (from < 0) or (from > High(FTabs)) or (into < 0) or (into > High(FTabs)) or (from = into) then exit;
+  if FAfterCmd <> 0 then exit;       { what waits for a save may name a tab by its place }
+  t := FTabs[from];
+  Delete(FTabs, from, 1);
+  Insert(t, FTabs, into);
+  if FTab = from then FTab := into
+  else
+  begin
+    if from < FTab then Dec(FTab);
+    if into <= FTab then Inc(FTab);
+  end;
+  BuildTabs;
+  if FState.Source = nil then ShowAll;       { the start screen names the other tabs by their places }
+end;
+
 { in a new tab: another look at the database of tab i, at one of its tables when named }
 procedure TDataMain.OpenAgain(i: Integer; const table: string);
 var
@@ -255,6 +275,7 @@ var
   begin
     Result := 0;
     for j := 0 to High(FTabs) do Inc(Result, FTabBar.WidthOf(ikChip, Short(TabName(j), n)) + S_(4));
+    if Length(FTabs) > 1 then Inc(Result, Length(FTabs) * FTabBar.GripWidth);
   end;
 
 begin
@@ -273,6 +294,7 @@ begin
     k := FTabBar.Add(ikChip, Short(TabName(i), longest), cmTabClose, style);
     FTabBar.Arg(k, i);
     FTabBar.Words(k, cmTab);
+    if Length(FTabs) > 1 then FTabBar.Draggable(k, cmTabMove);
     FTabBar.Gap(4);
   end;
   FTabBar.Add(ikButton, plus, cmTabNew);

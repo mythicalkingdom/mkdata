@@ -28,7 +28,7 @@ Left of M4:
 
 A1 to A13 and V1 to V8 now run on the made-up data and on the same shop in PostgreSQL and in MariaDB (2026-12-26). What the machine does not settle: V5 holds only because there is no `uActions` table yet to compare the menus with; V6's pictures are looked over by eye.
 
-Also left out: dragging columns, remembered column widths, tabs; see [NOTES.md](NOTES.md). 
+Also left out: dragging columns, remembered column widths; see [NOTES.md](NOTES.md). 
 
 **M6 is done** (2026-12-26): mkcalc and mksheet use mkdb; see NOTES. To look at once by hand in mkcalc: a query on a real database, and stopping a long one.
 

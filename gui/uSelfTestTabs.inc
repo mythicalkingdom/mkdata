@@ -158,6 +158,26 @@ begin
   Check('the file''s table in a tab of its own', (M.TabCount = 3) and M.State.HasTable and (M.State.View.Table = 'authors'));
   Snap('tabs-three');
 
+  { dragging a tab }
+  title := M.TabName(0) + '|' + M.TabName(1) + '|' + M.TabName(2);
+  first := M.TabName(2);
+  M.TabBar.DragItem(TabItem(2), TabItem(0), False);
+  Application.ProcessMessages;
+  Check('the tab shown, dragged to the front, is still shown', (M.TabName(0) = first) and (M.TabIndex = 0) and (M.State.View.Table = 'authors'));
+  GoTab(1);
+  Check('the others moved along', M.State.View.Table = 'products');
+  M.TabBar.DragItem(TabItem(0), TabItem(2), True);
+  Application.ProcessMessages;
+  Check('a tab not shown, dragged to the end: the one shown stays', (M.TabIndex = 0) and (M.State.View.Table = 'products') and (M.TabName(2) = first));
+  M.TabBar.DragItem(TabItem(2), TabItem(0), False);
+  Application.ProcessMessages;
+  GoTab(1);
+  GoTab(2);
+  M.TabBar.DragItem(TabItem(0), TabItem(2), True);
+  Application.ProcessMessages;
+  Check('and the tabs can be put back as they were', (M.TabName(0) + '|' + M.TabName(1) + '|' + M.TabName(2) = title) and (M.TabIndex = 1));
+  Snap('tabs-moved');
+
   { many tabs: all of them stay in view }
   for c := 1 to 5 do M.NewTab;
   Application.ProcessMessages;

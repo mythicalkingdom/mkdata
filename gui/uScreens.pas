@@ -104,6 +104,7 @@ const
   cmTab = 150;              { N: the tab }
   cmTabClose = 151;
   cmTabNew = 152;
+  cmTabMove = 154;          { a tab dragged: N its place, DropAt the new one }
   cmSameDb = 153;           { N: the tab whose database is wanted again }
   cmMoveSort = 53;          { a drag: N from, DropAt to }
 

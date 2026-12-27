@@ -390,6 +390,7 @@ Decided:
 * A record with changes is saved when its tab is left, as when its row is left. If it cannot be saved, the tab stays.
 * Coming back to a tab: its rows are read again if anything was saved since; the choices about links, saved views and whether changes are allowed are taken as they are kept now.
 * Each tab of the made-up sample shop is a copy of its own: a change in one is not seen in another.
+* A tab is dragged to another place (asked for 2026-12-27), with the grip dots and drop mark of the sort list. They show from two tabs on. Let go off the tab bar and nothing moves.
 
-Not done: tabs are not remembered over a restart ("Continue where you were" opens the one last looked at); tabs cannot be dragged into another order; a tab that is not shown does not notice a lost connection until it is shown.
+Not done: tabs are not remembered over a restart ("Continue where you were" opens the one last looked at); a tab that is not shown does not notice a lost connection until it is shown.
 

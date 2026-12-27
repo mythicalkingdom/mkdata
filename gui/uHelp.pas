@@ -43,7 +43,7 @@ const
     'The line marked SQL is what was asked of the database.',
     'A change of mind: "‹ Back" returns to where you were.',
     '"+ New tab", or a right click on a table, opens a second',
-    '  table or database beside this one.');
+    '  table or database beside this one.  Drag a tab to move it.');
   Databases: array[0..4] of string = (
     '"+ Add a database" for PostgreSQL or MariaDB,',
     '  "Open an SQLite file..." for a file.',
