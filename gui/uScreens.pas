@@ -101,6 +101,19 @@ const
   cmDetails = 102;          { what the server itself said about a refusal }
   cmHelp = 103;
   cmDropLink = 54;          { S: the link's key }
+  cmFaceGroup = 160;
+  cmGroupAdd = 161;         { Ref: the column }
+  cmGroupRemove = 162;      { N }
+  cmTotalWay = 163;         { N: Ord(TSummary), for which a column is to be chosen }
+  cmTotalAdd = 164;         { Ref; N: Ord(TSummary) }
+  cmTotalRemove = 165;      { N }
+  cmGroupSort = 166;        { N: the column of the result, from 1 }
+  cmGroupRow = 167;         { N: the line }
+
+  cmGroupPart = 168;        { N: which of the group columns; S: Ord(TDatePart) }
+
+  GroupsShown = 1000;       { lines of a grouped view }
+
   cmTab = 150;              { N: the tab }
   cmTabClose = 151;
   cmTabNew = 152;
@@ -136,6 +149,8 @@ procedure BuildLines(p: TPage; st: TAppState);
 procedure BuildPane(p: TPage; st: TAppState; out field: TRect);
 procedure BuildValue(p: TPage; st: TAppState);
 procedure BuildSql(p: TPage; st: TAppState);
+{ the "Group by" view }
+procedure BuildGroups(p: TPage; st: TAppState);
 function StatusText(st: TAppState): string;
 
 implementation
@@ -431,7 +446,7 @@ begin
   else
   begin
     Tool('New record', cmNewRec, '');
-    if (st.Rows.Count = 0) or (st.Face = faDefinition) then Tool('Delete record', cmDelRec, 'there is no record here')
+    if (st.Rows.Count = 0) or (st.Face in [faDefinition, faGroup]) then Tool('Delete record', cmDelRec, 'there is no record here')
     else Tool('Delete record', cmDelRec, '');
   end;
   if st.Source.CanUndo(False) then Tool('Undo', cmUndo, '');
@@ -450,7 +465,7 @@ begin
   p.Y := S_(8);
   i := p.Add(ikButton, '‹ Back', cmBack);
   if not st.CanBack then p.Refuse(i, 'Back: this is where you started');
-  p.Gap(16);
+  p.Gap(10);
   for f := Low(Faces) to High(Faces) do
   begin
     if st.HasTable and (st.Face = f) then i := p.Add(ikButton, Faces[f], cmFaceTable + Ord(f), [isOn])
@@ -458,7 +473,10 @@ begin
     if not st.HasTable then p.Refuse(i, Faces[f] + ': choose a table first');
     p.Gap(2);
   end;
-  p.Gap(16);
+  if st.HasTable and (st.Face = faGroup) then i := p.Add(ikButton, 'Group', cmFaceGroup, [isOn])
+  else i := p.Add(ikButton, 'Group', cmFaceGroup);
+  if not st.HasTable then p.Refuse(i, 'Group: choose a table first');
+  p.Gap(10);
   if p.X + p.WidthOf(ikButton, 'Save view') + p.WidthOf(ikButton, 'Refresh') + S_(20) > p.Width then p.NewLine(30);
   i := p.Add(ikButton, 'Save view', cmSaveView);
   if not st.HasTable then p.Refuse(i, 'Save view: choose a table first')
@@ -867,7 +885,9 @@ begin
           if more then
           begin
             p.NewLine(23);
-            p.Add(ikText, 'the first 50 values; for others choose "is" and type one', 0, [isMuted]);
+            if Length(values) = 0 then
+              p.Add(ikText, 'The values are not listed: too much to look through. Choose "is" and type one.', 0, [isMuted])
+            else p.Add(ikText, 'the first 50 values; for others choose "is" and type one', 0, [isMuted]);
           end;
           p.NewLine(28);
         end
@@ -1030,6 +1050,250 @@ begin
 end;
 
 { one line; "More" only when there is more than fits it }
+{ "Group by": what makes the groups, what is worked out for each, and the lines }
+procedure BuildGroups(p: TPage; st: TAppState);
+const
+  PartButtons: array[dpYear..dpDay] of string = ('year', 'month', 'day');
+  WholeWords: array[Boolean] of string = ('day', 'exact time');
+var
+  t: TTableInfo;
+  refs: TColRefs;                 { what can be chosen: the table's columns and those shown beside them }
+  ref, x: TColRef;
+  lines: TGroupLines;
+  more, pending, chosen: Boolean;
+  why: string;
+  heads: array of string;
+  cells: array of array of string;
+  figure: array of Boolean;
+  widths, lefts: array of Integer;
+  nk, n, i, c, k: Integer;
+  way: TSummary;
+  part: TDatePart;
+  timed: Boolean;
+
+  procedure Room(w: Integer);
+  begin
+    if (p.X > p.Left_) and (p.X + w > p.Width - S_(12)) then p.NewLine(26);
+  end;
+
+  function Button(const s: string; cmd: Integer; const style: TItemStyle = []): Integer;
+  begin
+    Room(p.WidthOf(ikButton, s, style));
+    Result := p.Add(ikButton, s, cmd, style);
+    p.Gap(4);
+  end;
+
+  procedure Chip(const s: string; cmd, at: Integer);
+  var
+    j: Integer;
+  begin
+    Room(p.WidthOf(ikChip, s));
+    j := p.Add(ikChip, s, cmd);
+    p.Arg(j, at);
+    p.Gap(4);
+  end;
+
+  procedure Label_(const s: string);
+  begin
+    Room(p.Measure(s) + S_(60));
+    p.Add(ikText, s, 0, [isMuted]);
+    p.Gap;
+  end;
+
+  function Numbers(const r: TColRef; w: TSummary): Boolean;
+  var
+    kind: TDbKind;
+  begin
+    kind := RefKind(st.Source, st.View.Table, r);
+    if w in [suSum, suAverage] then Result := kind in [dkInteger, dkDecimal]
+    else Result := kind <> dkBool;
+  end;
+
+  function WayTitle(const t: TGroupTotal): string;
+  begin
+    Result := SummaryWords[t.How] + ' of ' + ColTitle(st.Source, t.Ref);
+  end;
+
+  { one line of the result, its cells under one another; figures stand to the right }
+  procedure Line(const texts: array of string; cmd, at: Integer; const style: TItemStyle);
+  var
+    c, j: Integer;
+    s: string;
+  begin
+    for c := 0 to High(texts) do
+    begin
+      s := texts[c];
+      p.X := lefts[c];
+      if figure[c] then p.X := lefts[c] + widths[c] - p.WidthOf(ikText, s, style);
+      if (cmd = cmGroupRow) and (c = 0) then j := p.Add(ikLink, s, cmd, style) else j := p.Add(ikText, s, cmd, style);
+      if cmd = cmGroupSort then p.Arg(j, c + 1) else p.Arg(j, at);
+    end;
+  end;
+
+begin
+  p.Clear;
+  if not st.HasTable then
+  begin
+    p.Done;
+    exit;
+  end;
+  t := st.Source.Info(st.View.Table);
+  refs := nil;
+  for i := 0 to High(t.Columns) do Insert(ColRef(t.Columns[i].Name), refs, Length(refs));
+  for i := 0 to High(st.View.Columns) do
+    if Length(st.View.Columns[i].Path) > 0 then Insert(st.View.Columns[i], refs, Length(refs));
+  nk := Length(st.View.Group);
+
+  p.Y := S_(8);
+  Label_('Group by (GROUP BY)');
+  for i := 0 to nk - 1 do Chip(GroupTitle(st.Source, st.View, i), cmGroupRemove, i);
+  if nk < 3 then
+  begin
+    if nk > 0 then Label_('and by');
+    for ref in refs do
+    begin
+      chosen := False;
+      for x in st.View.Group do
+        if SameRef(x, ref) then chosen := True;
+      if chosen then continue;
+      k := Button(ColTitle(st.Source, ref), cmGroupAdd, [isSmall]);
+      p.ArgRef(k, ref);
+    end;
+  end;
+  p.NewLine(30);
+
+  { a date is taken by year, month or day: a line of choices for each }
+  for i := 0 to nk - 1 do
+    if IsDated(st.Source, st.View.Table, st.View.Group[i], timed) then
+    begin
+      Label_(ColTitle(st.Source, st.View.Group[i]) + ' by');
+      for part := dpYear to dpDay do
+      begin
+        { a date without a time is already a day }
+        if (part = dpDay) and not timed then continue;
+        if GroupPart(st.View, i) = part then k := Button(PartButtons[part], cmGroupPart, [isSmall, isOn])
+        else k := Button(PartButtons[part], cmGroupPart, [isSmall]);
+        p.Arg(k, i, IntToStr(Ord(part)));
+      end;
+      if GroupPart(st.View, i) = dpWhole then k := Button(WholeWords[timed], cmGroupPart, [isSmall, isOn])
+      else k := Button(WholeWords[timed], cmGroupPart, [isSmall]);
+      p.Arg(k, i, IntToStr(Ord(dpWhole)));
+      p.NewLine(28);
+    end;
+
+  if nk = 0 then
+  begin
+    p.Add(ikText, 'Choose a column: each of its values gets one line, with the number of rows that have it.', 0);
+    p.Done;
+    exit;
+  end;
+
+  Label_('With the number of rows, and');
+  for i := 0 to High(st.View.Totals) do Chip(WayTitle(st.View.Totals[i]), cmTotalRemove, i);
+  for way := suSum to suLargest do
+  begin
+    if st.TotalWay = way then k := Button('+ ' + SummaryWords[way], cmTotalWay, [isSmall, isOn])
+    else k := Button('+ ' + SummaryWords[way], cmTotalWay, [isSmall]);
+    p.Arg(k, Ord(way));
+  end;
+  p.NewLine(28);
+  if st.TotalWay <> suNone then
+  begin
+    Label_(SummaryWords[st.TotalWay] + ' (' + SummaryTerms[st.TotalWay] + ') of which column?');
+    for ref in refs do
+      if Numbers(ref, st.TotalWay) then
+      begin
+        k := Button(ColTitle(st.Source, ref), cmTotalAdd, [isSmall]);
+        p.ArgRef(k, ref);
+        p.Arg(k, Ord(st.TotalWay));
+      end;
+    p.NewLine(28);
+  end;
+
+  lines := st.Source.Groups(st.View, GroupsShown, more, pending, why);
+  if pending then
+  begin
+    p.Add(ikText, 'Counting the groups…  Esc stops.', 0, [isMuted]);
+    p.Done;
+    exit;
+  end;
+  if why <> '' then
+  begin
+    p.Add(ikText, Cut(StringReplace(why, #10, ' ', [rfReplaceAll]), 160), 0, [isAccent]);
+    p.Done;
+    exit;
+  end;
+  n := Length(lines);
+  if n = 0 then
+  begin
+    p.Add(ikText, 'No rows match, so there are no groups.', 0);
+    p.Done;
+    exit;
+  end;
+  if more then p.Add(ikText, 'the first ' + Thousands(GroupsShown) + ' groups; a filter narrows them', 0, [isMuted])
+  else if n = 1 then p.Add(ikText, '1 group.  Click it to see its rows.', 0, [isMuted])
+  else p.Add(ikText, Thousands(n) + ' groups.  Click one to see its rows; click a heading to sort.', 0, [isMuted]);
+  p.NewLine(28);
+
+  SetLength(heads, nk + 1 + Length(st.View.Totals));
+  SetLength(figure, Length(heads));
+  SetLength(widths, Length(heads));
+  SetLength(lefts, Length(heads));
+  for c := 0 to High(heads) do
+  begin
+    if c < nk then
+    begin
+      heads[c] := GroupTitle(st.Source, st.View, c);
+      figure[c] := (GroupPart(st.View, c) = dpWhole) and (RefKind(st.Source, st.View.Table, st.View.Group[c]) in [dkInteger, dkDecimal]);
+    end
+    else if c = nk then
+    begin
+      heads[c] := 'rows';
+      figure[c] := True;
+    end
+    else
+    begin
+      heads[c] := WayTitle(st.View.Totals[c - nk - 1]);
+      figure[c] := (st.View.Totals[c - nk - 1].How in [suSum, suAverage])
+        or (RefKind(st.Source, st.View.Table, st.View.Totals[c - nk - 1].Ref) in [dkInteger, dkDecimal]);
+    end;
+    if st.View.GroupSort = c + 1 then
+      if st.View.GroupDesc then heads[c] := heads[c] + ' ↓' else heads[c] := heads[c] + ' ↑';
+  end;
+  SetLength(cells, n);
+  for i := 0 to n - 1 do
+  begin
+    SetLength(cells[i], Length(heads));
+    for c := 0 to nk - 1 do
+      cells[i][c] := Cut(ShowValue(RefKind(st.Source, st.View.Table, st.View.Group[c]), lines[i].Keys[c]), 40);
+    for c := 0 to nk - 1 do
+      if cells[i][c] = '' then cells[i][c] := '(empty)';        { something to click }
+    cells[i][nk] := Thousands(lines[i].Count);
+    for c := 0 to High(st.View.Totals) do
+    begin
+      if st.View.Totals[c].How in [suSum, suAverage] then
+        cells[i][nk + 1 + c] := ShowValue(dkDecimal, lines[i].Totals[c])
+      else cells[i][nk + 1 + c] := Cut(ShowValue(RefKind(st.Source, st.View.Table, st.View.Totals[c].Ref), lines[i].Totals[c]), 40);
+    end;
+  end;
+  k := p.Left_;
+  for c := 0 to High(heads) do
+  begin
+    widths[c] := p.Measure(heads[c]);
+    for i := 0 to n - 1 do widths[c] := Max(widths[c], p.Measure(cells[i][c]));
+    lefts[c] := k;
+    Inc(k, widths[c] + S_(28));
+  end;
+  Line(heads, cmGroupSort, 0, [isHeading]);
+  p.NewLine(26);
+  for i := 0 to n - 1 do
+  begin
+    Line(cells[i], cmGroupRow, i, []);
+    p.NewLine(23);
+  end;
+  p.Done;
+end;
+
 procedure BuildSql(p: TPage; st: TAppState);
 var
   sql, line: string;
@@ -1042,7 +1306,9 @@ begin
   p.Gap;
   p.Left_ := p.X;
   sql := '';
-  if st.HasTable then sql := st.Source.SqlText(st.View);
+  if st.HasTable then
+    if (st.Face = faGroup) and (Length(st.View.Group) > 0) then sql := st.Source.GroupSqlText(st.View)
+    else sql := st.Source.SqlText(st.View);
   if sql = '' then p.Add(ikText, 'none: the made-up data has no database behind it', 0, [isSmall, isMuted])
   else
   begin
@@ -1080,6 +1346,7 @@ begin
   if not st.HasTable then exit('Choose a table to see its rows');
   if st.Rows.Loading then Result := 'Waiting for the database… Esc stops'
   else if st.Rows.Count = 0 then Result := 'No rows in ' + TableLabel(st.Source, st.View.Table)
+  else if st.Face = faGroup then Result := Rows_(st.Rows.Count) + ' in ' + TableLabel(st.Source, st.View.Table)
   else
   begin
     Result := 'Row ' + Thousands(st.Row + 1) + ' of ' + About(st) + Thousands(st.Rows.Count) + ' in ' + TableLabel(st.Source, st.View.Table);

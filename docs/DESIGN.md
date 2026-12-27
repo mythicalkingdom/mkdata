@@ -20,7 +20,7 @@ records, going from a record to its relatives and back**; named views that can b
 
 **Step 3, later.** A parent record with its child rows on the same screen, both editable. **Step 4, later.** Import and export.
 
-**Not in steps 1 and 2:** typing SQL; creating or changing tables and indexes; free grouping ("sales per month and region", a pivot is mkcalc's work); combining unlike lists (union);
+**Not in steps 1 and 2:** typing SQL; creating or changing tables and indexes; pivots and grouping by parts of a date ("sales per month and region" is mkcalc's work; a plain "Group by" was added later, see NOTES); combining unlike lists (union);
 changing every shown record at once; import, export, printing; users and rights; editing database views; Windows (but see section 15).
 
 ## 2 Easy to approach

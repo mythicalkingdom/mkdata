@@ -74,10 +74,26 @@ begin
         if v.Filter[i].Values[k].State = dsNull then values.Add(TJSONNull.Create)
         else values.Add(v.Filter[i].Values[k].Text);
       one := TJSONObject.Create(['ref', RefJson(v.Filter[i].Ref), 'op', Ord(v.Filter[i].Op), 'values', values, 'words', v.Filter[i].Words]);
+      if v.Filter[i].Part <> dpWhole then one.Add('part', Ord(v.Filter[i].Part));
       filter.Add(one);
     end;
     o.Add('filter', filter);
     o.Add('find', v.AnyText);
+    { only when grouped, so that views saved before are written as they were }
+    if (Length(v.Group) > 0) or (Length(v.Totals) > 0) then
+    begin
+      cols := TJSONArray.Create;
+      for i := 0 to High(v.Group) do cols.Add(RefJson(v.Group[i]));
+      o.Add('group', cols);
+      cols := TJSONArray.Create;
+      for i := 0 to High(v.Totals) do cols.Add(TJSONObject.Create(['ref', RefJson(v.Totals[i].Ref), 'how', Ord(v.Totals[i].How)]));
+      o.Add('totals', cols);
+      cols := TJSONArray.Create;
+      for i := 0 to High(v.GroupParts) do cols.Add(Ord(v.GroupParts[i]));
+      o.Add('parts', cols);
+      o.Add('groupsort', v.GroupSort);
+      o.Add('groupdesc', v.GroupDesc);
+    end;
     Result := o.AsJSON;
   finally
     o.Free;
@@ -119,12 +135,43 @@ begin
         if (n < 0) or (n > Ord(High(TFilterOp))) then exit;
         v.Filter[i].Op := TFilterOp(n);
         v.Filter[i].Words := one.Strings['words'];
+        n := one.Get('part', 0);
+        if (n >= 0) and (n <= Ord(High(TDatePart))) then v.Filter[i].Part := TDatePart(n);
         values := one.Arrays['values'];
         SetLength(v.Filter[i].Values, values.Count);
         for k := 0 to values.Count - 1 do
           if values[k].JSONType = jtNull then v.Filter[i].Values[k] := DbNull else v.Filter[i].Values[k] := DbValue(values.Strings[k]);
       end;
       v.AnyText := o.Strings['find'];
+      if o.Find('group') <> nil then
+      begin
+        a := o.Arrays['group'];
+        SetLength(v.Group, a.Count);
+        for i := 0 to a.Count - 1 do v.Group[i] := RefOf(a.Objects[i]);
+        SetLength(v.GroupParts, Length(v.Group));
+        if o.Find('parts') <> nil then
+        begin
+          a := o.Arrays['parts'];
+          for i := 0 to High(v.GroupParts) do
+            if i < a.Count then
+            begin
+              n := a.Integers[i];
+              if (n >= 0) and (n <= Ord(High(TDatePart))) then v.GroupParts[i] := TDatePart(n);
+            end;
+        end;
+        a := o.Arrays['totals'];
+        SetLength(v.Totals, a.Count);
+        for i := 0 to a.Count - 1 do
+        begin
+          v.Totals[i].Ref := RefOf(a.Objects[i].Objects['ref']);
+          n := a.Objects[i].Integers['how'];
+          if (n < Ord(suSum)) or (n > Ord(suLargest)) then exit;
+          v.Totals[i].How := TSummary(n);
+        end;
+        v.GroupSort := o.Integers['groupsort'];
+        v.GroupDesc := o.Booleans['groupdesc'];
+        if (v.GroupSort < 0) or (v.GroupSort > Length(v.Group) + 1 + Length(v.Totals)) then v.GroupSort := 0;
+      end;
       Result := True;
     except
       on Exception do Result := False;           { a file damaged by hand }
@@ -177,6 +224,19 @@ begin
     if not There(v.Order[i].Ref) then Delete(v.Order, i, 1);
   for i := High(v.Filter) downto 0 do
     if not There(v.Filter[i].Ref) then Delete(v.Filter, i, 1);
+  for i := High(v.Group) downto 0 do
+    if not There(v.Group[i]) then
+    begin
+      Delete(v.Group, i, 1);
+      Delete(v.GroupParts, i, 1);
+      v.GroupSort := 0;
+    end;
+  for i := High(v.Totals) downto 0 do
+    if not There(v.Totals[i].Ref) then
+    begin
+      Delete(v.Totals, i, 1);
+      v.GroupSort := 0;
+    end;
   Result := gone;
 end;
 

@@ -15,6 +15,7 @@ const
   CachedPages = 100;
   { a table whose rows cannot be told apart is read in one go, this far }
   UnkeyedLimit = 100000;
+  ValuesLimitMs = 3000;
 
 type
   TPumped = (puNothing, puCells, puAll);     { redraw what is in the cells, or everything }
@@ -42,7 +43,7 @@ type
     FStopped: Boolean;
     procedure BuildLinks;
     function Shape(t: TSqlTable; const view: TView; const extra: array of TColRef; shown: Boolean = False): TBrowse;
-    function Ask(const sql: string; const params: uDbTypes.TDbValues; out pending: Boolean): TObject;
+    function Ask(const sql: string; const params: uDbTypes.TDbValues; out pending: Boolean; grouped: Boolean = False): TObject;
     function Tbl(const name: string): TSqlTable;
     function Rowset(serial: Integer): TObject;
     procedure Changed(what: TPumped);
@@ -88,6 +89,8 @@ type
     function Rows(const view: TView): TRowset; override;
     procedure CheckLink(const link: TLink; limit: Integer; out found, tried: Integer); override;
     function SqlText(const view: TView): string; override;
+    function Groups(const view: TView; limit: Integer; out more, pending: Boolean; out why: string): TGroupLines; override;
+    function GroupSqlText(const view: TView): string; override;
     function Related: Boolean; override;
     function ValueList(const view: TView; const ref: TColRef; limit: Integer; out more, pending: Boolean): TValueCounts; override;
     procedure Forget; override;
@@ -137,7 +140,7 @@ type
     Total: Boolean;                    { without the filters }
   end;
 
-  TValuesJob = class(TQueryJob)
+  TValuesJob = class(TQueryJob)         { the values to tick: given up when the table is too much to look through }
     Key: string;
   end;
 
@@ -148,6 +151,9 @@ type
   TCheckJob = class(TAskJob)           { a suggestion against the data: given up after two seconds }
   end;
 
+  TGroupJob = class(TAskJob)           { a grouped view: kept when stopped, so that it does not start over }
+  end;
+
   TSqlShot = class(TRecordShot)
     Raw: TDbRow;                       { as read; a binary column only with its size }
     function Copy_: TRecordShot; override;
@@ -155,6 +161,7 @@ type
 
   TAskEntry = class
     Pending: Boolean;
+    Error: string;
     Rows: array of TDbRow;
   end;
 
@@ -757,7 +764,7 @@ var
       offsetOnly := here.Browse.Columns[c].OffsetOnly;
       case r.Summary of
         suSum: what := 'sum(' + what + ')';
-        suAverage: what := 'round(avg(' + what + '), 2)';
+        suAverage: what := AverageSql(FDialect, what);
         suSmallest: what := 'min(' + what + ')';
       else
         what := 'max(' + what + ')';
@@ -892,7 +899,7 @@ begin
 end;
 
 { a statement asked once and remembered: nil until the answer is here }
-function TSqlSource.Ask(const sql: string; const params: uDbTypes.TDbValues; out pending: Boolean): TObject;
+function TSqlSource.Ask(const sql: string; const params: uDbTypes.TDbValues; out pending: Boolean; grouped: Boolean): TObject;
 var
   key: string;
   i: Integer;
@@ -907,7 +914,7 @@ begin
     e := TAskEntry.Create;
     e.Pending := True;
     FAsked.AddObject(key, e);
-    job := TAskJob.Create;
+    if grouped then job := TGroupJob.Create else job := TAskJob.Create;
     job.Key := key;
     job.Sql := sql;
     job.Params := params;
@@ -1106,11 +1113,13 @@ begin
     i := FAsked.IndexOf(TAskJob(job).Key);
     if i < 0 then exit;
     { a check that was given up stays given up; else: asked again when wanted }
-    if (job.Dropped or (job.ErrClass = ecLost)) and not (job is TCheckJob) then FAsked.Delete(i)
+    if ((job.Dropped and not (job is TGroupJob)) or (job.ErrClass = ecLost)) and not (job is TCheckJob) then FAsked.Delete(i)
     else
     begin
       TAskEntry(FAsked.Objects[i]).Pending := False;          { a failed one is not asked again: no rows }
-      if job.Error = '' then TAskEntry(FAsked.Objects[i]).Rows := TAskJob(job).Rows;
+      if job.Dropped or (job.ErrClass = ecCancelled) then TAskEntry(FAsked.Objects[i]).Error := 'Stopped. Refresh (F5) asks again.'
+      else TAskEntry(FAsked.Objects[i]).Error := job.Error;
+      if TAskEntry(FAsked.Objects[i]).Error = '' then TAskEntry(FAsked.Objects[i]).Rows := TAskJob(job).Rows;
     end;
     Changed(puAll);
     exit;
@@ -1120,7 +1129,7 @@ begin
   begin
     i := FValues.IndexOf(TValuesJob(job).Key);
     if i < 0 then exit;
-    if job.Dropped or (job.Error <> '') then
+    if job.Dropped or (job.ErrClass = ecLost) then
     begin
       FValues.Delete(i);              { asked again when wanted }
       if job.ErrClass <> ecLost then Changed(puAll);
@@ -1128,6 +1137,12 @@ begin
     end;
     e := TValuesEntry(FValues.Objects[i]);
     e.Pending := False;
+    if job.Error <> '' then
+    begin
+      e.More := True;                 { no list: given up, or a kind that cannot be grouped.  Not asked again }
+      Changed(puAll);
+      exit;
+    end;
     n := TValuesJob(job).N;
     e.More := n > TValuesJob(job).Limit - 1;
     if e.More then n := TValuesJob(job).Limit - 1;
@@ -1210,6 +1225,7 @@ begin
   if FWriter <> nil then Written(FWriter.Take);
   if (FSideWorker.BusyMs > 2000) and (FSideWorker.CurrentJob is TCheckJob) then FSideWorker.Forget(FSideWorker.CurrentJob.Owner);
   if (FSideWorker.BusyMs > CountLimitMs) and (FSideWorker.CurrentJob is TCountJob) then FSideWorker.Forget(FSideWorker.CurrentJob.Owner);
+  if (FSideWorker.BusyMs > ValuesLimitMs) and (FSideWorker.CurrentJob is TValuesJob) then FSideWorker.Forget(FSideWorker.CurrentJob.Owner);
   if Lost and not FPinged and (GetTickCount64 >= RetryAt) then
   begin
     FPinged := True;
@@ -1420,6 +1436,107 @@ begin
   Result := ShownSql(Shape(Tbl(view.Table), view, [], True), view);
 end;
 
+{ the columns of the shaped table that a grouped view works on; False: one of them is gone }
+function GroupColumns(const b: TBrowse; const view: TView; out keys, totals: array of Integer): Boolean;
+var
+  i: Integer;
+begin
+  Result := True;
+  for i := 0 to High(view.Group) do
+  begin
+    keys[i] := RefColumn(b, view.Group[i]);
+    if keys[i] < 0 then Result := False;
+  end;
+  for i := 0 to High(view.Totals) do
+  begin
+    totals[i] := RefColumn(b, view.Totals[i].Ref);
+    if totals[i] < 0 then Result := False;
+  end;
+end;
+
+function GroupRefs(const view: TView): TColRefs;
+var
+  i: Integer;
+begin
+  Result := Copy(view.Group);
+  for i := 0 to High(view.Totals) do Insert(view.Totals[i].Ref, Result, Length(Result));
+end;
+
+function TSqlSource.GroupSqlText(const view: TView): string;
+var
+  shaped: TBrowse;
+  binder: TBinder;
+  keys, totals: array of Integer;
+begin
+  Result := '';
+  if Length(view.Group) = 0 then exit;
+  shaped := Shape(Tbl(view.Table), view, GroupRefs(view), True);
+  SetLength(keys, Length(view.Group));
+  SetLength(totals, Length(view.Totals));
+  if not GroupColumns(shaped, view, keys, totals) then exit;
+  binder := TBinder.Create;
+  try
+    binder.Literal := True;
+    binder.Dialect := FDialect;
+    Result := GroupSql(shaped, view, keys, totals, 0, binder) + ';';
+  finally
+    binder.Free;
+  end;
+end;
+
+function TSqlSource.Groups(const view: TView; limit: Integer; out more, pending: Boolean; out why: string): TGroupLines;
+var
+  shaped: TBrowse;
+  binder: TBinder;
+  keys, totals: array of Integer;
+  e: TAskEntry;
+  sql: string;
+  i, k, n: Integer;
+
+  function Value(const c: TDbRow; i: Integer): uDataSource.TDbValue;
+  begin
+    if c[i].State = uDbTypes.dsNull then exit(uDataSource.DbNull);
+    Result := uDataSource.DbValue(c[i].Text);
+    if c[i].Kind = uDbTypes.dkBool then Result.Text := IntToStr(Ord((c[i].Text = 't') or (c[i].Text = '1')));
+  end;
+
+begin
+  Result := nil;
+  more := False;
+  pending := False;
+  why := '';
+  shaped := Shape(Tbl(view.Table), view, GroupRefs(view));
+  SetLength(keys, Length(view.Group));
+  SetLength(totals, Length(view.Totals));
+  if not GroupColumns(shaped, view, keys, totals) then
+  begin
+    why := 'a column of it is no longer there';
+    exit;
+  end;
+  binder := TBinder.Create;
+  try
+    binder.Dialect := FDialect;
+    sql := GroupSql(shaped, view, keys, totals, limit + 1, binder);
+    e := TAskEntry(Ask(sql, binder.Params, pending, True));
+  finally
+    binder.Free;
+  end;
+  if pending then exit;
+  why := e.Error;
+  n := Length(e.Rows);
+  more := n > limit;
+  if more then n := limit;
+  SetLength(Result, n);
+  for i := 0 to n - 1 do
+  begin
+    SetLength(Result[i].Keys, Length(keys));
+    for k := 0 to High(keys) do Result[i].Keys[k] := Value(e.Rows[i], k);
+    Result[i].Count := StrToIntDef(e.Rows[i][Length(keys)].Text, 0);
+    SetLength(Result[i].Totals, Length(totals));
+    for k := 0 to High(totals) do Result[i].Totals[k] := Value(e.Rows[i], Length(keys) + 1 + k);
+  end;
+end;
+
 procedure TSqlSource.ClearValues;
 begin
   FValues.Clear;
@@ -1477,6 +1594,8 @@ begin
       job.Params := binder.Params;
       job.Limit := limit + 1;
       job.Urgent := True;
+      Inc(FSerial);
+      job.Owner := FSerial;
       FSideWorker.Add(job);
     end
     else e := TValuesEntry(FValues.Objects[i]);

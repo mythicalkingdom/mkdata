@@ -194,6 +194,10 @@ var
   list: TValueCounts;
   more, pending, pg, my: Boolean;
   n, i: Integer;
+  groups: TGroupLines;
+  why, column: string;
+  part: TDatePart;
+  expect: Integer;
 
   procedure Fill(const table: string; count: Integer);
   begin
@@ -334,6 +338,84 @@ begin
   Settle(src);
   Check(rows.Count = 1000, name + ': and asking again counts anew ' + IntToStr(rows.Count));
   rows.Free;
+
+  { a kind that cannot be grouped: no values to tick, said once and not asked over and over; grouping says why }
+  if pg then
+  begin
+    Db.Exec('create table odd(id integer primary key, j json)');
+    Db.Exec('insert into odd values (1, ''{}''), (2, ''{}'')');
+    src.Free;
+    src := TSqlSource.Create(name, conn, password);
+    Settle(src);
+    v := DefaultView(src, 'odd');
+    src.ValueList(v, ColRef('j'), 50, more, pending);
+    Settle(src);
+    list := src.ValueList(v, ColRef('j'), 50, more, pending);
+    Check(more and not pending and (Length(list) = 0) and src.Idle, name + ': json has no list of values, and is not asked again');
+    Insert(ColRef('j'), v.Group, 0);
+    src.Groups(v, 10, more, pending, why);
+    Settle(src);
+    src.Groups(v, 10, more, pending, why);
+    Check(not pending and (why <> '') and src.Idle, name + ': nor grouped by, with the reason: ' + why);
+  end;
+
+  { by month: the groups hold every row, and the rows of a month are those the group counted, also one with a time on
+    its last day }
+  Db.Exec('create table moments(id integer primary key, at ' + BoolToStr(my, 'datetime', 'timestamp') + ', on_day date)');
+  Db.Exec('insert into moments values (1, ''2025-12-31 23:59:59'', ''2025-12-31''), (2, ''2026-01-01 00:00:00'', ''2026-01-01''), ' +
+    '(3, ''2026-01-31 23:59:59'', ''2026-01-31''), (4, ''2026-02-01 00:00:00'', ''2026-02-01''), (5, null, null)');
+  src.Free;
+  src := TSqlSource.Create(name, conn, password);
+  Settle(src);
+  for column in TStringArray.Create('at', 'on_day') do
+    for part in [dpYear, dpMonth, dpDay] do
+    begin
+      v := DefaultView(src, 'moments');
+      Check(IsDated(src, 'moments', ColRef(column), pending), name + ': ' + column + ' is seen to hold dates');
+      Insert(ColRef(column), v.Group, 0);
+      Insert(part, v.GroupParts, 0);
+      src.Groups(v, 10, more, pending, why);
+      Settle(src);
+      groups := src.Groups(v, 10, more, pending, why);
+      n := 0;
+      for i := 0 to High(groups) do
+      begin
+        Inc(n, groups[i].Count);
+        v.Filter := nil;
+        SetLength(v.Filter, 1);
+        v.Filter[0].Ref := ColRef(column);
+        v.Filter[0].Part := part;
+        v.Filter[0].Op := foOneOf;
+        v.Filter[0].Values := [groups[i].Keys[0]];
+        rows := src.Rows(v);
+        Settle(src);
+        if rows.Count <> groups[i].Count then
+          Check(False, name + ': ' + column + ' rows of ' + groups[i].Keys[0].Text + ' ' + IntToStr(rows.Count) + ' ' + rows.Problem);
+        rows.Free;
+      end;
+      v.Filter := nil;
+      case part of
+        dpYear: expect := 3;
+        dpMonth: expect := 4;
+      else
+        expect := 5;
+      end;
+      Check((why = '') and (n = 5) and (Length(groups) = expect), name + ': ' + column + ' grouped by part ' + IntToStr(Ord(part)) +
+        ': ' + IntToStr(Length(groups)) + ' ' + why);
+    end;
+
+  { grouped: the numbers the database gives when asked directly, NULL last }
+  v := DefaultView(src, 'loose');
+  Insert(ColRef('t'), v.Group, 0);
+  src.Groups(v, 10, more, pending, why);
+  Settle(src);
+  groups := src.Groups(v, 10, more, pending, why);
+  Check((why = '') and (Length(groups) = 2) and (groups[0].Keys[0].Text = 'a') and (groups[0].Count = 2)
+    and (groups[1].Keys[0].State = uDataSource.dsNull) and (groups[1].Count = 1), name + ': grouped, NULL last ' + why);
+  src.Groups(v, 1, more, pending, why);
+  Settle(src);
+  groups := src.Groups(v, 1, more, pending, why);
+  Check(more and (Length(groups) = 1), name + ': no more groups than asked for, and it is said');
 
   src.Free;
   Db.Free;

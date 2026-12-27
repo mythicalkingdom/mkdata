@@ -164,11 +164,13 @@ end;
 
 function TRowModel.CellButton(r, c: Integer): Integer;
 var
+  p: TDatePart;
   i: Integer;
 begin
   if r <> 0 then exit(0);
   Result := 1;
-  if FState.FilterOn(FState.View.Columns[c]) >= 0 then exit(2);
+  for p := Low(TDatePart) to High(TDatePart) do
+      if FState.FilterOn(FState.View.Columns[c], p) >= 0 then exit(2);
   for i := 0 to High(FState.View.Order) do
     if SameRef(FState.View.Order[i].Ref, FState.View.Columns[c]) then exit(2);
 end;

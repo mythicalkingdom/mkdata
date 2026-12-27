@@ -76,7 +76,11 @@ type
   TFilterOp = (foIs, foIsNot, foLess, foAtMost, foMore, foAtLeast, foBetween, foOneOf,
     foContains, foNotContains, foStarts, foEmpty, foNotEmpty);
   TDbValueList = array of TDbValue;
+  { a date or time column can be looked at by a part of it: dpWhole the value as it is }
+  TDatePart = (dpWhole, dpYear, dpMonth, dpDay);
+
   TFilterItem = record
+    Part: TDatePart;             { not dpWhole: the one value is '2026', '2026-03' or '2026-03-14' }
     Ref: TColRef;
     Op: TFilterOp;
     Values: TDbValueList;
@@ -89,6 +93,12 @@ type
     Desc: Boolean;
   end;
 
+  { in a grouped view: a number worked out for each group, over one column }
+  TGroupTotal = record
+    Ref: TColRef;
+    How: TSummary;               { suSum, suAverage, suSmallest or suLargest }
+  end;
+
   TView = record
     Table: string;               { what a line is about }
     Columns: TColRefs;
@@ -98,7 +108,22 @@ type
     { set by the program when going there: only the rows reached from one record }
     FromTable, FromKey: string;
     FromPath: TLinkPath;
+    { "Group by": the columns whose values make the groups, what is worked out for each, and the order.
+      The rows of the view are not changed by it }
+    Group: TColRefs;
+    GroupParts: array of TDatePart;       { one for each of Group }
+    Totals: array of TGroupTotal;
+    GroupSort: Integer;          { 0: by the groups' values; else the column of the result, from 1 }
+    GroupDesc: Boolean;
   end;
+
+  { one line of a grouped view }
+  TGroupLine = record
+    Keys: TDbValueList;          { one for each of Group }
+    Count: Integer;
+    Totals: TDbValueList;        { one for each of Totals }
+  end;
+  TGroupLines = array of TGroupLine;
 
   TValueCount = record
     Value: TDbValue;
@@ -190,6 +215,9 @@ type
     procedure CheckLink(const link: TLink; limit: Integer; out found, tried: Integer); virtual; abstract;
     { the SQL for what a view shows; '' when the source has none }
     function SqlText(const view: TView): string; virtual;
+    { the rows of the view grouped by view.Group, at most limit of them.  pending: not here yet; why: could not be done }
+    function Groups(const view: TView; limit: Integer; out more, pending: Boolean; out why: string): TGroupLines; virtual;
+    function GroupSqlText(const view: TView): string; virtual;       { '' as SqlText }
     { links, related columns and suggestions work on this source }
     function Related: Boolean; virtual;
     { the values for a filter's list.  pending: asked for, not here yet }
@@ -220,6 +248,13 @@ type
     function FindLink(const key: string; out link: TLink): Boolean;
     function HasTable(const table: string): Boolean;
   end;
+
+{ the part the i'th group column is taken by; none said: as it is }
+function GroupPart(const view: TView; i: Integer): TDatePart;
+{ '2026-03' of '2026-03-14 10:30'; '' when it is no date written that way }
+function PartOf(part: TDatePart; const value: string): string;
+{ the first day of it, and the first day after it; False: not such a value }
+function PartRange(part: TDatePart; const value: string; out first, after: string): Boolean;
 
 function LinkKey(const l: TLink): string;
 function ColList(const cols: TStringArray): string;              { 'order_id,line' }
@@ -290,6 +325,52 @@ procedure TDataSource.AllowChanges(yes: Boolean);
 begin
 end;
 
+function GroupPart(const view: TView; i: Integer): TDatePart;
+begin
+  if i <= High(view.GroupParts) then Result := view.GroupParts[i] else Result := dpWhole;
+end;
+
+function PartOf(part: TDatePart; const value: string): string;
+const
+  Long_: array[TDatePart] of Integer = (0, 4, 7, 10);
+begin
+  if part = dpWhole then exit(value);
+  if (Length(value) < Long_[part]) then exit('');
+  Result := Copy(value, 1, Long_[part]);
+end;
+
+function PartRange(part: TDatePart; const value: string; out first, after: string): Boolean;
+var
+  y, m, d: Integer;
+  date: TDateTime;
+
+  function Said(x: TDateTime): string;
+  var
+    yy, mm, dd: Word;
+  begin
+    DecodeDate(x, yy, mm, dd);
+    Result := Format('%.4d-%.2d-%.2d', [yy, mm, dd]);
+  end;
+
+begin
+  first := '';
+  after := '';
+  y := StrToIntDef(Copy(value, 1, 4), 0);
+  m := 1;
+  d := 1;
+  if part in [dpMonth, dpDay] then m := StrToIntDef(Copy(value, 6, 2), 0);
+  if part = dpDay then d := StrToIntDef(Copy(value, 9, 2), 0);
+  Result := (part <> dpWhole) and (y >= 1) and (y < 9999) and TryEncodeDate(y, m, d, date);
+  if not Result then exit;
+  first := Said(date);
+  case part of
+    dpYear: after := Format('%.4d-01-01', [y + 1]);
+    dpMonth: if m = 12 then after := Format('%.4d-01-01', [y + 1]) else after := Format('%.4d-%.2d-01', [y, m + 1]);
+  else
+    after := Said(date + 1);
+  end;
+end;
+
 function LinkKey(const l: TLink): string;
 begin
   Result := l.FromTable + '.' + ColList(l.FromCols) + '>' + l.ToTable + '.' + ColList(l.ToCols);
@@ -357,6 +438,19 @@ begin
 end;
 
 function TDataSource.SqlText(const view: TView): string;
+begin
+  Result := '';
+end;
+
+function TDataSource.Groups(const view: TView; limit: Integer; out more, pending: Boolean; out why: string): TGroupLines;
+begin
+  Result := nil;
+  more := False;
+  pending := False;
+  why := 'not possible here';
+end;
+
+function TDataSource.GroupSqlText(const view: TView): string;
 begin
   Result := '';
 end;

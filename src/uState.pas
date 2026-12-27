@@ -9,7 +9,7 @@ uses
   Classes, SysUtils, Math, DateUtils, uDataSource, uViews, uSaved, uEdit;
 
 type
-  TFace = (faTable, faRecord, faDefinition, faLinks);
+  TFace = (faTable, faRecord, faDefinition, faLinks, faGroup);
   TPaneKind = (pnNone, pnPickColumn, pnColumnMenu, pnFilter, pnText, pnPickSort, pnSort, pnSaveView,
     pnField, pnConflict, pnDelete, pnAllow);
 
@@ -43,6 +43,7 @@ type
     PaneRef: TColRef;                    { the column the pane is about }
     PaneOp: TFilterOp;
     PaneText: string;                    { a long value shown whole }
+    TotalWay: TSummary;                  { grouped view: a column is being chosen for this; suNone not }
     Why: string;                         { why the last thing asked for is not possible }
     Expanded, Shut, AllColumns: TStringList;   { nodes of the column panel, by path }
     ShutSchemas: TStringList;             { schemas closed in the list of tables; kept for each database }
@@ -95,8 +96,16 @@ type
     procedure AddSort(const ref: TColRef; desc: Boolean);    { after the others; a column already there is turned }
     procedure FlipSort(i: Integer);
     procedure MoveSort(from, to_: Integer);                  { to another place in the order of precedence }
+    { ---- "Group by" ---- }
+    procedure AddGroup(const ref: TColRef);          { a date is taken by month to begin with }
+    procedure SetGroupPart(i: Integer; part: TDatePart);
+    procedure RemoveGroup(i: Integer);
+    procedure AddTotal(const ref: TColRef; how: TSummary);
+    procedure RemoveTotal(i: Integer);
+    procedure SortGroups(column: Integer);          { a click on a heading, columns from 1 }
+    procedure OpenGroup(const line: TGroupLine);    { its rows, in the table }
     procedure RemoveFilter(i: Integer);
-    function FilterOn(const ref: TColRef): Integer;
+    function FilterOn(const ref: TColRef; part: TDatePart = dpWhole): Integer;
     { one filter for each column; values empty (where values are needed) takes it away }
     procedure SetFilter(const ref: TColRef; op: TFilterOp; const values: array of TDbValue; const words: string = '');
     procedure ToggleValue(const ref: TColRef; const v: TDbValue);
@@ -267,7 +276,8 @@ procedure TAppState.OpenTable(const table: string);
 begin
   Push;
   HasTable := True;
-  if Face = faRecord then Face := faTable;
+  if Face in [faRecord, faGroup] then Face := faTable;
+  TotalWay := suNone;
   View := DefaultView(Source, table);
   if Face = faLinks then Face := faTable;
   SavedName := '';
@@ -664,6 +674,97 @@ begin
   Refresh_;
 end;
 
+{ another set of columns: the old place of the sort means nothing }
+procedure TAppState.AddGroup(const ref: TColRef);
+var
+  x: TColRef;
+  part: TDatePart;
+  timed: Boolean;
+begin
+  Why := '';
+  for x in View.Group do
+    if SameRef(x, ref) then exit;
+  if IsDated(Source, View.Table, ref, timed) then part := dpMonth else part := dpWhole;
+  Insert(ref, View.Group, Length(View.Group));
+  Insert(part, View.GroupParts, Length(View.GroupParts));
+  View.GroupSort := 0;
+  View.GroupDesc := False;
+end;
+
+procedure TAppState.RemoveGroup(i: Integer);
+begin
+  Why := '';
+  if (i < 0) or (i > High(View.Group)) then exit;
+  Delete(View.Group, i, 1);
+  Delete(View.GroupParts, i, 1);
+  View.GroupSort := 0;
+  View.GroupDesc := False;
+end;
+
+procedure TAppState.SetGroupPart(i: Integer; part: TDatePart);
+begin
+  Why := '';
+  if (i >= 0) and (i <= High(View.GroupParts)) then View.GroupParts[i] := part;
+end;
+
+procedure TAppState.AddTotal(const ref: TColRef; how: TSummary);
+var
+  t: TGroupTotal;
+begin
+  Why := '';
+  TotalWay := suNone;
+  for t in View.Totals do
+    if (t.How = how) and SameRef(t.Ref, ref) then exit;
+  t.Ref := ref;
+  t.How := how;
+  Insert(t, View.Totals, Length(View.Totals));
+end;
+
+procedure TAppState.RemoveTotal(i: Integer);
+begin
+  Why := '';
+  if (i < 0) or (i > High(View.Totals)) then exit;
+  Delete(View.Totals, i, 1);
+  View.GroupSort := 0;
+  View.GroupDesc := False;
+end;
+
+procedure TAppState.SortGroups(column: Integer);
+begin
+  Why := '';
+  if View.GroupSort = column then View.GroupDesc := not View.GroupDesc
+  else
+  begin
+    { a number is wanted largest first, a value from the start }
+    View.GroupSort := column;
+    View.GroupDesc := column > Length(View.Group);
+  end;
+end;
+
+procedure TAppState.OpenGroup(const line: TGroupLine);
+var
+  i, k: Integer;
+  f: TFilterItem;
+begin
+  Push;
+  for i := 0 to High(View.Group) do
+  begin
+    f := Default(TFilterItem);
+    f.Ref := View.Group[i];
+    f.Part := GroupPart(View, i);        { a month narrows what an earlier filter on the column left }
+    f.Op := foOneOf;                     { "is one of" can say NULL too }
+    SetLength(f.Values, 1);
+    f.Values[0] := line.Keys[i];
+    k := FilterOn(f.Ref, f.Part);
+    if k < 0 then Insert(f, View.Filter, Length(View.Filter)) else View.Filter[k] := f;
+  end;
+  Face := faTable;
+  Pane := pnNone;
+  Row := 0;
+  TopRow := 0;
+  Refresh_;
+end;
+
 procedure TAppState.RemoveFilter(i: Integer);
 begin
   Push;
@@ -672,12 +773,12 @@ begin
   Refresh_;
 end;
 
-function TAppState.FilterOn(const ref: TColRef): Integer;
+function TAppState.FilterOn(const ref: TColRef; part: TDatePart): Integer;
 var
   i: Integer;
 begin
   for i := 0 to High(View.Filter) do
-    if SameRef(View.Filter[i].Ref, ref) then exit(i);
+    if SameRef(View.Filter[i].Ref, ref) and (View.Filter[i].Part = part) then exit(i);
   Result := -1;
 end;
 
@@ -835,6 +936,8 @@ procedure TAppState.DropLink(const key: string);
     for k := 0 to High(v.Order) do Result := Result or Through(v.Order[k].Ref);
     for k := 0 to High(v.Filter) do Result := Result or Through(v.Filter[k].Ref);
     for k := 0 to High(v.FromPath) do Result := Result or (v.FromPath[k].Link = key);
+    for k := 0 to High(v.Group) do Result := Result or Through(v.Group[k]);
+    for k := 0 to High(v.Totals) do Result := Result or Through(v.Totals[k].Ref);
   end;
 
 var
@@ -850,6 +953,10 @@ begin
     if Through(View.Order[i].Ref) then Delete(View.Order, i, 1);
   for i := High(View.Filter) downto 0 do
     if Through(View.Filter[i].Ref) then Delete(View.Filter, i, 1);
+  for i := High(View.Group) downto 0 do
+    if Through(View.Group[i]) then RemoveGroup(i);
+  for i := High(View.Totals) downto 0 do
+    if Through(View.Totals[i].Ref) then RemoveTotal(i);
   { the earlier places stay, but those that showed something through it }
   for i := High(FHistory) downto 0 do
     if Uses_(FHistory[i].View) then Delete(FHistory, i, 1);

@@ -66,6 +66,7 @@ type
     procedure DropLink(const key: string); override;
     function Examples(const table, column: string; out pending: Boolean): string; override;
     function Rows(const view: TView): TRowset; override;
+    function Groups(const view: TView; limit: Integer; out more, pending: Boolean; out why: string): TGroupLines; override;
     procedure CheckLink(const link: TLink; limit: Integer; out found, tried: Integer); override;
   end;
 
@@ -456,6 +457,157 @@ end;
 
 function Once(const rows: TIntArray): TIntArray; forward;
 
+{ the grouped view of the made-up data, worked out here as a database would }
+function TMemSource.Groups(const view: TView; limit: Integer; out more, pending: Boolean; out why: string): TGroupLines;
+type
+  TSum = record
+    Sum: Double;
+    N: Integer;
+    Best: TDbValue;
+  end;
+var
+  r: TMemRowset;
+  index: TStringList;
+  lines: TGroupLines;
+  sums: array of array of TSum;
+  order: array of Integer;
+  keys: TDbValueList;
+  fs: TFormatSettings;
+  i, k, g, c, x: Integer;
+  key: string;
+  v: TDbValue;
+
+  function Compare(a, b: Integer): Integer;
+  var
+    k, col, nk: Integer;
+
+    function Cell(line, col: Integer; out kind: TDbKind): TDbValue;
+    begin
+      if col < nk then
+      begin
+        if GroupPart(view, col) = dpWhole then kind := r.KindOf(view.Group[col]) else kind := dkText;
+        exit(lines[line].Keys[col]);
+      end;
+      if col = nk then
+      begin
+        kind := dkInteger;
+        exit(DbValue(IntToStr(lines[line].Count)));
+      end;
+      kind := r.KindOf(view.Totals[col - nk - 1].Ref);
+      if view.Totals[col - nk - 1].How in [suSum, suAverage] then kind := dkDecimal;
+      Result := lines[line].Totals[col - nk - 1];
+    end;
+
+    function One(col: Integer; desc: Boolean): Integer;
+    var
+      va, vb: TDbValue;
+      kind: TDbKind;
+    begin
+      va := Cell(a, col, kind);
+      vb := Cell(b, col, kind);
+      if (va.State = dsNull) or (vb.State = dsNull) then exit(Ord(va.State = dsNull) - Ord(vb.State = dsNull));
+      Result := CompareValues(va, vb, kind);
+      if desc then Result := -Result;
+    end;
+
+  begin
+    nk := Length(view.Group);
+    Result := 0;
+    if view.GroupSort > 0 then Result := One(view.GroupSort - 1, view.GroupDesc);
+    for k := 0 to nk - 1 do
+    begin
+      if Result <> 0 then exit;
+      Result := One(k, view.GroupDesc and (view.GroupSort = 0));
+    end;
+  end;
+
+begin
+  Result := nil;
+  more := False;
+  pending := False;
+  why := '';
+  fs := DefaultFormatSettings;
+  fs.DecimalSeparator := '.';
+  lines := nil;
+  sums := nil;
+  r := TMemRowset(Rows(view));
+  index := TStringList.Create;
+  try
+    index.Sorted := True;
+    index.CaseSensitive := True;
+    index.UseLocale := False;
+    for i := 0 to r.Count - 1 do
+    begin
+      SetLength(keys, Length(view.Group));
+      key := '';
+      for k := 0 to High(view.Group) do
+      begin
+        keys[k] := r.ValueOf(i, view.Group[k]);
+        if (keys[k].State = dsFull) and (GroupPart(view, k) <> dpWhole) then keys[k].Text := PartOf(GroupPart(view, k), keys[k].Text);
+        key := key + IntToStr(Ord(keys[k].State)) + keys[k].Text + #1;
+      end;
+      x := index.IndexOf(key);
+      if x >= 0 then g := PtrInt(index.Objects[x])
+      else
+      begin
+        g := Length(lines);
+        SetLength(lines, g + 1);
+        SetLength(sums, g + 1);
+        lines[g].Keys := Copy(keys);
+        SetLength(sums[g], Length(view.Totals));
+        for k := 0 to High(view.Totals) do sums[g][k].Best := DbNull;
+        index.AddObject(key, TObject(PtrInt(g)));
+      end;
+      Inc(lines[g].Count);
+      for k := 0 to High(view.Totals) do
+      begin
+        v := r.ValueOf(i, view.Totals[k].Ref);
+        if v.State <> dsFull then continue;
+        Inc(sums[g][k].N);
+        case view.Totals[k].How of
+          suSum, suAverage: sums[g][k].Sum := sums[g][k].Sum + StrToFloatDef(v.Text, 0, fs);
+        else
+          if sums[g][k].Best.State = dsNull then sums[g][k].Best := v
+          else
+          begin
+            c := CompareValues(v, sums[g][k].Best, r.KindOf(view.Totals[k].Ref));
+            if ((view.Totals[k].How = suSmallest) and (c < 0)) or ((view.Totals[k].How = suLargest) and (c > 0)) then sums[g][k].Best := v;
+          end;
+        end;
+      end;
+    end;
+    for g := 0 to High(lines) do
+    begin
+      SetLength(lines[g].Totals, Length(view.Totals));
+      for k := 0 to High(view.Totals) do
+        if sums[g][k].N = 0 then lines[g].Totals[k] := DbNull
+        else if view.Totals[k].How = suAverage then lines[g].Totals[k] := DbValue(FormatFloat('0.00', sums[g][k].Sum / sums[g][k].N, fs))
+        else if view.Totals[k].How <> suSum then lines[g].Totals[k] := sums[g][k].Best
+        else if r.KindOf(view.Totals[k].Ref) = dkInteger then lines[g].Totals[k] := DbValue(IntToStr(Round(sums[g][k].Sum)))
+        else lines[g].Totals[k] := DbValue(FormatFloat('0.00', sums[g][k].Sum, fs));
+    end;
+    { few lines: put in order one by one }
+    SetLength(order, Length(lines));
+    for g := 0 to High(lines) do
+    begin
+      x := g;
+      while (x > 0) and (Compare(order[x - 1], g) > 0) do
+      begin
+        order[x] := order[x - 1];
+        Dec(x);
+      end;
+      order[x] := g;
+    end;
+    more := Length(lines) > limit;
+    if more then SetLength(order, limit);
+    SetLength(Result, Length(order));
+    for g := 0 to High(order) do Result[g] := lines[order[g]];
+  finally
+    index.Free;
+    r.Free;
+  end;
+end;
+
 constructor TMemRowset.Create(source: TMemSource; const view: TView);
 var
   i, j, n, origin: Integer;
@@ -655,6 +807,12 @@ var
   end;
 
 begin
+  if (f.Part <> dpWhole) and (Length(f.Values) = 1) then
+  begin
+    v := Eval(baseRow, f.Ref);
+    if f.Values[0].State = dsNull then exit(v.State = dsNull);
+    exit((v.State = dsFull) and (PartOf(f.Part, v.Text) = f.Values[0].Text));
+  end;
   v := Eval(baseRow, f.Ref);
   kind := KindOf(f.Ref);
   case f.Op of

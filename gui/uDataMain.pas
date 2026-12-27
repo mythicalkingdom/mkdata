@@ -51,7 +51,7 @@ type
     FModel: TRowModel;
     FMenu: TFlatMenuBar;
     FStatus: TFlatStatus;
-    FStart, FSide, FTools, FLines, FPaneP, FValue, FSql, FPanelP, FRecordP, FDefP, FSideHead, FPanelHead: TPage;
+    FStart, FSide, FTools, FLines, FPaneP, FValue, FSql, FPanelP, FRecordP, FDefP, FGroupP, FSideHead, FPanelHead: TPage;
     FGrid: TFlatGrid;
     FSideFind, FFind, FPanelFind, FDefFind, FField: TEdit;
     FSelecting: Boolean;                 { the grid is being set up: its events mean nothing }
@@ -195,6 +195,7 @@ type
     property PanePage: TPage read FPaneP;
     property ValuePage: TPage read FValue;
     property SqlPage: TPage read FSql;
+    property GroupPage: TPage read FGroupP;
     property PanelPage: TPage read FPanelP;
     property PanelHead: TPage read FPanelHead;
     property RecordPage: TPage read FRecordP;
@@ -302,6 +303,7 @@ begin
   FPaneP := NewPage;
   FValue := NewPage;
   FSql := NewPage;
+  FGroupP := NewPage;
   FPanelP := NewPage;
   FRecordP := NewPage;
   FDefP := NewPage;
@@ -786,7 +788,7 @@ begin
     toolsH := Max(toolsH, FTools.ContentHeight + S_(6));
     fieldW := Min(S_(230), right - x0 - h - S_(20));
     if onTable or (has and (FState.Face = faDefinition)) then
-      if fieldW < S_(140) then
+      if fieldW < S_(110) then           { "find in …" still fits }
       begin
         fieldW := S_(230);
         fieldY := y0 + toolsH;
@@ -856,6 +858,8 @@ begin
   Place(FGrid, x0 + S_(8), y0, right - x0 - S_(12), bottom - y0, onTable);
   Place(FRecordP, x0, y0, right - x0, bottom - y0, has and (FState.Face = faRecord));
   Place(FDefP, x0, y0, right - x0, bottom - y0, has and (FState.Face in [faDefinition, faLinks]));
+  Place(FGroupP, x0, y0, right - x0, bottom - y0, has and (FState.Face = faGroup));
+  if FGroupP.Visible then BuildGroups(FGroupP, FState);
   if FRecordP.Visible then
     if (FState.Edit <> nil) and FState.Edit.IsNew then BuildNewRecord(FRecordP, FState)
     else BuildRecord(FRecordP, FState);
@@ -1191,6 +1195,9 @@ var
   v: TDbValue;
   path: TLinkPath;
   key: string;
+  lines: TGroupLines;
+  more, pending: Boolean;
+  why: string;
 
   procedure Toggle(list: TStringList; const s: string; present: Boolean);
   var
@@ -1220,7 +1227,7 @@ begin
   if (FState.Source <> nil) and FState.HasTable and (Cmd in [cmTable, cmBack, cmRefresh, cmFaceDef, cmToggleRef, cmRemoveFilter,
     cmRemoveSort, cmFlipSort, cmClearSort, cmMoveSort, cmSortUp, cmSortDown, cmSortColumn, cmSortWay, cmTickValue, cmDateWords,
     cmOnly, cmNot, cmOnlyWith, cmOpenLink, cmOpenRows, cmOpenView, cmDefTable, cmLinks, cmLinkByHand, cmPrev, cmNext,
-    cmUseLink, cmDropLink, cmOneRow]) then
+    cmUseLink, cmDropLink, cmOneRow, cmFaceGroup]) then
     if not ReadyToLeave(Cmd, Item) then exit;
   { a pane of changing closes with anything else }
   if (FState.Source <> nil) and (FState.Pane in [pnField, pnDelete, pnAllow]) and (Cmd <> cmStop) and (Cmd <> cmSqlMore) then CloseEditPane;
@@ -1239,6 +1246,21 @@ begin
     cmFaceTable: FState.ShowFace(faTable);
     cmFaceRecord: FState.ShowFace(faRecord);
     cmFaceDef: FState.ShowFace(faDefinition);
+    cmFaceGroup: FState.ShowFace(faGroup);
+    cmGroupAdd: FState.AddGroup(Item.Ref);
+    cmGroupRemove: FState.RemoveGroup(Item.N);
+    cmGroupPart: FState.SetGroupPart(Item.N, TDatePart(StrToIntDef(Item.S, 0)));
+    cmTotalWay:
+      if FState.TotalWay = TSummary(Item.N) then FState.TotalWay := suNone else FState.TotalWay := TSummary(Item.N);
+    cmTotalAdd: FState.AddTotal(Item.Ref, TSummary(Item.N));
+    cmTotalRemove: FState.RemoveTotal(Item.N);
+    cmGroupSort: FState.SortGroups(Item.N);
+    cmGroupRow:
+      begin
+        { as it was drawn: the source has remembered the answer }
+        lines := FState.Source.Groups(FState.View, GroupsShown, more, pending, why);
+        if not pending and (Item.N >= 0) and (Item.N <= High(lines)) then FState.OpenGroup(lines[Item.N]);
+      end;
     cmRefresh:
       begin
         FState.Source.Forget;

@@ -831,6 +831,7 @@ end;
 
 {$I uSelfTestEdit.inc}
 {$I uSelfTestTabs.inc}
+{$I uSelfTestGroup.inc}
 
 { help is on the first screen and a key away, and fits }
 procedure Helping;
@@ -991,6 +992,8 @@ begin
     Where := name + ' editing ' + IntToStr(M.ClientWidth) + ' × ' + IntToStr(M.ClientHeight);
     Editing;
   end;
+  Where := name + ' grouped';
+  Grouped;
   Where := name + ' tabs';
   TabbedServer(name);
   ShopDb := False;
@@ -1053,6 +1056,8 @@ begin
   SharedList;
   Helping;
   Tabbed;
+  Where := 'grouped';
+  Grouped;
   Databases;
   ShopOnServer(skPostgres);
   ShopOnServer(skMysql);

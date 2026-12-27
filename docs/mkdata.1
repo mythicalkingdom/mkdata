@@ -1,4 +1,4 @@
-.TH MKDATA 1 "2026-12-27" "mkdata 0.1.2" "User Commands"
+.TH MKDATA 1 "2026-12-27" "mkdata 0.1.3" "User Commands"
 .SH NAME
 mkdata \- look at and change the data in databases
 .SH SYNOPSIS
@@ -26,6 +26,10 @@ shows how the program is used.
 Several tables, or databases, can be open in tabs:
 .B "+ New tab"
 beside the menu or Ctrl+T, or a right click on a table. Drag a tab to move it. Ctrl+PageDown and Ctrl+PageUp go between tabs; Ctrl+W closes one.
+.PP
+.B Group
+gives one line for each value of one to three columns, with the number of rows and, if wanted, totals, averages, smallest
+and largest values. Dates are grouped by year, month or day. A click on a line shows its rows.
 .SH OPTIONS
 .TP
 .I file

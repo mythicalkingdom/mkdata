@@ -34,6 +34,10 @@ function LinkRole(const link: TLink): string;                             { bill
 function ColTitle(src: TDataSource; const ref: TColRef): string;
 function RefKind(src: TDataSource; const table: string; const ref: TColRef): TDbKind;
 function ShowValue(kind: TDbKind; const v: TDbValue): string;
+{ does the column hold dates, with or without the time of day? }
+function IsDated(src: TDataSource; const table: string; const ref: TColRef; out timed: Boolean): Boolean;
+{ 'ordered by month' }
+function GroupTitle(src: TDataSource; const view: TView; i: Integer): string;
 function FilterText(src: TDataSource; const table: string; const f: TFilterItem): string;
 
 { links the database does not declare, judged by the names alone; nothing is checked or used here }
@@ -124,6 +128,9 @@ begin
   SetLength(Result.Columns, Length(Result.Columns));      { each gets arrays of its own }
   SetLength(Result.Order, Length(Result.Order));
   SetLength(Result.Filter, Length(Result.Filter));
+  SetLength(Result.Group, Length(Result.Group));
+  SetLength(Result.GroupParts, Length(Result.GroupParts));
+  SetLength(Result.Totals, Length(Result.Totals));
 end;
 
 function ColRef(const column: string): TColRef;
@@ -335,6 +342,31 @@ begin
   if c < 0 then Result := dkText else Result := src.Info(t).Columns[c].Kind;
 end;
 
+function IsDated(src: TDataSource; const table: string; const ref: TColRef; out timed: Boolean): Boolean;
+var
+  t, what: string;
+  c: Integer;
+begin
+  timed := False;
+  if ref.Summary in [suCount, suSum, suAverage] then exit(False);
+  t := PathTable(src, table, ref.Path);
+  c := src.ColumnIndex(t, ref.Column);
+  if c < 0 then exit(False);
+  what := LowerCase(src.Info(t).Columns[c].TypeName);
+  timed := (Pos('timestamp', what) = 1) or (Pos('datetime', what) = 1);
+  Result := timed or (Pos('date', what) = 1);
+end;
+
+function GroupTitle(src: TDataSource; const view: TView; i: Integer): string;
+begin
+  Result := ColTitle(src, view.Group[i]);
+  case GroupPart(view, i) of
+    dpYear: Result := Result + ' by year';
+    dpMonth: Result := Result + ' by month';
+    dpDay: Result := Result + ' by day';
+  end;
+end;
+
 function ShowValue(kind: TDbKind; const v: TDbValue): string;
 begin
   if v.State = dsPending then Result := '…'
@@ -355,6 +387,11 @@ begin
   name := ColTitle(src, f.Ref);
   kind := RefKind(src, table, f.Ref);
   if f.Words <> '' then exit(name + ' ' + f.Words);
+  if (f.Part <> dpWhole) and (Length(f.Values) = 1) then
+  begin
+    if f.Values[0].State = dsNull then exit(name + ' is NULL or empty');
+    exit(name + ' in ' + f.Values[0].Text);
+  end;
   { "has one / has none", said as that }
   if (f.Ref.Summary = suCount) and (Length(f.Values) = 1) and (f.Values[0].Text = '0') and (f.Op in [foMore, foIs]) and
     (Copy(name, Length(name) - 7, 8) = 'how many') then

@@ -396,3 +396,16 @@ Decided:
 
 Not done: tabs are not remembered over a restart ("Continue where you were" opens the one last looked at); a tab that is not shown does not notice a lost connection until it is shown.
 
+## Group by, and the list of values (0.1.3, 2026-12-27)
+
+Asked for by the owner.
+
+* **A view of its own**, "Group", beside Table, Record and Definition. The table keeps its rule, one line per record; grouping is never a side effect of adding a column.
+* Up to three columns: the table's own, and related ones that are shown in it. Beside the number of rows: total, average, smallest, largest of a column. A heading sorts. A click on a line shows its rows in the table, as filters; Back returns.
+* Filters and the find box apply before grouping. The SQL line shows the statement. At most 1,000 groups are shown, and it is said.
+* The grouping is part of the view: it is kept in saved views, tabs and "Back".
+* **Dates** are grouped by month to begin with; year, day, or the value as it is are one click away. A column holds dates when its type begins with `date`, `timestamp` or `datetime` (inside mkdata a timestamp is otherwise a text). The groups are made with `to_char` / `date_format` / `strftime`; a click on one filters by a **range**, from its first day up to the first day after it, which can use an index and takes in the last day to its last minute. That filter stands beside one already on the column, not in its place. For `timestamp with time zone` the month is the one in the session's zone, as the rows show it.
+* Not done: by week or quarter, and conditions on the groups (HAVING).
+* **The list to tick** for a filter already appeared by itself for a column with 50 or fewer values. Telling whether there are few means reading the rows, and a limit does not shorten that without an index, so it is now given up after 3 seconds and the value is typed instead. A kind that cannot be grouped (PostgreSQL's `json`) used to be asked for again and again; now it is asked once.
+* Fixed on the way: the average of a `real` or `double precision` column failed on PostgreSQL.
+

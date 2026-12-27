@@ -60,6 +60,12 @@ function PageSql(const b: TBrowse; const view: TView; const anchor: uDbTypes.TDb
   binder: TBinder): string;
 function CountSql(const b: TBrowse; const view: TView; binder: TBinder): string;
 function ValuesSql(const b: TBrowse; const view: TView; column, limit: Integer; binder: TBinder): string;
+{ the view's rows grouped by the columns keys, with view.Totals over the columns totals }
+function GroupSql(const b: TBrowse; const view: TView; const keys, totals: array of Integer; limit: Integer; binder: TBinder): string;
+{ the year, month or day of a date, as text: '2026-03' }
+function PartSql(dialect: TSqlDialect; part: TDatePart; const what: string): string;
+{ an average with two places }
+function AverageSql(dialect: TSqlDialect; const what: string): string;
 { all rows of the view as shown, to be read, or run elsewhere }
 function ShownSql(const b: TBrowse; const view: TView): string;
 
@@ -201,7 +207,7 @@ function Condition(const b: TBrowse; const f: TFilterItem; c: Integer; binder: T
 const
   Signs: array[foIs..foAtLeast] of string = ('=', '<>', '<', '<=', '>', '>=');
 var
-  name, list: string;
+  name, list, first, after: string;
   i: Integer;
   nulls: Boolean;
 
@@ -212,6 +218,14 @@ var
 
 begin
   name := Name_(b, c);
+  if (f.Part <> dpWhole) and (Length(f.Values) = 1) then
+  begin
+    { as a range: it can use an index, and takes in the last day to its last minute }
+    if f.Values[0].State = uDataSource.dsNull then exit(name + ' is null');
+    if not PartRange(f.Part, f.Values[0].Text, first, after) then exit('1 = 0');
+    Result := '(' + name + ' >= ' + binder.Put(Param(b, c, DbValue(first)));
+    exit(Result + ' and ' + name + ' < ' + binder.Put(Param(b, c, DbValue(after))) + ')');
+  end;
   case f.Op of
     foEmpty:
       if b.Columns[c].Kind = uDataSource.dkText then Result := '(' + name + ' is null or ' + AsText(b, c) + ' = '''')'
@@ -397,13 +411,101 @@ var
 begin
   skip := -1;
   for i := 0 to High(view.Filter) do
-    if RefColumn(b, view.Filter[i].Ref) = column then skip := i;
+    if (view.Filter[i].Part = dpWhole) and (RefColumn(b, view.Filter[i].Ref) = column) then skip := i;
   name := Name_(b, column);
   Result := 'select ' + name + ', count(*) from ' + b.Table;
   w := WhereSql(b, view, binder, skip);
   if w <> '' then Result := Result + ' where ' + w;
   { NULL first where there is a choice, so that the limit does not cut it off }
   Result := Result + ' group by ' + name + ' order by ' + name + ' is null desc, ' + name + ' limit ' + IntToStr(limit);
+end;
+
+function PartSql(dialect: TSqlDialect; part: TDatePart; const what: string): string;
+const
+  Pg: array[TDatePart] of string = ('', 'YYYY', 'YYYY-MM', 'YYYY-MM-DD');
+  Other: array[TDatePart] of string = ('', '%Y', '%Y-%m', '%Y-%m-%d');
+begin
+  if part = dpWhole then exit(what);
+  case dialect of
+    sdPostgres: Result := 'to_char(' + what + ', ''' + Pg[part] + ''')';
+    sdMysql: Result := 'date_format(' + what + ', ''' + Other[part] + ''')';
+  else
+    Result := 'strftime(''' + Other[part] + ''', ' + what + ')';
+  end;
+end;
+
+function AverageSql(dialect: TSqlDialect; const what: string): string;
+begin
+  { PostgreSQL rounds a numeric to places, but not a real or double }
+  if dialect = sdPostgres then Result := 'round(cast(avg(' + what + ') as numeric), 2)'
+  else Result := 'round(avg(' + what + '), 2)';
+end;
+
+function GroupSql(const b: TBrowse; const view: TView; const keys, totals: array of Integer; limit: Integer; binder: TBinder): string;
+const
+  PartWords: array[TDatePart] of string = ('', 'year', 'month', 'day');
+var
+  list, group, order, name, one, w: string;
+  i: Integer;
+
+  { a key in "group by" and "order by": by its place when it is a statement of its own }
+  function Key(i: Integer): string;
+  begin
+    Result := Name_(b, keys[i]);
+    if (Result <> '') and (Result[1] = '(') then Result := IntToStr(i + 1)
+    else Result := PartSql(b.Dialect, GroupPart(view, i), Result);
+  end;
+
+begin
+  list := '';
+  group := '';
+  for i := 0 to High(keys) do
+  begin
+    name := PartSql(b.Dialect, GroupPart(view, i), Name_(b, keys[i]));
+    if GroupPart(view, i) <> dpWhole then
+    begin
+      if b.Columns[keys[i]].Alias <> '' then one := b.Columns[keys[i]].Alias else one := b.Columns[keys[i]].Name;
+      name := name + ' as ' + SqlName(b.Dialect, one + ' ' + PartWords[GroupPart(view, i)]);
+    end
+    else if b.Columns[keys[i]].Alias <> '' then name := name + ' as ' + SqlName(b.Dialect, b.Columns[keys[i]].Alias);
+    list := list + name + ', ';
+    if i > 0 then group := group + ', ';
+    group := group + Key(i);
+  end;
+  list := list + 'count(*) as count';
+  for i := 0 to High(totals) do
+  begin
+    name := Name_(b, totals[i]);
+    case view.Totals[i].How of
+      suSum: one := 'sum(' + name + ')';
+      suAverage: one := AverageSql(b.Dialect, name);
+      suSmallest: one := 'min(' + name + ')';
+    else
+      one := 'max(' + name + ')';
+    end;
+    if b.Columns[totals[i]].Alias <> '' then name := b.Columns[totals[i]].Alias else name := b.Columns[totals[i]].Name;
+    list := list + ', ' + one + ' as ' + SqlName(b.Dialect, SummaryWords[view.Totals[i].How] + ' of ' + name);
+  end;
+  order := '';
+  if view.GroupSort > 0 then
+  begin
+    order := IntToStr(view.GroupSort);
+    if view.GroupDesc then order := order + ' desc';
+    order := order + ', ';
+  end;
+  { then by the groups' values, NULL last }
+  for i := 0 to High(keys) do
+  begin
+    if i > 0 then order := order + ', ';
+    if Key(i) <> IntToStr(i + 1) then order := order + Key(i) + ' is null, ';
+    order := order + Key(i);
+    if view.GroupDesc and (view.GroupSort = 0) then order := order + ' desc';
+  end;
+  Result := 'select ' + list + #10'from ' + b.Table;
+  w := WhereSql(b, view, binder);
+  if w <> '' then Result := Result + #10'where ' + w;
+  Result := Result + #10'group by ' + group + #10'order by ' + order;
+  if limit > 0 then Result := Result + #10'limit ' + IntToStr(limit);
 end;
 
 function ShownSql(const b: TBrowse; const view: TView): string;

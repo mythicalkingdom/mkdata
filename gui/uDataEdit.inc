@@ -443,7 +443,7 @@ var
   shot: TRecordShot;
   why: string;
 begin
-  if not FState.HasTable or FState.Source.Writing or (FState.Face = faDefinition) then exit;
+  if not FState.HasTable or FState.Source.Writing or (FState.Face in [faDefinition, faGroup]) then exit;
   why := FState.Source.WhyNotWritable(FState.View.Table);
   if why <> '' then
   begin
