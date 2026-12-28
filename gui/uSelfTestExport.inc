@@ -28,9 +28,9 @@ begin
   OpenShopTable('orders');
   Settle;
   Check('Export is on the window', (ItemOf(M.SqlPage, 'Export…') >= 0) and M.SqlPage.InView(ItemOf(M.SqlPage, 'Export…')));
-  Click(M.LinesPage, '+ Sort');
+  Drop(cmAddSort);
   Click(M.PanePage, 'total');
-  Click(M.LinesPage, '+ Filter');
+  Drop(cmAddFilter);
   Click(M.PanePage, 'paid');
   Settle;
   Click(M.PanePage, 'is one of');

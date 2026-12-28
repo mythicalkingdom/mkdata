@@ -1,4 +1,4 @@
-.TH MKDATA 1 "2026-12-27" "mkdata 0.1.5" "User Commands"
+.TH MKDATA 1 "2026-12-28" "mkdata 0.1.6" "User Commands"
 .SH NAME
 mkdata \- look at and change the data in databases
 .SH SYNOPSIS
@@ -10,13 +10,16 @@ mkdata \- look at and change the data in databases
 .SH DESCRIPTION
 .B mkdata
 is a desktop database browser and editor for PostgreSQL, MariaDB (and MySQL) and SQLite.
-A table is opened by a click; rows are filtered and sorted by clicking; columns, counts and totals
-of related tables are added from a list.
+A table is opened by a click; rows are filtered and sorted by clicking. The buttons
+.BR Columns ", " Filter " and " Sort
+drop down what can be chosen: columns, counts and totals of related tables are added there, and columns are put in order by
+dragging them, there or by their titles. A filter or sort in use lights its button. A right click on a value offers
+filtering by it, copying and changing it; a double click opens its row as a record.
 The SQL that was asked of the database is shown.
 .PP
 A database is only looked at until
-.B Allow changes
-is chosen for it.
+.B Read only
+is clicked and changes are allowed.
 Records can then be edited, added and deleted; a record is saved when its row is left.
 .PP
 A sample shop of invented data is built in.
@@ -32,7 +35,7 @@ gives one line for each value of one to three columns, with the number of rows a
 and largest values. Dates are grouped by year, month or day. A click on a line shows its rows.
 .PP
 .B "+ Calculated"
-adds a column worked out by a formula: columns by name (in [brackets] if the name has spaces), + \- * /, comparisons, || to join
+(under Columns) adds a column worked out by a formula: columns by name (in [brackets] if the name has spaces), + \- * /, comparisons, || to join
 texts, texts in 'quotes', %, and, or, not, is null, and functions for text, numbers, dates, choices (if, coalesce) and JSON
 (json(data, 'address.city'), or data\->'address'\->>'city' as in PostgreSQL). "All functions" (F4) lists them with their
 parameters and can be searched, also by names from other languages (len, strlen, indexof); while typing, the parameters of the

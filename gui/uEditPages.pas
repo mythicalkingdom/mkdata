@@ -170,7 +170,7 @@ begin
   end;
   p.Add(ikButton, 'Cancel', cmPaneClose);
   p.NewLine(30);
-  if st.Why <> '' then p.Add(ikText, st.Why, 0, [isAccent]);
+  if st.Why <> '' then p.Add(ikText, st.Why, 0, [isAlert]);
   at := 0;
 end;
 
@@ -387,7 +387,7 @@ begin
   p.NewLine(28);
   if st.Why <> '' then
   begin
-    p.Add(ikText, st.Why, 0, [isAccent]);
+    p.Add(ikText, st.Why, 0, [isAlert]);
     if (st.Detail <> '') and (st.Why <> st.Detail) then
     begin
       p.Gap(12);

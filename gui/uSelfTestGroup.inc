@@ -149,7 +149,7 @@ begin
       end;
     Application.ProcessMessages;
     Settle;
-    Check('the rows of ' + month + ', said as that', (M.State.Rows.Count = n) and Has(M.LinesPage, 'ordered in ' + month));
+    Check('the rows of ' + month + ', said as that', (M.State.Rows.Count = n) and FilterSaid('ordered in ' + month));
     Click(M.ToolsPage, '‹ Back');
     Settle;
   end;
@@ -157,7 +157,7 @@ begin
   Press('customer › name');
 
   { a filter narrows the groups }
-  Click(M.LinesPage, '+ Filter');
+  Drop(cmAddFilter);
   Click(M.PanePage, 'paid');
   Settle;
   for i := 0 to M.PanePage.Count - 1 do

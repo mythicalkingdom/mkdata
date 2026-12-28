@@ -42,7 +42,8 @@ var
 
   procedure Open;
   begin
-    Click(M.LinesPage, '+ Calculated');
+    Drop(cmPanel);
+    Click(M.ShownPage, '+ Calculated');
     Settle;
   end;
 
@@ -57,7 +58,7 @@ begin
   fs.DecimalSeparator := '.';
   OpenShopTable('orders');
   Settle;
-  Check('the way to a calculated column is on the window', ItemOf(M.LinesPage, '+ Calculated') >= 0);
+  Check('the way to a calculated column is on the window', ItemOf(M.LinesPage, 'Columns ' + IntToStr(Length(M.State.View.Columns)) + ' ▾') >= 0);
   Open;
   Check('a box for the formula, one for its name', InWindow(M.ValueField) and InWindow(M.TitleField));
   Check('what to type is shown', Has(M.PanePage, 'upper(name)') and (ItemOf(M.PanePage, 'count(order_lines)') >= 0)
@@ -149,7 +150,7 @@ begin
   Check('sorted by it, the largest first', StrToFloatDef(M.State.Rows.Value(0, c).Text, 0, fs) >=
     StrToFloatDef(M.State.Rows.Value(1, c).Text, 0, fs));
   said := said + Cells(c);
-  Click(M.LinesPage, '+ Filter');
+  Drop(cmAddFilter);
   Click(M.PanePage, 'unsold');
   Settle;
   Click(M.PanePage, 'more than (>)');
@@ -176,11 +177,15 @@ begin
   Settle;
 
   { its chip opens it to be changed, and what was done with it goes on }
-  i := ItemOf(M.LinesPage, 'unsold');
-  Check('its chip is above the table', i >= 0);
+  M.State.Pane := pnNone;
+  M.ShowAll;
+  Settle;
+  Drop(cmPanel);
+  i := ItemOf(M.ShownPage, 'unsold');
+  Check('it is listed among the columns shown', i >= 0);
   if i >= 0 then
   begin
-    M.LinesPage.ClickWords(i);
+    M.ShownPage.ClickWords(i);
     Application.ProcessMessages;
     Wait;
     Check('the formula is there to change', (M.State.Pane = pnCalc) and (M.TitleField.Text = 'unsold') and

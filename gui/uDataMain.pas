@@ -5,7 +5,7 @@ unit uDataMain;
 interface
 
 uses
-  Classes, SysUtils, Math, Types, Forms, Controls, Graphics, StdCtrls, ExtCtrls, LCLType, Clipbrd,
+  Classes, SysUtils, Math, Types, Forms, Controls, Graphics, StdCtrls, ExtCtrls, LCLType, LMessages, Clipbrd,
   Dialogs, uTheme, uFlat, uGrid, uPage, uDataSource, uMemSource, uViews, uState, uRowModel, uScreens, uFaces, uVersion,
   uSaved, uSqlSource, uDbSession, uDbConnList, uKeyring, uConnDlg, uEdit, uEditPages, uHelp, uFuncs, uCalc, uCalcFuncs;
 
@@ -26,6 +26,20 @@ const
   mcNextTab = 14;
   mcPrevTab = 15;
   mcExport = 16;
+  mcRefresh = 17;
+  mcLookOnly = 18;
+  mcCopy = 19;
+  mcChange = 20;
+  mcNull = 21;
+  DropPanes = [pnPickColumn, pnFilter, pnPickSort, pnSort, pnColumnMenu];    { these drop down over the rows }
+  { the right-click menu of a cell and "Add / delete"; 1 and 2 are the table list's }
+  CtxOnly = 11;
+  CtxNot = 12;
+  CtxCopy = 13;
+  CtxChange = 14;
+  CtxNull = 15;
+  CtxOpen = 16;
+  CtxWhole = 17;
 
   { done after the record has been saved }
   CmdNewTab = -2;
@@ -52,7 +66,7 @@ type
     FModel: TRowModel;
     FMenu: TFlatMenuBar;
     FStatus: TFlatStatus;
-    FStart, FSide, FTools, FLines, FPaneP, FValue, FSql, FPanelP, FRecordP, FDefP, FGroupP, FSideHead, FPanelHead: TPage;
+    FStart, FSide, FTools, FLines, FPaneP, FValue, FSql, FPanelP, FShownP, FRecordP, FDefP, FGroupP, FSideHead, FPanelHead: TPage;
     FGrid: TFlatGrid;
     FSideFind, FFind, FPanelFind, FDefFind, FField, FTitleField: TEdit;
     FSelecting: Boolean;                 { the grid is being set up: its events mean nothing }
@@ -87,6 +101,17 @@ type
     FWrites: Integer;
     FContext: TFlatContextMenu;
     FContextTable: string;
+    FContextRef: TColRef;                { the cell the right-click menu is of }
+    FContextValue: TDbValue;
+    FContextLink: string;
+    FUpX, FHintRow, FHintCol: Integer;
+    FHintTimer: TTimer;                  { the mouse has rested on a cell }
+    FDownY: Integer;
+    FDismissed: Boolean;                 { this press shut a drop-down: it does nothing else }
+    FGhost, FMark: TPage;                { a heading being dragged, and the arrow into the gap it would go to }
+    FTipPage: TPage;                     { whose button that is }
+    FTipFor: Integer;                    { the button the tip is about; 0 it is about a cell }
+    FTip: TPage;                         { what is said about it: drawn here, as the system's hint cuts long lines off }
     FFillField: Boolean;
     procedure StoreTab;
     procedure ShowTab(i: Integer);
@@ -183,6 +208,23 @@ type
     function ConnectionsFile: string;
     procedure LoadSaved;
     procedure Relayout;
+    procedure PlacePane(x, y, wide, tallest: Integer);
+    procedure LetGo(c: TWinControl);
+    procedure PlaceDrops(x0, bottom: Integer; dropped, onTable: Boolean);
+    function UnderButton(cmd, wide: Integer): TPoint;
+    procedure UserInput(Sender: TObject; Msg: Cardinal);
+    procedure CellMenu(Sender: TObject; Area: TGridArea; const AtScreen: TPoint);
+    procedure GridUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+    procedure GridMove(Sender: TObject; Shift: TShiftState; X, Y: Integer);
+    function CellHint(r, c: Integer): string;
+    procedure HintDue(Sender: TObject);
+    procedure HideTip;
+    procedure ShowTip(const what: string);
+    procedure LinesHover(Page: TPage; const Item: TPageItem);
+    function DropSlot(x: Integer): Integer;       { the gap between headings nearest to x: before column number so and so }
+    procedure OpenRowRecord(Data: PtrInt);
+    procedure OnlyThatColumn(Data: PtrInt);
+    procedure GridLeave(Sender: TObject);
     property Quiet: Boolean read FQuiet write FQuiet;
     property Opening: TSqlSource read FOpening;
     property StartError: string read FStartError;
@@ -208,6 +250,9 @@ type
     property SqlPage: TPage read FSql;
     property GroupPage: TPage read FGroupP;
     property PanelPage: TPage read FPanelP;
+    property ShownPage: TPage read FShownP;
+    property TipPage: TPage read FTip;
+    function HintOf(r, c: Integer): string;      { what the tip of a cell says; rows from 0 }
     property PanelHead: TPage read FPanelHead;
     property RecordPage: TPage read FRecordP;
     property DefPage: TPage read FDefP;
@@ -228,6 +273,12 @@ implementation
 
 {$I uDataEdit.inc}
 {$I uTabs.inc}
+{$I uDrops.inc}
+
+function TDataMain.HintOf(r, c: Integer): string;
+begin
+  Result := CellHint(r, c);
+end;
 
 destructor TDataTab.Destroy;
 begin
@@ -274,6 +325,7 @@ begin
   KeyPreview := True;
   OnKeyDown := @FormKey;
   FState := TAppState.Create;
+  FHintRow := -1;
   FModel := TRowModel.Create(FState);
 
   FMenu := TFlatMenuBar.Create(Self);
@@ -288,13 +340,19 @@ begin
   FMenu.AddItem('Previous tab', mcPrevTab, VK_PRIOR, [ssCtrl]);
   FMenu.AddItem('Close the tab', mcClose, VK_W, [ssCtrl]);
   FMenu.AddItem('Quit', mcQuit, VK_Q, [ssCtrl]);
+  FMenu.AddMenu('Edit', 'E');
+  FMenu.AddItem('Undo', mcUndo, VK_Z, [ssCtrl]);
+  FMenu.AddItem('Redo', mcRedo, VK_Y, [ssCtrl]);
+  FMenu.AddItem('Copy value', mcCopy, VK_C, [ssCtrl]);
+  FMenu.AddItem('Change value', mcChange, VK_F2, []);
+  FMenu.AddItem('Set to NULL', mcNull, VK_0, [ssCtrl]);
   FMenu.AddMenu('Record', 'R');
   FMenu.AddItem('New record', mcNewRec, VK_N, [ssCtrl]);
   FMenu.AddItem('Save the record now', mcSaveRec, VK_S, [ssCtrl]);
   FMenu.AddItem('Delete records...', mcDelRec, VK_DELETE, [ssCtrl]);
-  FMenu.AddItem('Undo', mcUndo, VK_Z, [ssCtrl]);
-  FMenu.AddItem('Redo', mcRedo, VK_Y, [ssCtrl]);
   FMenu.AddMenu('View', 'V');
+  FMenu.AddItem('Refresh', mcRefresh, VK_F5, []);
+  FMenu.AddItem('Allow changes, or look only', mcLookOnly);
   FMenu.AddCheck('Dark', mcDark);
   FMenu.AddMenu('Help', 'H');
   FMenu.AddItem('How to use mkdata', mcHelp, VK_F1, []);
@@ -323,6 +381,15 @@ begin
   FDefP := NewPage;
   FSideHead := NewPage;
   FSideHead.OnPanel := True;
+  FShownP := NewPage;
+  FShownP.Visible := False;
+  FTip := NewPage;
+  FTip.Visible := False;
+  FGhost := NewPage;
+  FGhost.Visible := False;
+  FMark := NewPage;
+  FMark.Visible := False;
+  FMark.Arrow := True;
   FPanelHead := NewPage;
 
   FGrid := TFlatGrid.Create(Self);
@@ -335,6 +402,17 @@ begin
   FGrid.OnSelect := @GridSelected;
   FGrid.OnPicked := @GridPicked;
   FGrid.OnMouseDown := @GridDown;
+  FGrid.OnMouseUp := @GridUp;
+  FGrid.OnMouseMove := @GridMove;
+  FGrid.OnContext := @CellMenu;
+  FGrid.OnMouseLeave := @GridLeave;
+  FLines.OnHover := @LinesHover;
+  FTools.OnHover := @LinesHover;
+  FHintTimer := TTimer.Create(Self);
+  FHintTimer.Enabled := False;
+  FHintTimer.Interval := 600;
+  FHintTimer.OnTimer := @HintDue;
+  Application.AddOnUserInputHandler(@UserInput);
   FGrid.OnCellButton := @GridButton;
   FGrid.OnCellDblClick := @GridDouble;
   FGrid.OnKeyDown := @GridKey;
@@ -376,6 +454,7 @@ destructor TDataMain.Destroy;
 var
   i: Integer;
 begin
+  Application.RemoveOnUserInputHandler(@UserInput);
   FTimer.Enabled := False;
   FGrid.Model := nil;
   StoreTab;
@@ -739,15 +818,191 @@ procedure TDataMain.ShowSelection;
 begin
   BuildValue(FValue, FState);
   BuildSql(FSql, FState);
-  if FState.PanelOpen then BuildPanel(FPanelP, FState, Trim(FPanelFind.Text));
   FStatus.LeftText := StatusText(FState);
+  { the line for messages comes and goes }
+  if FGrid.Visible and ((FValue.Count > 0) <> FValue.Visible) and not FSelecting then Relayout;
+end;
+
+{ a box about to be put away gives up the keys first: on Windows they go on to another box otherwise, and
+  Ctrl+Delete or Ctrl+Z then act on its text }
+procedure TDataMain.LetGo(c: TWinControl);
+begin
+  if ActiveControl <> c then exit;
+  { never to nobody: the first box would take them then.  The tool bar takes no typing }
+  if (c <> FGrid) and FGrid.CanFocus then FGrid.SetFocus
+  else if FTools.CanFocus then FTools.SetFocus
+  else ActiveControl := nil;
+end;
+
+{ the pane, at a place: full width under the query lines, or narrow and dropped down over the rows }
+procedure TDataMain.PlacePane(x, y, wide, tallest: Integer);
+var
+  field, memo, title: TRect;
+  h: Integer;
+
+  procedure PutField(e: TEdit; fx, fy, cw, ch: Integer; show: Boolean);
+  begin
+    if show then e.Parent.SetBounds(fx, fy, Max(1, cw), Max(1, ch))
+    else LetGo(e);
+    e.Parent.Visible := show;
+    if show then e.SetBounds(S_(8), (ch - e.Height) div 2, Max(1, cw - S_(14)), e.Height);
+    e.Visible := show;
+  end;
+
+begin
+  FPaneP.Visible := FState.HasTable and (FState.Source <> nil) and (FState.Pane <> pnNone);
+  field := Rect(0, 0, 0, 0);
+  memo := Rect(0, 0, 0, 0);
+  title := Rect(0, 0, 0, 0);
+  if FPaneP.Visible then
+  begin
+    FPaneP.SetBounds(x, y, Max(1, wide), S_(30));
+    if FState.Pane in [pnField, pnConflict, pnDelete, pnAllow] then BuildEditPane(FPaneP, FState, field, memo)
+    else BuildPane(FPaneP, FState, field, title);
+    { the panes of changing are the thing one is doing: they get more room }
+    if FState.Pane in [pnField, pnConflict, pnDelete, pnAllow] then h := Min(FPaneP.ContentHeight + S_(4), tallest * 3 div 2)
+    else h := Min(FPaneP.ContentHeight + S_(8), tallest);
+    FPaneP.Height := h;
+    FPaneP.Done;
+    FPaneP.BringToFront;
+  end;
+  PutField(FField, x + field.Left, y + field.Top, field.Width, field.Height, FPaneP.Visible and (field.Width > 0));
+  PutField(FTitleField, x + title.Left, y + title.Top, title.Width, title.Height, FPaneP.Visible and (title.Width > 0));
+  if FPaneP.Visible and (memo.Width > 0) then FMemo.SetBounds(x + memo.Left, y + memo.Top, memo.Width, memo.Height);
+  if not (FPaneP.Visible and (memo.Width > 0)) then LetGo(FMemo);
+  FMemo.Visible := FPaneP.Visible and (memo.Width > 0);
+  if FPaneP.Visible then
+  begin
+    FField.Parent.BringToFront;
+    FTitleField.Parent.BringToFront;
+    FMemo.BringToFront;
+  end;
+end;
+
+{ where the button of a command stands on the query lines, in the window }
+function TDataMain.UnderButton(cmd, wide: Integer): TPoint;
+var
+  i: Integer;
+begin
+  { below the lines, so that what is in effect stays in view; along, at its button }
+  Result := Point(FLines.Left + S_(8), FLines.Top + FLines.Height);
+  for i := 0 to FLines.Count - 1 do
+    if (FLines.Items[i].Cmd = cmd) and (FLines.Items[i].Kind = ikButton) then
+    begin
+      Result.X := FLines.Left + FLines.Items[i].R.Left;
+      break;
+    end;
+  Result.X := Max(0, Min(Result.X, ClientWidth - wide - S_(8)));
+end;
+
+{ the columns, the filter and the sort: dropped down under their buttons, over the rows, and there until shut }
+procedure TDataMain.PlaceDrops(x0, bottom: Integer; dropped, onTable: Boolean);
+var
+  at: TPoint;
+  wide, h, i, half: Integer;
+  r: TRect;
+  columns: Boolean;
+begin
+  columns := onTable and FState.PanelOpen;
+  FPanelHead.Visible := columns;
+  FPanelP.Visible := columns;
+  FShownP.Visible := columns;
+  FPanelFind.Parent.Visible := columns;
+  FPanelFind.Visible := columns;
+  if columns then
+  begin
+    wide := Min(S_(620), ClientWidth - x0 - S_(16));
+    half := wide * 42 div 100;
+    at := UnderButton(cmPanel, wide);
+    FPanelHead.Framed := True;
+    FPanelP.Framed := True;
+    FShownP.Framed := True;
+    FPanelHead.SetBounds(at.X, at.Y, wide, S_(66));
+    BuildPanelHead(FPanelHead);
+    FShownP.SetBounds(at.X, at.Y + S_(66), half, S_(30));
+    BuildShown(FShownP, FState, Trim(FPanelFind.Text));
+    FPanelP.SetBounds(at.X + half, at.Y + S_(66), wide - half, S_(30));
+    BuildPanel(FPanelP, FState, Trim(FPanelFind.Text));
+    { both as long as the longer needs, as far as there is room; each scrolls by itself }
+    h := Max(FPanelP.ContentHeight, FShownP.ContentHeight) + S_(10);
+    h := Max(S_(60), Min(h, bottom - at.Y - S_(66) - S_(4)));
+    FPanelP.Height := h;
+    FShownP.Height := h;
+    FPanelP.Done;
+    FShownP.Done;
+    FPanelFind.Parent.SetBounds(at.X + S_(10), at.Y + S_(32), wide - S_(20), S_(26));
+    FPanelFind.SetBounds(S_(8), (S_(26) - FPanelFind.Height) div 2, wide - S_(34), FPanelFind.Height);
+    FPanelHead.BringToFront;
+    FPanelP.BringToFront;
+    FShownP.BringToFront;
+    FPanelFind.Parent.BringToFront;
+  end;
+  if not dropped then exit;
+  FPaneP.Framed := True;
+  case FState.Pane of
+    pnColumnMenu:
+      begin
+        wide := S_(240);
+        at := Point(FGrid.Left, FGrid.Top + S_(28));
+        for i := 0 to High(FState.View.Columns) do
+          if SameRef(FState.View.Columns[i], FState.PaneRef) and FGrid.CellRect(0, i, r) then
+            at := Point(FGrid.Left + r.Left, FGrid.Top + r.Bottom);
+        at.X := Max(0, Min(at.X, ClientWidth - wide - S_(8)));
+      end;
+    pnPickSort, pnSort:
+      begin
+        wide := Min(S_(480), ClientWidth - x0 - S_(16));
+        at := UnderButton(cmAddSort, wide);
+      end;
+  else
+    wide := Min(S_(520), ClientWidth - x0 - S_(16));
+    at := UnderButton(cmAddFilter, wide);
+  end;
+  PlacePane(at.X, at.Y, wide, bottom - at.Y - S_(4));
+end;
+
+{ a press anywhere else shuts what is dropped down.  Only the controls are hidden: laying out anew now would move what
+  is being pressed on }
+procedure TDataMain.UserInput(Sender: TObject; Msg: Cardinal);
+var
+  c: TControl;
+begin
+  if (Msg = LM_LBUTTONDOWN) or (Msg = LM_RBUTTONDOWN) or (Msg = LM_MOUSEWHEEL) then HideTip;
+  if (Msg <> LM_LBUTTONDOWN) and (Msg <> LM_RBUTTONDOWN) then exit;
+  FDismissed := False;
+  if not (FState.PanelOpen or (FState.Pane in DropPanes)) then exit;
+  if not (Sender is TControl) or (GetParentForm(TControl(Sender)) <> Self) then exit;
+  c := TControl(Sender);
+  while c <> nil do
+  begin
+    if (c = FShownP) or (c = FPaneP) or (c = FPanelP) or (c = FPanelHead) or (c = FLines) or (c = FField.Parent) or (c = FPanelFind.Parent) then exit;
+    c := c.Parent;
+  end;
+  if FState.PanelOpen then
+  begin
+    FState.PanelOpen := False;
+    FPanelHead.Visible := False;
+    FPanelP.Visible := False;
+    FShownP.Visible := False;
+    FPanelFind.Parent.Visible := False;
+  end;
+  { the button that dropped it down is no longer lit; the lines keep their height }
+  if FState.Pane in DropPanes then
+  begin
+    FState.Pane := pnNone;
+    FPaneP.Visible := False;
+    LetGo(FField);
+    FField.Parent.Visible := False;
+  end;
+  BuildLines(FLines, FState);
+  FLines.Done;
+  FDismissed := True;
 end;
 
 procedure TDataMain.Relayout;
 var
   menuH, statusH, y0, bottom, x0, right, sideW, panelW, h, toolsH, sqlH, valueH, w, i, fieldY, fieldW, total: Integer;
-  field, memo, title: TRect;
-  has, onTable, started: Boolean;
+  has, onTable, started, dropped: Boolean;
 
   procedure Place(c: TControl; x, y, cw, ch: Integer; show: Boolean);
   begin
@@ -764,7 +1019,6 @@ var
 
 begin
   if FSql = nil then exit;
-  title := Rect(0, 0, 0, 0);
   w := ClientWidth;
   menuH := S_(28);
   statusH := S_(26);
@@ -772,8 +1026,8 @@ begin
   { the tabs stand beside the menu, so that the rows lose no height to them }
   if started or (Length(FTabs) > 1) then
   begin
-    FMenu.SetBounds(0, 0, S_(270), menuH);
-    FTabBar.SetBounds(S_(270), 0, Max(1, w - S_(270)), menuH);
+    FMenu.SetBounds(0, 0, S_(330), menuH);
+    FTabBar.SetBounds(S_(330), 0, Max(1, w - S_(330)), menuH);
     FTabBar.Visible := True;
     BuildTabs;
   end
@@ -798,18 +1052,11 @@ begin
   PutField(FSideFind, S_(8), y0 + S_(32), sideW - S_(16), S_(26), started);
   x0 := sideW;
 
-  panelW := 0;
-  if onTable and FState.PanelOpen then panelW := Min(S_(340), w * 30 div 100);
-  Place(FPanelHead, w - panelW, y0, panelW, S_(66), panelW > 0);
-  Place(FPanelP, w - panelW, y0 + S_(66), panelW, bottom - y0 - S_(66), panelW > 0);
-  if panelW > 0 then BuildPanelHead(FPanelHead);
-  PutField(FPanelFind, w - panelW + S_(10), y0 + S_(32), panelW - S_(20), S_(26), panelW > 0);
-  right := w - panelW;
+  right := w;
   if started then
   begin
     BuildSideHead(FSideHead, FState);
     BuildSide(FSide, FState, Trim(FSideFind.Text));
-    if panelW > 0 then BuildPanel(FPanelP, FState, Trim(FPanelFind.Text));
   end;
 
   toolsH := S_(42);
@@ -823,7 +1070,7 @@ begin
     BuildTools(FTools, FState);
     for i := 0 to FTools.Count - 1 do h := Max(h, FTools.Items[i].R.Right);
     toolsH := Max(toolsH, FTools.ContentHeight + S_(6));
-    fieldW := Min(S_(230), right - x0 - h - S_(20));
+    fieldW := Min(S_(340), right - x0 - h - S_(20));
     if onTable or (has and (FState.Face = faDefinition)) then
       if fieldW < S_(110) then           { "find in …" still fits }
       begin
@@ -852,26 +1099,12 @@ begin
     Inc(y0, h);
   end;
 
-  Place(FPaneP, x0, y0, right - x0, S_(30), has and (FState.Pane <> pnNone));
-  field := Rect(0, 0, 0, 0);
-  memo := Rect(0, 0, 0, 0);
-  if FPaneP.Visible then
+  dropped := has and (FState.Pane in DropPanes);
+  if not dropped then
   begin
-    if FState.Pane in [pnField, pnConflict, pnDelete, pnAllow] then BuildEditPane(FPaneP, FState, field, memo)
-    else BuildPane(FPaneP, FState, field, title);
-    { the panes of changing are the thing one is doing: they get more room }
-    if FState.Pane in [pnField, pnConflict, pnDelete, pnAllow] then h := Min(FPaneP.ContentHeight + S_(4), (bottom - y0) * 3 div 4)
-    else h := Min(FPaneP.ContentHeight + S_(4), (bottom - y0) div 2);
-    FPaneP.Height := h;
-    FPaneP.Done;
-  end;
-  PutField(FField, x0 + field.Left, y0 + field.Top, field.Width, field.Height, FPaneP.Visible and (field.Width > 0));
-  PutField(FTitleField, x0 + title.Left, y0 + title.Top, title.Width, title.Height, FPaneP.Visible and (title.Width > 0));
-  Place(FMemo, x0 + memo.Left, y0 + memo.Top, memo.Width, memo.Height, FPaneP.Visible and (memo.Width > 0));
-  if FPaneP.Visible then
-  begin
-    FMemo.BringToFront;
-    Inc(y0, FPaneP.Height);
+    FPaneP.Framed := False;
+    PlacePane(x0, y0, right - x0, (bottom - y0) div 2);
+    if FPaneP.Visible then Inc(y0, FPaneP.Height);
   end;
 
   if FState.SqlTall then sqlH := S_(130) else sqlH := S_(28);
@@ -882,17 +1115,18 @@ begin
     Dec(bottom, sqlH);
   end;
 
-  { fixed for a width, so that the grid does not jump as one moves about in it }
-  if right - x0 >= S_(900) then valueH := S_(54)
-  else if right - x0 >= S_(640) then valueH := S_(78)
-  else valueH := S_(102);
-  Place(FValue, x0, bottom - valueH, right - x0, valueH, onTable);
+  { a line for what must be seen, only when there is something }
+  valueH := 0;
   if onTable then
   begin
+    FValue.SetBounds(x0, bottom - S_(32), right - x0, S_(32));
     BuildValue(FValue, FState);
-    Dec(bottom, valueH);
+    if FValue.Count > 0 then valueH := S_(32);
   end;
+  Place(FValue, x0, bottom - valueH, right - x0, valueH, valueH > 0);
+  Dec(bottom, valueH);
 
+  if not onTable then LetGo(FGrid);
   Place(FGrid, x0 + S_(8), y0, right - x0 - S_(12), bottom - y0, onTable);
   Place(FRecordP, x0, y0, right - x0, bottom - y0, has and (FState.Face = faRecord));
   Place(FDefP, x0, y0, right - x0, bottom - y0, has and (FState.Face in [faDefinition, faLinks]));
@@ -902,6 +1136,7 @@ begin
     if (FState.Edit <> nil) and FState.Edit.IsNew then BuildNewRecord(FRecordP, FState)
     else BuildRecord(FRecordP, FState);
   if FDefP.Visible then BuildBelow;
+  PlaceDrops(x0, bottom, dropped, onTable);
 end;
 
 procedure TDataMain.FormResized(Sender: TObject);
@@ -936,6 +1171,7 @@ end;
 procedure TDataMain.GridDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
 begin
   FDownX := X;
+  FDownY := Y;
 end;
 
 { a click on a title sorts: upwards, downwards, the usual order.  A click on the › of a cell opens what it leads to }
@@ -943,8 +1179,15 @@ procedure TDataMain.GridPicked(Sender: TObject);
 var
   r: TRect;
   s: string;
+  i, n: Integer;
 begin
   if FSelecting or not FState.HasTable then exit;
+  { pressing on the rows to shut a drop-down does not also follow a link or sort }
+  if FDismissed then
+  begin
+    FDismissed := False;
+    exit;
+  end;
   if FGrid.Row <> 0 then
   begin
     s := FModel.CellText(FGrid.Row, FGrid.Col);
@@ -956,6 +1199,21 @@ begin
   begin
     SaveEdit;
     if FState.Edit <> nil then exit;
+  end;
+  { a title dragged into a gap between others moves it; pressed and let go in place, it sorts }
+  if Abs(FUpX - FDownX) > S_(6) then
+  begin
+    for n := 0 to High(FState.View.Columns) do
+      if FGrid.CellRect(0, n, r) and (FDownX >= r.Left) and (FDownX < r.Right) then
+      begin
+        i := DropSlot(FUpX);
+        if i > n then Dec(i);
+        FState.Col := n;
+        FState.MoveColumn(n, i);
+        ShowAll;
+        exit;
+      end;
+    exit;
   end;
   FState.Col := FGrid.Col;
   FState.CycleSort(FState.View.Columns[FGrid.Col]);
@@ -987,19 +1245,22 @@ begin
   ShowAll;
 end;
 
-{ a cell that leads somewhere is opened; another is changed }
+{ a double click opens the row as a record.  A value is changed by typing, F2 or the right-click menu, or in the record }
 procedure TDataMain.GridDouble(Sender: TObject; r, c: Integer);
-var
-  s: string;
 begin
-  if r <= 0 then exit;
-  s := FModel.CellText(r, c);
-  if (Copy(s, Length(s) - Length('›') + 1, MaxInt) = '›') or (WhyCellNot(c) <> '') then
-  begin
-    FGrid.CancelEdit;
-    OpenCell;
-  end
-  else if not FGrid.Editing then EditCellNow;
+  if (r <= 0) or FGrid.Editing then exit;
+  { the grid goes on to edit the cell that was double-clicked: not now }
+  FGrid.ReadOnly := True;
+  Application.QueueAsyncCall(@OpenRowRecord, 0);
+end;
+
+procedure TDataMain.OpenRowRecord(Data: PtrInt);
+var
+  item: TPageItem;
+begin
+  FGrid.ReadOnly := False;
+  item := Default(TPageItem);
+  if FState.HasTable and (FState.Face = faTable) then Act(cmFaceRecord, item);
 end;
 
 procedure TDataMain.GridKey(Sender: TObject; var Key: Word; Shift: TShiftState);
@@ -1345,6 +1606,8 @@ begin
   end;
   KeepScroll;
   FState.Why := '';
+  { a calculated column is typed into the pane: the list it was asked from makes way }
+  if Cmd = cmCalc then FState.PanelOpen := False;
   if (FState.Source <> nil) and EditAct(Cmd, Item) then
   begin
     ShowAll;
@@ -1398,9 +1661,23 @@ begin
       end;
     cmPanel:
       begin
-        FState.PanelOpen := True;
+        FState.PanelOpen := not FState.PanelOpen;
+        FState.Pane := pnNone;
         if FState.Face <> faTable then FState.ShowFace(faTable);
       end;
+    cmMoveCol: FState.MoveColumn(Item.N, Item.DropAt);
+    cmReadOnly:
+      begin
+        why := FState.Source.WhyNotWritable(FState.View.Table);
+        if why = 'this connection is set to look only' then
+        begin
+          Act(cmAllow, Item);
+          exit;
+        end;
+        FState.Why := 'Read only: ' + why;
+      end;
+    cmHideAll: FState.KeepFirstColumn;
+    cmShowAllCols: FState.ShowAllColumns;
     cmPanelClose: FState.PanelOpen := False;
     cmToggleRef:
       begin
@@ -1408,20 +1685,37 @@ begin
         FState.Pane := pnNone;
       end;
     cmLinesMore: FState.LinesAll := not FState.LinesAll;
-    cmAddFilter: FState.Pane := pnPickColumn;
-    cmRemoveFilter: FState.RemoveFilter(Item.N);
+    cmAddFilter:
+      { the button opens and shuts its list; "‹ Columns" goes back to it }
+      if (FState.Pane = pnPickColumn) and not FState.PanelOpen then FState.Pane := pnNone
+      else
+      begin
+        FState.PanelOpen := False;
+        FState.Pane := pnPickColumn;
+      end;
+    cmRemoveFilter:
+      begin
+        { taken away from its drop-down, the drop-down stays, at its first page }
+        if FState.Pane in [pnPickColumn, pnFilter] then
+        begin
+          FState.RemoveFilter(Item.N);
+          FState.Pane := pnPickColumn;
+        end
+        else FState.RemoveFilter(Item.N);
+      end;
     cmRemoveSort: FState.RemoveSort(Item.N);
     cmPickColumn, cmFilterColumn: OpenFilter(Item.Ref);
     cmEditFilter: OpenFilter(FState.View.Filter[Item.N].Ref);
     cmFlipSort: FState.FlipSort(Item.N);
-    cmAddSort: FState.Pane := pnPickSort;
-    cmSortColumn:
+    cmAddSort:
+      if FState.Pane = pnPickSort then FState.Pane := pnNone
+      else
       begin
-        FState.AddSort(Item.Ref, False);          { at once; the other way round is one click more }
-        FState.Pane := pnSort;
-        FState.PaneRef := Item.Ref;
+        FState.PanelOpen := False;
+        FState.Pane := pnPickSort;
       end;
-    cmSortWay: FState.AddSort(Item.Ref, Item.N = 1);
+    cmSortColumn:
+      FState.AddSort(Item.Ref, False);            { the list stays: more can be chosen; the order is turned on the sort line }
     cmClearSort: FState.ClearSort;
     cmMoveSort: FState.MoveSort(Item.N, Item.DropAt);
     cmSortUp, cmSortDown:
@@ -1652,6 +1946,23 @@ begin
           Act(cmRedo, item);
         end;
       end;
+    mcRefresh, mcLookOnly, mcCopy, mcChange, mcNull:
+      if (FState.Source <> nil) and FState.HasTable then
+      begin
+        item := Default(TPageItem);
+        case Cmd of
+          mcRefresh: Act(cmRefresh, item);
+          mcLookOnly:
+            if FState.Source.WhyNotWritable(FState.View.Table) = 'this connection is set to look only' then Act(cmAllow, item)
+            else Act(cmLookOnly, item);
+          mcCopy:
+            if (FState.Face = faTable) and (FState.Rows.Count > 0) and (FState.Rows.Value(FState.Row, FState.Col).State = dsFull) then
+              Clipboard.AsText := FState.Rows.Value(FState.Row, FState.Col).Text;
+          mcChange: Act(cmEditCell, item);
+        else
+          Act(cmNullCell, item);
+        end;
+      end;
     mcOpenFile:
       begin
         d := TOpenDialog.Create(Self);
@@ -1786,7 +2097,7 @@ begin
     exit;
   end;
   { in a field these are the field's own }
-  if typing and (ssCtrl in Shift) and (Key in [VK_Z, VK_Y, VK_DELETE]) then exit;
+  if typing and (ssCtrl in Shift) and (Key in [VK_Z, VK_Y, VK_C, VK_DELETE]) then exit;
   if (Key = VK_0) and (Shift = [ssCtrl]) and FState.HasTable and (FState.Face = faTable) then
   begin
     Key := 0;
@@ -1795,7 +2106,14 @@ begin
     ShowAll;
     exit;
   end;
-  if FMenu.HandleKey(Key, Shift) then Key := 0
+  HideTip;
+  if FContext.Visible and (Key = VK_ESCAPE) then
+  begin
+    FContext.Close;
+    Key := 0;
+  end
+  else if FContext.Visible and FContext.HandleKey(Key) then Key := 0
+  else if FMenu.HandleKey(Key, Shift) then Key := 0
   else if FMenu.FindShortcut(Key, Shift, c) then
   begin
     Key := 0;
@@ -1829,6 +2147,7 @@ begin
     end
     else if (Key = VK_ESCAPE) and (FState.Source is TSqlSource) and (TSqlSource(FState.Source).BusyMs >= 0) then
       TSqlSource(FState.Source).CancelAll
+    else if (Key = VK_ESCAPE) and FState.PanelOpen then FState.PanelOpen := False
     else if (Key = VK_ESCAPE) and (FState.Pane <> pnNone) then
     begin
       CloseEditPane;

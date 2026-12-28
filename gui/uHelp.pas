@@ -30,27 +30,26 @@ type
   TLines = array of string;
 
 const
-  Looking: array[0..19] of string = (
+  Looking: array[0..18] of string = (
     'Click a table on the left to see its rows.',
-    'Click a value, then "Only rows with …" below the rows.',
     'Click a column title to sort by it; again for the other',
     '  way round; a third time to take it off.',
-    '"+ Columns, related tables" puts a customer''s name beside',
-    '  each order, or counts each customer''s orders.',
+    '"Filter" and "Sort" drop down what can be chosen. A button',
+    '  in use is lit; rest the mouse on it to see what is set.',
+    'Right click a value for "Only rows with …" and more.',
+    '"Columns" says what is shown, and adds a customer''s name',
+    '  beside each order, or counts each customer''s orders.',
+    '  Drag a column, there or by its title, to move it.',
     'A value with › leads to another record: click the ›.',
-    '"Record" shows one record; "Definition" how a table is made.',
+    'Double click a row for its record.',
     '"Save view" keeps what you see, under a name.',
     'The line marked SQL is what was asked of the database.',
-    'A change of mind: "‹ Back" returns to where you were.',
     '"+ New tab", or a right click on a table, opens a second',
-    '  table or database beside this one.  Drag a tab to move it.',
-    '"Group" gives one line for each value of a column,',
-    '  with counts and totals; click a line for its rows.',
-    '"Export..." (Ctrl+E) writes every row shown, or the groups,',
-    '  to a CSV or TSV file for a spreadsheet.',
-    '"+ Calculated" adds a column worked out by a formula, such',
-    '  as total - sum(payments.amount) or upper(name).',
-    '  F4 there lists and searches all the functions.');
+    '  table or database beside this one.',
+    '"Group" gives one line for each value of a column.',
+    '"Export..." (Ctrl+E) writes what is shown to CSV or TSV.',
+    '"+ Calculated", under "Columns", works out a column, such',
+    '  as total - sum(payments.amount); F4 lists the functions.');
   Databases: array[0..4] of string = (
     '"+ Add a database" for PostgreSQL or MariaDB,',
     '  "Open an SQLite file..." for a file.',
@@ -59,26 +58,27 @@ const
     'Nothing you do to the sample shop is kept.');
   Changing: array[0..13] of string = (
     'A database of yours is only looked at, until you click',
-    '  "Allow changes…". The sample shop can be changed at once.',
+    '  "Read only". The sample shop can be changed at once.',
     'Type into a cell, or press F2. A value that points to',
     '  another table is chosen from a list.',
     'A record is saved when you leave its row, or with "Save',
     '  record". Until then it is marked ' + {$IFDEF WINDOWS}'*'{$ELSE}'✎'{$ENDIF} + '; Esc gives it up.',
-    '"New record", "Delete record". Deleting asks first and',
+    'The Record menu adds and deletes. Deleting asks first and',
     '  says what else points at the record.',
-    '"Undo" writes the old values back. A delete that took',
-    '  other records with it cannot be undone.',
+    'Undo (Ctrl+Z) writes the old values back. A delete that',
+    '  took other records with it cannot be undone.',
     'If someone else changed the record meanwhile, you see',
     '  both versions and choose.',
     'A table without a primary key, and a view, cannot be',
-    '  changed: the bottom line says why.');
-  KeyList: array[0..11, 0..1] of string = (
+    '  changed: "Read only" says why.');
+  KeyList: array[0..12, 0..1] of string = (
     ('Enter', 'open what a value points to'),
     ('Alt+Left', 'back'),
     ('F8', 'table or record'),
     ('F5', 'refresh'),
     ('Ctrl+F', 'find in the table'),
     ('F2', 'change the cell'),
+    ('Ctrl+C', 'copy the value'),
     ('Ctrl+0', 'NULL (no value)'),
     ('Ctrl+S', 'save the record now'),
     ('Ctrl+N', 'new record'),
@@ -144,14 +144,14 @@ begin
   bottom := y;
   for i := 0 to High(KeyList) do
   begin
-    FPage.X := S_(24 + 496 * (i div 6));
-    FPage.Y := bottom + (i mod 6) * S_(22);
+    FPage.X := S_(24 + 496 * (i div 7));
+    FPage.Y := bottom + (i mod 7) * S_(22);
     FPage.Add(ikText, KeyList[i, 0], 0, [isMuted]);
-    FPage.X := S_(24 + 496 * (i div 6) + 130);
+    FPage.X := S_(24 + 496 * (i div 7) + 130);
     FPage.Add(ikText, KeyList[i, 1], 0);
   end;
   FPage.Done;
-  ClientHeight := Max(S_(SheetH), bottom + 6 * S_(22) + S_(20));
+  ClientHeight := Max(S_(SheetH), bottom + 7 * S_(22) + S_(20));
 end;
 
 procedure THelpForm.Keys(Sender: TObject; var Key: Word; Shift: TShiftState);

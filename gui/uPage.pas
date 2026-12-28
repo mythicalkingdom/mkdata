@@ -11,7 +11,8 @@ uses
 
 type
   TItemKind = (ikText, ikButton, ikChip, ikCheck, ikRow, ikLink);
-  TItemStyle = set of (isMuted, isSmall, isHeading, isAccent, isMono, isOn, isBox, isOpen, isShut);   { isOpen, isShut: a heading that folds }
+  TItemStyle = set of (isMuted, isSmall, isHeading, isAccent, isMono, isOn, isBox, isOpen, isShut, isActive, isAlert, isCaution);   { isOpen, isShut: a heading that folds; isActive: a button whose setting
+    is in use; isAlert: a warning that must not be missed; isCaution: a button that says something is held back }
 
   TPageItem = record
     Kind: TItemKind;
@@ -34,8 +35,12 @@ type
   private
     FItems: array of TPageItem;
     FCount, FScroll, FHover, FContent: Integer;
-    FOnItem, FOnContext: TItemEvent;
+    FOnItem, FOnContext, FOnHover: TItemEvent;
+    FMouse: TPoint;                     { where the mouse is, for the thing being dragged }
+    procedure Hovered;
+    function Stacked: Boolean;          { the draggable ones stand one under another }
     procedure DoRedraw(Sender: TObject; B: TBGRABitmap);
+    procedure DrawDrag(B: TBGRABitmap);
     function ItemAt(X, Y: Integer): Integer;
     function FontSize(const style: TItemStyle): Integer;
     function GetItem(i: Integer): TPageItem;
@@ -54,6 +59,8 @@ type
     function DoMouseWheel(Shift: TShiftState; WheelDelta: Integer; MousePos: TPoint): Boolean; override;
   public
     OnPanel: Boolean;                    { the darker ground of mkgui's bars }
+    Framed: Boolean;                     { dropped down over other things: a line around it }
+    Arrow: Boolean;                      { nothing but a small arrow pointing down: where a dragged heading would go }
     X, Y: Integer;                       { where the next item goes }
     Left_: Integer;                      { where a new line starts }
     constructor Create(AOwner: TComponent); override;
@@ -67,6 +74,7 @@ type
     procedure Words(i, cmd2: Integer);
     procedure ClickWords(i: Integer);             { left of the × of a removable item }
     procedure Refuse(i: Integer; const why: string);
+    procedure Mark(i: Integer);                  { shown as chosen }
     { call straight after Add: the item gets a grip and can be dragged among the others that have one }
     procedure Draggable(i, cmd: Integer);
     function GripWidth: Integer;
@@ -81,6 +89,7 @@ type
     property Scroll: Integer read FScroll;
     property OnItem: TItemEvent read FOnItem write FOnItem;
     property OnContext: TItemEvent read FOnContext write FOnContext;   { a right click on an item }
+    property OnHover: TItemEvent read FOnHover write FOnHover;         { the mouse has come onto an item, or left (Cmd 0) }
     { the first item with this text, from number from; -1 none }
     function Find(const s: string; from: Integer = 0): Integer;
     function InView(i: Integer): Boolean;       { the whole of it is inside the control }
@@ -128,6 +137,7 @@ begin
   if isMono in style then Scratch.FontName := 'DejaVu Sans Mono' else Scratch.FontName := Theme.SansName;
   Scratch.FontQuality := fqFineAntialiasing;
   Scratch.FontHeight := FontSize(style);
+  if isAlert in style then Scratch.FontStyle := [fsBold] else Scratch.FontStyle := [];
   Result := Scratch.TextSize(s).cx;
 end;
 
@@ -193,6 +203,11 @@ begin
   FItems[i].WhyNot := why;
 end;
 
+procedure TPage.Mark(i: Integer);
+begin
+  Include(FItems[i].Style, isOn);
+end;
+
 function TPage.GripWidth: Integer;
 begin
   Result := S_(10);
@@ -223,7 +238,11 @@ begin
     begin
       r := FItems[i].R;
       OffsetRect(r, 0, -FScroll);
-      if (Y >= r.Bottom) or ((Y >= r.Top) and (X > (r.Left + r.Right) div 2)) then Inc(Result);
+      if Stacked then
+      begin
+        if Y > (r.Top + r.Bottom) div 2 then Inc(Result);
+      end
+      else if (Y >= r.Bottom) or ((Y >= r.Top) and (X > (r.Left + r.Right) div 2)) then Inc(Result);
     end;
 end;
 
@@ -251,7 +270,12 @@ begin
   from := Point((r.Left + r.Right) div 2, (r.Top + r.Bottom) div 2 - FScroll);
   r := FItems[onto].R;
   to_ := Point((r.Left + r.Right) div 2 - S_(6), (r.Top + r.Bottom) div 2 - FScroll);
-  if after then Inc(to_.X, S_(12));
+  if Stacked then
+  begin
+    Dec(to_.Y, S_(4));
+    if after then Inc(to_.Y, S_(8));
+  end
+  else if after then Inc(to_.X, S_(12));
   MouseDown(mbLeft, [ssLeft], from.X, from.Y);
   MouseMove([ssLeft], to_.X, to_.Y);
   MouseUp(mbLeft, [], to_.X, to_.Y);
@@ -274,6 +298,99 @@ begin
   DiscardBitmap;
 end;
 
+{ the thing in hand, going with the mouse, and a small arrow into the gap it would go to }
+procedure TPage.DrawDrag(B: TBGRABitmap);
+var
+  i, n, px, py, w, h, last: Integer;
+  r, prev: TRect;
+  down: Boolean;
+  it: TPageItem;
+begin
+  down := Stacked;
+  n := 0;
+  last := -1;
+  px := 0;
+  py := 0;
+  prev := Rect(0, 0, 0, 0);
+  for i := 0 to FCount - 1 do
+    if FItems[i].DragCmd <> 0 then
+    begin
+      r := FItems[i].R;
+      OffsetRect(r, 0, -FScroll);
+      if n = FSlot then
+      begin
+        if down then
+        begin
+          if last < 0 then py := r.Top - S_(1) else py := (prev.Bottom + r.Top) div 2;
+          px := r.Left;
+        end
+        else
+        begin
+          px := r.Left - S_(3);
+          py := r.Top;
+        end;
+        last := -2;
+        break;
+      end;
+      Inc(n);
+      prev := r;
+      last := i;
+    end;
+  if last <> -2 then
+    if down then
+    begin
+      px := prev.Left;
+      py := prev.Bottom + S_(1);
+    end
+    else
+    begin
+      px := prev.Right + S_(3);
+      py := prev.Top;
+    end;
+  if down then
+    B.FillPolyAntialias([PointF(px - S_(9), py - S_(5)), PointF(px - S_(1), py), PointF(px - S_(9), py + S_(5))], Pix(Theme.Accent))
+  else
+    B.FillPolyAntialias([PointF(px - S_(5), py - S_(7)), PointF(px + S_(5), py - S_(7)), PointF(px, py + S_(1))], Pix(Theme.Accent));
+  it := FItems[FPress];
+  w := it.R.Width;
+  h := it.R.Height;
+  px := FMouse.X - w div 3;
+  py := FMouse.Y - h div 2;
+  B.FillRoundRectAntialias(px + S_(3), py + S_(4), px + w + S_(3), py + h + S_(4), S_(10), S_(10), PixA(Theme.Shadow, 90));
+  B.FillRoundRectAntialias(px, py, px + w, py + h, S_(10), S_(10), Pix(Theme.AccentSoft));
+  B.RoundRectAntialias(px + 0.5, py + 0.5, px + w - 0.5, py + h - 0.5, S_(10), S_(10), Pix(Theme.Accent), 1);
+  B.FontName := Theme.SansName;
+  B.FontHeight := FontSize(it.Style);
+  B.TextOut(px + S_(9) + GripWidth, py + (h - B.TextSize('Ag').cy) div 2, it.Text, Pix(Theme.Text));
+end;
+
+function TPage.Stacked: Boolean;
+var
+  i, line: Integer;
+begin
+  line := MaxInt;
+  Result := True;
+  for i := 0 to FCount - 1 do
+    if FItems[i].DragCmd <> 0 then
+    begin
+      if FItems[i].R.Top = line then exit(False);
+      line := FItems[i].R.Top;
+    end;
+end;
+
+procedure TPage.Hovered;
+var
+  none: TPageItem;
+begin
+  if not Assigned(FOnHover) then exit;
+  if (FHover >= 0) and (FHover < FCount) then FOnHover(Self, FItems[FHover])
+  else
+  begin
+    none := Default(TPageItem);
+    FOnHover(Self, none);
+  end;
+end;
+
 procedure TPage.DoRedraw(Sender: TObject; B: TBGRABitmap);
 var
   i, ty, cx, cy, bar: Integer;
@@ -283,6 +400,12 @@ var
 begin
   if OnPanel then B.Fill(Pix(Theme.Panel)) else B.Fill(Pix(Theme.Bg));
   B.FontQuality := fqFineAntialiasing;
+  B.FontStyle := [];
+  if Arrow then
+  begin
+    B.FillPolyAntialias([PointF(0, 0), PointF(Width, 0), PointF(Width / 2, Height)], Pix(Theme.Accent));
+    exit;
+  end;
   for i := 0 to FCount - 1 do
   begin
     it := FItems[i];
@@ -296,17 +419,36 @@ begin
       else if i = FHover then col := Theme.Hover
       else if OnPanel then col := Theme.Bg
       else col := Theme.Panel;
-      if FDragging and (i = FPress) then col := Theme.AccentSoft;
+      if isActive in it.Style then col := Theme.Accent;
+      if isCaution in it.Style then
+        if Dark then col := RGBToColor($6B, $4A, $0A) else col := RGBToColor($FF, $D9, $7A);
       B.FillRoundRectAntialias(r.Left, r.Top, r.Right, r.Bottom, S_(10), S_(10), Pix(col));
     end
     else if (i = FHover) and (it.Cmd <> 0) then B.FillRoundRectAntialias(r.Left, r.Top, r.Right, r.Bottom, S_(6), S_(6), Pix(Theme.Hover));
     if isBox in it.Style then B.RectangleAntialias(r.Left + 0.5, r.Top + 0.5, r.Right - 0.5, r.Bottom - 0.5, Pix(Theme.Line), 1);
     if isMono in it.Style then B.FontName := 'DejaVu Sans Mono' else B.FontName := Theme.SansName;
     B.FontHeight := FontSize(it.Style);
+    if isAlert in it.Style then
+    begin
+      { a band right across, in warning colours }
+      if Dark then col := RGBToColor($5A, $22, $24) else col := RGBToColor($FD, $DF, $DA);
+      B.FillRect(0, r.Top - S_(3), Width, r.Bottom + S_(3), Pix(col), dmSet);
+      if Dark then col := RGBToColor($FF, $8A, $80) else col := RGBToColor($B4, $14, $14);
+      B.FillRect(0, r.Top - S_(3), S_(5), r.Bottom + S_(3), Pix(col), dmSet);
+      B.FontStyle := [fsBold];
+    end
+    else B.FontStyle := [];
     if isHeading in it.Style then col := Theme.Accent
     else if (it.WhyNot <> '') or (isMuted in it.Style) then col := Theme.Muted
     else if (isAccent in it.Style) or (it.Kind = ikLink) then col := Theme.Accent
     else col := Theme.Text;
+    if isActive in it.Style then col := Theme.Bg;
+    if isCaution in it.Style then
+      if Dark then col := RGBToColor($FF, $E2, $A0) else col := RGBToColor($5C, $3D, $00);
+    if isAlert in it.Style then
+      if Dark then col := RGBToColor($FF, $B4, $AB) else col := RGBToColor($9B, $10, $10);
+    { what is being dragged has left its place: only a shadow of it stays }
+    if FDragging and Held and (i = FPress) then col := Theme.Line;
     ty := r.Top + (r.Height - B.TextSize('Ag').cy) div 2;
     cx := r.Left;
     if (it.Kind in [ikButton, ikRow]) or (isBox in it.Style) then Inc(cx, S_(10));
@@ -343,35 +485,15 @@ begin
     B.TextOut(cx, ty, it.Text, Pix(col));
     if it.Kind = ikChip then B.TextOut(r.Right - S_(17), ty, '×', Pix(Theme.Muted));
   end;
-  { where the dragged one would land: a bar before the one there, or after the last }
-  if FDragging and Held then
-  begin
-    cx := 0;
-    for i := 0 to FCount - 1 do
-      if FItems[i].DragCmd <> 0 then
-      begin
-        r := FItems[i].R;
-        OffsetRect(r, 0, -FScroll);
-        if cx = FSlot then
-        begin
-          B.FillRectAntialias(r.Left - S_(4), r.Top, r.Left - S_(1), r.Bottom, Pix(Theme.Accent));
-          break;
-        end;
-        Inc(cx);
-        if cx = FSlot then
-          if (i = FCount - 1) or (FItems[i + 1].DragCmd = 0) then
-          begin
-            B.FillRectAntialias(r.Right + S_(1), r.Top, r.Right + S_(4), r.Bottom, Pix(Theme.Accent));
-            break;
-          end;
-      end;
-  end;
+  B.FontStyle := [];
+  if FDragging and Held then DrawDrag(B);
   if FContent > Height then
   begin
     bar := Max(S_(24), Height * Height div FContent);
     cy := (Height - bar) * FScroll div (FContent - Height);
     B.FillRoundRectAntialias(Width - S_(5), cy, Width - S_(1), cy + bar, S_(2), S_(2), PixA(Theme.Muted, 120));
   end;
+  if Framed then B.Rectangle(0, 0, Width, Height, Pix(Theme.Line), dmSet);
 end;
 
 function TPage.ItemAt(X, Y: Integer): Integer;
@@ -395,6 +517,7 @@ begin
     begin
       Cursor := crDrag;
       FSlot := SlotAt(X, Y);
+      FMouse := Point(X, Y);
       DiscardBitmap;
       exit;
     end;
@@ -406,6 +529,7 @@ begin
   begin
     FHover := i;
     DiscardBitmap;
+    Hovered;
   end;
 end;
 
@@ -417,6 +541,7 @@ begin
     FHover := -1;
     DiscardBitmap;
   end;
+  Hovered;
 end;
 
 procedure TPage.MouseUp(Button: TMouseButton; Shift: TShiftState; X, Y: Integer);

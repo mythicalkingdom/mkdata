@@ -64,19 +64,21 @@ There is no list of forbidden words and no beginner's mode. Names are those of t
 
 Counted from the program's start, with a connection set up. A click is a click or a key; typing one value counts as one.
 
+Changed in 0.1.6 (NOTES, "Less on screen"): the choices sit behind one button each, so A10 is 2.
+
 | | Task | At most | What is seen, and why one would click it |
 |---|---|---|---|
 | A1 | see the rows of a table | 2 | the databases as buttons, "Click a database to see its tables"; then the list of tables, and beside it "Choose a table to see its rows" |
 | A2 | open the view used last time | 1 | "Continue where you were", by name |
 | | *from a table on the screen:* | | |
-| A3 | only rows with the value I am looking at | 2 | click the value; under the grid stands "[Only rows with 102]" |
+| A3 | only rows with the value I am looking at | 2 | right click the value; "Only rows with 102" (also at the head of "Filter ▾") |
 | A4 | only rows that contain a text | 2 | the box "find in orders" |
-| A5 | add the customer's phone to the orders | 3 | "[+ Columns, related tables]"; `customers`, "ONE for each row", with the name of this row's customer; `phone` with a box to tick |
-| A6 | add the number of orders to the customers | 3 | the same button; `orders`, "SEVERAL for each row"; "how many (COUNT)" |
-| A7 | from that number to those orders, and back | 1 and 1 | "12 ›" in the cell, and "[Open the 12 rows ›]" under the grid; then "‹ Back" |
+| A5 | add the customer's phone to the orders | 3 | "Columns ▾"; `customers`, "ONE for each row", with the name of this row's customer; "+ phone" |
+| A6 | add the number of orders to the customers | 3 | the same button; `orders`, "SEVERAL for each row"; "+ how many (COUNT)" |
+| A7 | from that number to those orders, and back | 1 and 1 | "12 ›" in the cell; then "‹ Back" |
 | A8 | add something three tables away (the region's manager, on an order) | 5 | each related table shows the next: "▸ regions, through customers.region_id" |
 | A9 | keep this as a named view | 2 | "Save view", a field for the name |
-| A10 | take away a filter, a sort or a related table | 1 | the × on it |
+| A10 | take away a filter, a sort or a related table | 2 | the lit button; the × on it |
 | A11 | use a link the database does not declare | 3 | in the same panel "SUGGESTED", with how well it fits, "[Use this link]"; then its columns |
 | A12 | see the SQL | 0 | it stands under the rows, small |
 | A13 | see the definition of a table | 1 | "Definition", beside "Table" and "Record" |

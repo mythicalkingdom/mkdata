@@ -318,6 +318,26 @@ var
 begin
   FContext.Close;
   item := Default(TPageItem);
+  if Cmd >= CtxOnly then
+  begin
+    item.Ref := FContextRef;
+    item.S := FContextValue.Text;
+    item.N := Ord(FContextValue.State = dsNull);
+    case Cmd of
+      CtxOnly: Act(cmOnly, item);
+      CtxNot: Act(cmNot, item);
+      CtxCopy: Act(cmCopy, item);
+      CtxChange: Act(cmEditCell, item);
+      CtxNull: Act(cmNullCell, item);
+      CtxWhole: Act(cmShowAll, item);
+      CtxOpen:
+        begin
+          item.S := FContextLink;
+          Act(cmOpenLink, item);
+        end;
+    end;
+    exit;
+  end;
   item.S := FContextTable;
   if Cmd = 1 then Act(cmTable, item) else OpenAgain(FTab, FContextTable);
 end;

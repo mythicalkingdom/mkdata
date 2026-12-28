@@ -168,13 +168,13 @@ begin
       Goto_(0, cPhone);
       Key_(VK_F2);
       Check('nothing can be typed then, and why is said', not M.Grid.Editing and Said('look only'));
-      Put_(M.ToolsPage, 'Allow changes…');
+      Put_(M.ToolsPage, 'Read only');
       Check('it asks first', Has(M.PanePage, 'Allow changes to'));
       WholeAndWorded('asking to allow changes');
       Put_(M.PanePage, 'Allow changes');
     end;
     Check('changes allowed, and how they are saved', Pos('Changes allowed · saved when you leave the row', M.Status.LeftText) > 0);
-    Check('the tools for changing are there', (M.ToolsPage.Find('New record') >= 0) and (M.ToolsPage.Find('Delete record') >= 0));
+    Check('no Read only button once changes are allowed', M.ToolsPage.Find('Read only') < 0);
     WholeAndWorded('a table that can be changed');
 
     { a cell, saved by leaving the row }
@@ -195,7 +195,7 @@ begin
       Key_(VK_TAB);
     end;
     Check('not saved while on the row, and said so', (M.State.Edit <> nil) and (Pos('Not saved yet', M.Status.LeftText) > 0)
-      and (M.ToolsPage.Find('Save record') >= 0) and (Stored(2, cPhone) = was2));
+      and (M.SqlPage.Find('Save record') >= 0) and (Stored(2, cPhone) = was2));
     Check('the typed value is shown, marked', M.Grid.Model.CellText(3, cPhone) = EditMark + '999' + sz);
     WholeAndWorded('an unsaved change');
     Snap('editing');
@@ -205,8 +205,10 @@ begin
     Check('Ctrl+Z takes it back', Stored(2, cPhone) = was2);
     Menu(VK_Y, [ssCtrl]);
     Check('Ctrl+Y does it again', Stored(2, cPhone) = '999' + sz);
-    Put_(M.ToolsPage, 'Undo');
-    Check('the Undo tool too', Stored(2, cPhone) = was2);
+    M.Command(mcUndo);
+    Application.ProcessMessages;
+    Answered;
+    Check('Undo from the menu too', Stored(2, cPhone) = was2);
 
     { Esc gives up }
     TypeCell(3, cPhone, '123', VK_TAB);
@@ -263,9 +265,9 @@ begin
 
     { a new record }
     n := M.State.Rows.Count;
-    Put_(M.ToolsPage, 'New record');
+    Menu(VK_N, [ssCtrl]);
     Check('a form for a new record', (M.State.Face = faRecord) and Has(M.RecordPage, 'NEW RECORD') and Has(M.RecordPage, 'needs a value'));
-    Put_(M.ToolsPage, 'Save record');
+    Put_(M.SqlPage, 'Save record');
     Check('refused without what it needs, and the form kept', (M.State.Edit <> nil) and M.State.Edit.IsNew and Said('cannot be left empty'));
     { not every database numbers its records by itself }
     if not M.State.Source.Info('customers').Columns[0].AutoNumber then
@@ -279,11 +281,11 @@ begin
     Put_(M.PanePage, '2  south');
     WholeAndWorded('a new record');
     Snap('new');
-    Put_(M.ToolsPage, 'Save record');
+    Put_(M.SqlPage, 'Save record');
     Check('added, and gone to', (M.State.Edit = nil) and (M.State.Rows.Count = n + 1) and (Stored(M.State.Row, cName) = 'Zed & Co'));
 
     { deleting it: asked first, and Enter does not say yes }
-    Put_(M.ToolsPage, 'Delete record');
+    Menu(VK_DELETE, [ssCtrl]);
     Check('it names what goes', (M.State.Pane = pnDelete) and Has(M.PanePage, 'Zed & Co'));
     Check('nothing points at a new one', Has(M.PanePage, 'No other records point here.'));
     WholeAndWorded('asking to delete');
@@ -291,9 +293,9 @@ begin
     Check('Enter does not delete', M.State.Rows.Count = n + 1);
     Put_(M.PanePage, 'Delete it');
     Check('deleted', (M.State.Rows.Count = n) and Said('Deleted'));
-    Put_(M.ToolsPage, 'Undo');
+    Menu(VK_Z, [ssCtrl]);
     Check('and back again', M.State.Rows.Count = n + 1);
-    Put_(M.ToolsPage, 'Redo');
+    Menu(VK_Y, [ssCtrl]);
     Check('and gone again', M.State.Rows.Count = n);
     Put_(M.ToolsPage, 'Table');
 
@@ -355,11 +357,13 @@ begin
 
     { looking only again }
     OpenShopTable('customers');
-    Put_(M.ToolsPage, 'Look only');
+    M.Command(mcLookOnly);
+    Application.ProcessMessages;
+    Answered;
     Goto_(0, cPhone);
     Key_(VK_F2);
     Check('look only: nothing can be typed', not M.Grid.Editing and (Pos('READ-ONLY', M.Status.LeftText) > 0));
-    Put_(M.ToolsPage, 'Allow changes…');
+    Put_(M.ToolsPage, 'Read only');
     Put_(M.PanePage, 'Allow changes');
 
     { the line goes while a change waits }

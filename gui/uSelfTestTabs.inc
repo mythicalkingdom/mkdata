@@ -72,7 +72,7 @@ begin
   Check('with a database open, a new tab is one visible click away', M.TabBar.Visible and (ItemOf(M.TabBar, '+ New tab') >= 0));
   Check('the tabs stand beside the menu', (M.TabBar.Top = M.Menu_.Top) and (M.TabBar.Left >= M.Menu_.Width));
   Click(M.SidePage, 'orders');
-  Click(M.LinesPage, '+ Sort');
+  Drop(cmAddSort);
   Click(M.PanePage, 'total');
   first := M.State.View.Table;
   Check('a sorted table in the first tab', (first = 'orders') and (Length(M.State.View.Order) = 1));

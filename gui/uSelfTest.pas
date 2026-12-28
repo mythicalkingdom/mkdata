@@ -125,6 +125,77 @@ begin
   Check('V1 nothing runs past the edge', ok);
 end;
 
+function CellPoint(r, c: Integer; out rc: TRect): Boolean;
+begin
+  Result := M.Grid.Visible and M.Grid.CellRect(r, c, rc) and (rc.Right <= M.Grid.Width) and (rc.Bottom <= M.Grid.Height);
+  Check('the cell to click is in view', Result);
+end;
+
+{ a drop-down of the query lines, opened by its button; left as it is when it is open already }
+procedure Drop(cmd: Integer);
+var
+  i: Integer;
+begin
+  if (cmd = cmPanel) and M.State.PanelOpen then exit;
+  if (cmd = cmAddFilter) and (M.State.Pane = pnPickColumn) then exit;
+  if (cmd = cmAddSort) and (M.State.Pane = pnPickSort) then exit;
+  i := 0;
+  while (i < M.LinesPage.Count) and not ((M.LinesPage.Items[i].Cmd = cmd) and (M.LinesPage.Items[i].Kind = ikButton)) do Inc(i);
+  Check('the button of the drop-down is there', M.LinesPage.Visible and (i < M.LinesPage.Count));
+  if i >= M.LinesPage.Count then exit;
+  Check('the button of the drop-down is in view', M.LinesPage.InView(i));
+  M.LinesPage.ClickItem(i);
+  Application.ProcessMessages;
+  Inc(Steps);
+  Wait;
+end;
+
+{ what is in effect, in the words the drop-downs and the tips use }
+function FilterSaid(const part: string): Boolean;
+var
+  i: Integer;
+  all: string;
+begin
+  all := '';
+  for i := 0 to High(M.State.View.Filter) do all := all + FilterText(M.State.Source, M.State.View.Table, M.State.View.Filter[i]) + #10;
+  if M.State.View.AnyText <> '' then all := all + 'find "' + M.State.View.AnyText + '"';
+  Result := Pos(part, all) > 0;
+end;
+
+function SortSaid(const part: string): Boolean;
+var
+  i: Integer;
+  all: string;
+begin
+  all := '';
+  for i := 0 to High(M.State.View.Order) do all := all + SortWords(M.State, i) + ' ';
+  Result := Pos(part, all) > 0;
+end;
+
+{ a right click on a cell, and the entry so many down in its menu }
+procedure CellChoice(r, c, down: Integer);
+var
+  rc: TRect;
+  key: Word;
+  i: Integer;
+begin
+  if not CellPoint(r, c, rc) then exit;
+  TGridPeek(M.Grid).MouseDown(mbRight, [ssRight], rc.Left + S_(14), (rc.Top + rc.Bottom) div 2);
+  Application.ProcessMessages;
+  Inc(Steps);
+  Check('a right click on a cell offers what can be done with it', M.Context.Visible);
+  for i := 1 to down do
+  begin
+    key := VK_DOWN;
+    M.Context.HandleKey(key);
+  end;
+  key := VK_RETURN;
+  M.Context.HandleKey(key);
+  Application.ProcessMessages;
+  Inc(Steps);
+  Wait;
+end;
+
 { V1, V2: in view, with words.  lists: the thing is in a long list, where scrolling to it is allowed }
 function Click(p: TPage; const text: string; const after: string = ''): Boolean;
 var
@@ -136,7 +207,7 @@ begin
   Result := i >= 0;
   Check('there is "' + text + '" to click', Result);
   if not Result then exit;
-  lists := (p = M.SidePage) or (p = M.PanelPage) or (p = M.DefPage) or (p = M.RecordPage);
+  lists := (p = M.SidePage) or (p = M.PanelPage) or (p = M.ShownPage) or (p = M.DefPage) or (p = M.RecordPage);
   if lists then p.ScrollTo(i);
   Check('"' + text + '" is in view', p.InView(i) and (p.Left >= 0) and (p.Left + p.Width <= M.ClientWidth)
     and (p.Top + p.Height <= M.ClientHeight));
@@ -146,11 +217,6 @@ begin
   Wait;
 end;
 
-function CellPoint(r, c: Integer; out rc: TRect): Boolean;
-begin
-  Result := M.Grid.Visible and M.Grid.CellRect(r, c, rc) and (rc.Right <= M.Grid.Width) and (rc.Bottom <= M.Grid.Height);
-  Check('the cell to click is in view', Result);
-end;
 
 procedure PressGrid(x, y: Integer);
 begin
@@ -282,11 +348,12 @@ procedure Drag(const what, onto: string; after: Boolean);
 var
   i, k: Integer;
 begin
-  i := M.LinesPage.Find(what);
-  k := M.LinesPage.Find(onto);
+  Drop(cmAddSort);
+  i := M.PanePage.Find(what);
+  k := M.PanePage.Find(onto);
   Check('there is "' + what + '" to drag onto "' + onto + '"', (i >= 0) and (k >= 0));
   if (i < 0) or (k < 0) then exit;
-  M.LinesPage.DragItem(i, k, after);
+  M.PanePage.DragItem(i, k, after);
   Application.ProcessMessages;
   Wait;
 end;
@@ -300,10 +367,10 @@ begin
   OpenShopTable('orders');
   Check('A1 in 2 steps', Steps <= 2);
   Check('A1 the rows are there', M.Grid.Visible and (M.State.Rows.Count = 700) and (Pos('Row 1 of 700 in orders', M.Status.LeftText) > 0));
-  Check('V3 the lines say what is shown', Has(M.LinesPage, 'orders: 8 of 8') and Has(M.LinesPage, 'customer › name')
-    and Has(M.LinesPage, 'none, all rows shown') and Has(M.LinesPage, 'the order of the key'));
+  Check('V3 one button each for columns, filter and sort, none of them in use', Has(M.LinesPage, 'Columns 11 ▾')
+    and Has(M.LinesPage, 'Filter ▾') and Has(M.LinesPage, 'Sort ▾'));
   Check('V3 whether it can be changed, and why not', (Pos('READ-ONLY · this connection is set to look only', M.Status.LeftText) > 0) = ShopDb);
-  Check('the value line is never empty', Has(M.ValuePage, 'id = '));
+  Check('no line under the rows while there is nothing to say', not M.ValuePage.Visible);
   Check('the find field and the table filter field are on the window', InWindow(M.FindField) and (M.FindField.Parent.Top < M.LinesPage.Top + M.LinesPage.Height));
   Snap('table');
 
@@ -312,10 +379,13 @@ begin
   c := Column('customer_id');
   ClickCell(1, c);
   cust := M.State.Rows.Value(0, c).Text;
-  Check('the line says what the value is', Has(M.ValuePage, 'customer_id = ' + cust) and Has(M.ValuePage, 'foreign key: points to customers.id'));
-  Click(M.ValuePage, 'Only rows with ' + cust);
+  Check('the tip says what the value is', (Pos('customer_id', M.HintOf(0, c)) = 1) and (Pos(cust, M.HintOf(0, c)) > 0)
+    and (Pos('customers.id', M.HintOf(0, c)) > 0));
+  Steps := 0;
+  CellChoice(1, c, 1);                        { "Only rows with …" is the first }
   Check('A3 in 2 steps', Steps <= 2);
-  Check('A3 filtered', (M.State.Rows.Count < 700) and (M.State.Rows.Count > 0) and Has(M.LinesPage, 'customer_id = ' + cust));
+  Check('A3 filtered', (M.State.Rows.Count < 700) and (M.State.Rows.Count > 0) and FilterSaid('customer_id = ' + cust)
+    and Has(M.LinesPage, 'Filter (1) ▾'));
   for r := 0 to M.State.Rows.Count - 1 do
   begin
     Arrive(r);
@@ -328,58 +398,67 @@ begin
 
   { A10: take it away with its ×, in 1 }
   Steps := 0;
-  Click(M.LinesPage, 'customer_id = ' + cust);
-  Check('A10 in 1 step', Steps <= 1);
+  Drop(cmAddFilter);
+  Click(M.PanePage, 'customer_id = ' + cust);
+  Check('A10 in 2 steps, and the drop-down stays', (Steps <= 2) and (M.State.Pane = pnPickColumn));
   Check('A10 the filter is gone', M.State.Rows.Count = 700);
 
   { a title sorts: upwards, downwards, the usual order; the × of the sort line too }
   c := Column('ordered');
   ClickCell(0, c);
-  Check('sorted upwards', (Length(M.State.View.Order) = 1) and not M.State.View.Order[0].Desc and Has(M.LinesPage, 'ordered, oldest first'));
+  Check('sorted upwards', (Length(M.State.View.Order) = 1) and not M.State.View.Order[0].Desc and SortSaid('ordered, oldest first'));
+  Check('a sort in use lights its button', Has(M.LinesPage, 'Sort (1) ▾'));
   ClickCell(0, c);
-  Check('sorted downwards', (Length(M.State.View.Order) = 1) and M.State.View.Order[0].Desc and Has(M.LinesPage, 'ordered, newest first'));
-  Click(M.LinesPage, 'ordered, newest first');
+  Check('sorted downwards', (Length(M.State.View.Order) = 1) and M.State.View.Order[0].Desc and SortSaid('ordered, newest first'));
+  M.State.Pane := pnNone;
+  M.ShowAll;
+  Wait;
+  Drop(cmAddSort);
+  Click(M.PanePage, 'ordered, newest first');
   Check('A10 the sort is gone', Length(M.State.View.Order) = 0);
 
-  { the Sort line has its own button, and its name does the same }
+  { the sort from its drop-down, which stays for more; a click on a key's words turns it round }
+  M.State.Pane := pnNone;
+  M.ShowAll;
+  Wait;
   Steps := 0;
-  Click(M.LinesPage, 'Sort (ORDER BY)');
-  Check('the name of the line opens its choices', Has(M.PanePage, 'Sort by which column?'));
-  Click(M.PanePage, 'Close');
-  Steps := 0;
-  Click(M.LinesPage, '+ Sort');
+  Drop(cmAddSort);
   Click(M.PanePage, 'paid');
-  Check('the rows follow the column picked', (Length(M.State.View.Order) = 1) and Has(M.LinesPage, 'paid, smallest first'));
-  Click(M.PanePage, 'largest first');
+  Check('the rows follow the column picked', (Length(M.State.View.Order) = 1) and SortSaid('paid, smallest first'));
+  i := ItemOf(M.PanePage, 'paid, smallest first');
+  Check('the key stands at the head of the drop-down', i >= 0);
+  if i >= 0 then M.PanePage.ClickWords(i);
+  Application.ProcessMessages;
+  Wait;
+  Inc(Steps);
   Check('sorted in 3 steps', (Steps <= 3) and M.State.View.Order[0].Desc);
-  Click(M.LinesPage, '+ Sort');
   Click(M.PanePage, 'ordered');
-  Check('a second column sorts within the first', (Length(M.State.View.Order) = 2) and Has(M.LinesPage, 'then ordered, oldest first')
+  Check('a second column sorts within the first', (Length(M.State.View.Order) = 2) and SortSaid('then ordered, oldest first')
     and (M.State.Rows.ValueOf(0, ColRef('paid')).Text = '1')
     and (M.State.Rows.ValueOf(0, ColRef('ordered')).Text <= M.State.Rows.ValueOf(1, ColRef('ordered')).Text));
-  Click(M.PanePage, 'Close');
-  Click(M.LinesPage, 'then ordered, oldest first');
-  Click(M.LinesPage, 'paid, largest first');
+  Click(M.PanePage, 'then ordered, oldest first');
+  Click(M.PanePage, 'paid, largest first');
   Check('each is taken away with its ×', Length(M.State.View.Order) = 0);
+  Click(M.PanePage, 'Close');
 
   { the same built by clicking titles: each adds, turns, then leaves the others }
   ClickCell(0, Column('paid'));
-  Check('one column: no number, no Clear sort', (TitleText(M.State, Column('paid')) = 'paid ↑') and (ItemOf(M.LinesPage, 'Clear sort') < 0));
+  Check('one column: no number, no Clear sort', (TitleText(M.State, Column('paid')) = 'paid ↑') and (ItemOf(M.PanePage, 'Clear sort') < 0));
   ClickCell(0, Column('ordered'));
-  Check('a second title adds to the sort', (Length(M.State.View.Order) = 2) and Has(M.LinesPage, 'then ordered, oldest first'));
+  Check('a second title adds to the sort', (Length(M.State.View.Order) = 2) and SortSaid('then ordered, oldest first'));
   Check('the titles are numbered', (TitleText(M.State, Column('paid')) = 'paid ↑1') and (TitleText(M.State, Column('ordered')) = 'ordered ↑2'));
   ClickCell(0, Column('paid'));
   Check('again turns it, in its place', (Length(M.State.View.Order) = 2) and M.State.View.Order[0].Desc and not M.State.View.Order[1].Desc);
   Snap('sorted');
   Check('a numbered title has its room', M.Grid.Model.ColWidth(Column('paid')) >= 7 * 8 + 34);
   ClickCell(0, Column('paid'));
-  Check('a third time takes out that one only', (Length(M.State.View.Order) = 1) and Has(M.LinesPage, 'ordered, oldest first'));
+  Check('a third time takes out that one only', (Length(M.State.View.Order) = 1) and SortSaid('ordered, oldest first'));
   ClickCell(0, Column('total'));
   { the order of precedence is changed by dragging on the Sort line }
   ClickCell(0, Column('paid'));
   Check('three to start with', Keys3 = 'ordered total paid');
   Drag('then paid, smallest first', 'ordered, oldest first', False);
-  Check('dragged to the front', (Keys3 = 'paid ordered total') and Has(M.LinesPage, 'paid, smallest first then ordered, oldest first'));
+  Check('dragged to the front', (Keys3 = 'paid ordered total') and SortSaid('paid, smallest first then ordered, oldest first'));
   Drag('paid, smallest first', 'then total, smallest first', True);
   Check('dragged to the end', Keys3 = 'ordered total paid');
   Drag('ordered, oldest first', 'then total, smallest first', True);
@@ -390,13 +469,16 @@ begin
   Check('Back undoes a drag', Keys3 = 'ordered total paid');
   WholeAndWorded('three sorts');
   Snap('dragged');
-  Click(M.LinesPage, 'Clear sort');
-  Check('Clear sort takes all away', (Length(M.State.View.Order) = 0) and Has(M.LinesPage, 'the order of the key'));
+  Drop(cmAddSort);
+  Click(M.PanePage, 'Clear sort');
+  Check('Clear sort takes all away', (Length(M.State.View.Order) = 0) and Has(M.LinesPage, 'Sort ▾'));
   Click(M.ToolsPage, '‹ Back');
   Check('and Back brings them again', Length(M.State.View.Order) = 3);
-  Click(M.LinesPage, 'Clear sort');
-  Click(M.LinesPage, 'Filter (WHERE)');
-  Check('so does the name of the Filter line', Has(M.PanePage, 'Filter by which column?'));
+  Drop(cmAddSort);
+  Click(M.PanePage, 'Clear sort');
+  Click(M.PanePage, 'Close');
+  Drop(cmAddFilter);
+  Check('the filter drop-down asks for a column', Has(M.PanePage, 'Filter by which column?'));
   Click(M.PanePage, 'Close');
   Check('the SQL takes one line', (M.SqlPage.Height <= S_(28)) and (M.SqlPage.ContentHeight <= M.SqlPage.Height));
 
@@ -406,9 +488,11 @@ begin
   if M.Grid.Visible then
   begin
     ClickCell(0, c);       { sorts; take it away again }
-    Click(M.LinesPage, ColTitle(M.State.Source, M.State.View.Columns[c]) + ', smallest first');
+    Drop(cmAddSort);
+    Click(M.PanePage, ColTitle(M.State.Source, M.State.View.Columns[c]) + ', smallest first');
+    Click(M.PanePage, 'Close');
   end;
-  Click(M.LinesPage, '+ Filter');
+  Drop(cmAddFilter);
   Click(M.PanePage, 'paid');
   i := ItemOf(M.PanePage, 'is one of');
   Check('a short list of values is offered to tick', (i >= 0) and (M.PanePage.AllText <> ''));
@@ -418,7 +502,7 @@ begin
       Click(M.PanePage, M.PanePage.Items[i].Text);
       break;
     end;
-  Check('the rows follow the tick', (M.State.Rows.Count < 700) and Has(M.LinesPage, 'paid = no'));
+  Check('the rows follow the tick', (M.State.Rows.Count < 700) and FilterSaid('paid = no'));
   Snap('filter');
   Click(M.PanePage, 'Close');
   c := Column('total');
@@ -432,7 +516,7 @@ begin
   TypeIn(M.ValueField, 'abc');
   Check('a wrong value is said so', Has(M.PanePage, '"abc" is not a number'));
   TypeIn(M.ValueField, '100');
-  Check('the typed filter holds', Has(M.LinesPage, 'total > 100'));
+  Check('the typed filter holds', FilterSaid('total > 100'));
   Click(M.PanePage, 'Close');
 
   { A4: rows that contain a text, in 2 }
@@ -440,19 +524,19 @@ begin
   Steps := 1;                                  { the click into the field }
   TypeIn(M.FindField, 'birch ltd');
   Check('A4 in 2 steps', Steps <= 2);
-  Check('A4 found', (M.State.Rows.Count > 0) and (M.State.Rows.Count < 700) and Has(M.LinesPage, 'find "birch ltd"'));
+  Check('A4 found', (M.State.Rows.Count > 0) and (M.State.Rows.Count < 700) and FilterSaid('find "birch ltd"'));
 
   { A5: the customer's phone beside the orders, in 3 }
   OpenShopTable('orders');
   lines := Keys;
   Steps := 0;
-  Click(M.LinesPage, '+ Columns, related tables');
+  Drop(cmPanel);
   Check('the panel shows the relative with this row as the example', Has(M.PanelPage, 'ONE for each row') and Has(M.PanelPage, 'many-to-one')
     and Has(M.PanelPage, 'order 4313 → ') and Has(M.PanelPage, 'foreign key orders.customer_id → customers.id'));
-  Check('the panel''s find field is on the window', InWindow(M.PanelFind) and (M.PanelFind.Parent.Left >= M.PanelPage.Left));
+  Check('the panel''s find field is on the window', InWindow(M.PanelFind) and (M.PanelFind.Parent.Left >= M.ShownPage.Left));
   WholeAcross(M.PanelPage);
   Snap('panel');
-  Click(M.PanelPage, 'phone', '▾ customers');
+  Click(M.PanelPage, '+ phone', '▾ customers');
   Check('A5 in 3 steps', Steps <= 3);
   Check('A5 the column is there', Column('customer › phone') >= 0);
   Check('A5 the lines are the same', Keys = lines);
@@ -460,10 +544,10 @@ begin
   { A8: three tables away, in 5 }
   OpenShopTable('orders');
   Steps := 0;
-  Click(M.LinesPage, '+ Columns, related tables');
+  Drop(cmPanel);
   Click(M.PanelPage, '▸ regions, through customers.region_id');
   Click(M.PanelPage, '▸ employees, as manager');
-  Click(M.PanelPage, 'name', '▾ employees, as manager');
+  Click(M.PanelPage, '+ name', '▾ employees, as manager');
   Check('A8 in 5 steps', Steps <= 5);
   Check('A8 the region''s manager is there', Column('customer › region › manager › name') >= 0);
   Check('A8 the lines are the same', M.State.Rows.Count = 700);
@@ -472,8 +556,8 @@ begin
   OpenShopTable('customers');
   lines := Keys;
   Steps := 0;
-  Click(M.LinesPage, '+ Columns, related tables');
-  Click(M.PanelPage, 'how many (COUNT)', '▾ orders');
+  Drop(cmPanel);
+  Click(M.PanelPage, '+ how many (COUNT)', '▾ orders');
   Check('A6 in 3 steps', Steps <= 3);
   c := Column('orders: how many');
   Check('A6 the number is there, the lines the same', (c >= 0) and (Keys = lines));
@@ -493,20 +577,18 @@ begin
     Click(M.ToolsPage, '‹ Back');
     Check('A7 back in 1 step', Steps <= 1);
     Check('A7 the same place', (M.State.View.Table = 'customers') and (M.State.Row = 1) and (M.State.Col = c));
-    ClickCell(2, c);
-    Check('the same is in words under the grid', Has(M.ValuePage, 'Open the ' + IntToStr(n) + ' rows ›'));
   end;
 
   { A11: a link the database does not declare, in 3 }
   OpenShopTable('orders');
   Steps := 0;
-  Click(M.LinesPage, '+ Columns, related tables');
+  Drop(cmPanel);
   Check('A11 it says how well it fits', Has(M.PanelPage, 'SUGGESTED') and Has(M.PanelPage, 'payments tried have such order row'));
   i := ItemOf(M.PanelPage, 'SUGGESTED');
   if i >= 0 then M.PanelPage.ScrollTo(i);
   Snap('suggested');
   Click(M.PanelPage, 'Use this link', 'SUGGESTED');
-  Click(M.PanelPage, 'how many (COUNT)', '▾ payments');
+  Click(M.PanelPage, '+ how many (COUNT)', '▾ payments');
   Check('A11 in 3 steps', Steps <= 3);
   Check('A11 the column is there, the lines the same', (Column('payments: how many') >= 0) and (M.State.Rows.Count = 700));
   Check('A11 the link is remembered', Pos('payments.order_no', GetSetting(LinkStore + '.links.used', '')) > 0);
@@ -552,10 +634,10 @@ var
   first: string;
 begin
   OpenShopTable('orders');
-  Click(M.LinesPage, '+ Columns, related tables');
+  Drop(cmPanel);
   Check('the other side of the lines is offered in one step', Has(M.PanelPage, 'products (through order_lines)')
     and Has(M.PanelPage, 'many-to-many') and Has(M.PanelPage, 'each counted once'));
-  Click(M.PanelPage, 'how many (COUNT)', '▾ products (through order_lines)');
+  Click(M.PanelPage, '+ how many (COUNT)', '▾ products (through order_lines)');
   c := Column('products: how many');
   Check('its number stands as a column', c >= 0);
   if c < 0 then exit;
@@ -574,7 +656,7 @@ var
   rows, titles: Integer;
 begin
   OpenShopTable('orders');
-  Click(M.LinesPage, '+ Filter');
+  Drop(cmAddFilter);
   Click(M.PanePage, 'paid');
   Click(M.PanePage, 'Close');
   M.State.SetFilter(ColRef('paid'), foIs, [DbValue('0')]);
@@ -654,13 +736,22 @@ begin
   Click(M.SidePage, 'stock_value');
   Check('V4 read-only view', Pos('a view, made from other tables', M.Status.LeftText) > 0);
   Click(M.ToolsPage, 'Table');
-  Click(M.LinesPage, '+ Columns, related tables');
+  Drop(cmPanel);
   Check('no links is said so', Has(M.PanelPage, 'No links from or to stock_value are declared'));
 
   { V6: terms with their plain words }
   OpenShopTable('orders');
-  Click(M.LinesPage, '+ Columns, related tables');
-  Check('V6 terms', Has(M.LinesPage, 'Filter (WHERE)') and Has(M.LinesPage, 'Sort (ORDER BY)') and Has(M.PanelPage, 'many-to-one')
+  Drop(cmPanel);
+  M.State.SetFilter(ColRef('paid'), foIs, [DbValue('0')]);
+  M.State.AddSort(ColRef('total'), False);
+  M.ShowAll;
+  Wait;
+  Drop(cmAddFilter);
+  Check('V6 terms: WHERE', Has(M.PanePage, 'In effect (WHERE)'));
+  Drop(cmAddSort);
+  Check('V6 terms: ORDER BY', Has(M.PanePage, 'Sorted now (ORDER BY)'));
+  Drop(cmPanel);
+  Check('V6 terms', Has(M.PanelPage, 'many-to-one')
     and Has(M.PanelPage, 'one-to-many') and Has(M.PanelPage, 'how many (COUNT)') and Has(M.PanelPage, '(SUM)'));
 
   { V7: what does not fit says so }
@@ -669,12 +760,9 @@ begin
   M.State.SetFilter(ColRef('id'), foNotEmpty, []);
   M.ShowAll;
   Wait;
-  i := -1;
-  for c := 0 to M.LinesPage.Count - 1 do
-    if (Pos('+', M.LinesPage.Items[c].Text) = 1) and (Pos(' more', M.LinesPage.Items[c].Text) > 0) then i := c;
-  Check('V7 filters that do not fit are counted', (Length(M.State.View.Filter) >= 8) and (i >= 0) and M.LinesPage.InView(i));
-  if i >= 0 then M.LinesPage.ClickItem(i);
-  Check('V7 and shown when asked for', Has(M.LinesPage, 'note has a value'));
+  Drop(cmAddFilter);
+  Check('V7 many filters: counted on the button, all listed in the drop-down', (Length(M.State.View.Filter) >= 8)
+    and Has(M.LinesPage, 'Filter (' + IntToStr(Length(M.State.View.Filter)) + ') ▾') and Has(M.PanePage, 'note has a value'));
   Check('V7 columns beyond the edge are marked', Has(M.LinesPage, 'more columns to the right'));
 end;
 
@@ -694,14 +782,14 @@ var
 begin
   { one row for each of the several: the full join said the other way round }
   OpenShopTable('orders');
-  Click(M.LinesPage, '+ Columns, related tables');
+  Drop(cmPanel);
   Click(M.PanelPage, 'One row for each order_lines row');
   Check('one row for each line, with its order', (M.State.View.Table = 'order_lines') and (Column('order › ordered') >= 0)
     and Has(M.LinesPage, 'one row for each order_lines row'));
 
   { a suggestion refused stays away }
   OpenShopTable('orders');
-  Click(M.LinesPage, '+ Columns, related tables');
+  Drop(cmPanel);
   Click(M.PanelPage, 'Not related', 'SUGGESTED');
   Check('refused, and remembered', not Has(M.PanelPage, 'SUGGESTED') and (Pos('payments.order_no', GetSetting(LinkStore + '.links.refused', '')) > 0));
 
@@ -709,11 +797,13 @@ begin
   OpenShopTable('orders');
   c := Column('ordered');
   ClickCell(0, c);
-  Click(M.LinesPage, 'ordered, oldest first');
-  Click(M.LinesPage, '+ Filter');
+  Drop(cmAddSort);
+  Click(M.PanePage, 'ordered, oldest first');
+  Click(M.PanePage, 'Close');
+  Drop(cmAddFilter);
   Click(M.PanePage, 'ordered');
   Click(M.PanePage, 'this year');
-  Check('this year', (Has(M.LinesPage, 'ordered this year')) and (M.State.Rows.Count < 700));
+  Check('this year', (FilterSaid('ordered this year')) and (M.State.Rows.Count < 700));
 
   { the keys repeat what is on the screen; Back returns to the same place }
   OpenShopTable('orders');
@@ -728,6 +818,7 @@ begin
   Press(VK_LEFT, [ssAlt]);
   Settle;                        { a database sends the rows again: under load that is not at once }
   Check('Alt+Left goes back to the same row and scroll place', (M.State.View.Table = 'orders') and (M.State.Row = 199) and (M.Grid.TopRow = top) and (top > 1));
+  if (M.State.Row <> 199) or (M.Grid.TopRow <> top) then WriteLn('  row ', M.State.Row, ' top ', M.Grid.TopRow, ' was ', top);
   n := M.State.Row;
   Press(VK_F8);
   i := Ord(M.State.Face);
@@ -745,7 +836,7 @@ var
 begin
   ok := True;
   worded := True;
-  for p in [M.ToolsPage, M.LinesPage, M.ValuePage, M.SqlPage, M.PanePage] do
+  for p in [M.ToolsPage, M.LinesPage, M.ValuePage, M.SqlPage] do
     if p.Visible then
       for i := 0 to p.Count - 1 do
       begin
@@ -777,7 +868,7 @@ begin
   if M.ClientHeight = S_(800) then Check('V8 the rows keep 65 %', h >= 65);
   ClickCell(1, Column('customer › name'));
   WholeAndWorded('a related value');
-  Click(M.LinesPage, '+ Columns, related tables');
+  Drop(cmPanel);
   WholeAndWorded('the panel open');
   { the find field does not lie over a tool }
   right := 0;
@@ -790,8 +881,10 @@ begin
   end;
   Check('the find field covers no tool', M.FindField.Parent.Left >= right);
   Check('the panel''s list starts below its find field', M.PanelPage.Top >= M.PanelFind.Parent.Top + M.PanelFind.Parent.Height);
-  Check('the lines name at least one filter', Has(M.LinesPage, 'paid = no'));
+  Check('the filter button says two are in use', Has(M.LinesPage, 'Filter (2) ▾'));
 end;
+
+{$I uSelfTestLayout.inc}
 
 {$I uSelfTestDb.inc}
 
@@ -986,6 +1079,7 @@ begin
     AcrossLines;
     More;
     Room;
+    Layout;
   end;
   { changing comes last: the shop is not as loaded afterwards }
   for size := 0 to 1 do
@@ -1054,7 +1148,7 @@ begin
   f.Command(mcDark);
   Check('dark is remembered', Dark and (GetSetting('dark', '') = '1'));
   OpenShopTable('orders');
-  Click(M.LinesPage, '+ Columns, related tables');
+  Drop(cmPanel);
   Snap('dark');
   f.Command(mcDark);
   Check('light again', (not Dark) and (GetSetting('dark', '') = '0'));

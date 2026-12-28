@@ -163,12 +163,12 @@ var
 begin
   Click(M.SidePage, 'customers');
   Settle;
-  Click(M.LinesPage, '+ Columns, related tables');
+  Drop(cmPanel);
   Settle;
   Check(kind + ': several are offered as numbers', Has(M.PanelPage, 'SEVERAL for each row') and Has(M.PanelPage, '125 rows'));
-  Click(M.PanelPage, 'how many (COUNT)', '▾ orders');
+  Click(M.PanelPage, '+ how many (COUNT)', '▾ orders');
   Settle;
-  Click(M.PanelPage, 'total of total (SUM)', '▾ orders');
+  Click(M.PanelPage, '+ total of total (SUM)', '▾ orders');
   Settle;
   c := Column('orders: how many');
   Check(kind + ': the number is there, the lines the same', (c >= 0) and (M.State.Rows.Count = 40) and (CellAt(1, c) = '125 ›')
@@ -186,7 +186,7 @@ begin
   M.State.SetFilter(M.State.View.Columns[c], foAtLeast, [DbValue(total)]);
   M.ShowAll;
   Settle;
-  Check(kind + ': filtered by a total', (M.State.Rows.Count >= 1) and (M.State.Rows.Count < 40) and Has(M.LinesPage, 'of 40 rows'));
+  Check(kind + ': filtered by a total', (M.State.Rows.Count >= 1) and (M.State.Rows.Count < 40) and (Pos('40 without the filter', M.Status.LeftText) > 0));
   lines := Program_(conn, password, Source.SqlText(M.State.View));
   Check(kind + ': A12 with related columns, the same rows', Length(lines) = M.State.Rows.Count);
   M.State.RemoveFilter(0);
@@ -219,11 +219,11 @@ begin
   c := Column('customer_id');
   ClickCell(1, c);
   Settle;
-  Check(kind + ': the line says where a key leads', Has(M.ValuePage, 'customers Customer 2') or Has(M.ValuePage, 'customers 2 Customer 2'));
+  Check(kind + ': the line says where a key leads', Pos('customers.id', M.HintOf(0, c)) > 0);
   ClickCell(1, c, True);
   Settle;
   Check(kind + ': a click on › opens the record', (M.State.Face = faRecord) and (M.State.View.Table = 'customers')
-    and Has(M.RecordPage, 'Customer 2') and Has(M.LinesPage, 'id = 2'));
+    and Has(M.RecordPage, 'Customer 2') and FilterSaid('id = 2'));
   Click(M.ToolsPage, '‹ Back');
   Settle;
   Check(kind + ': back to the orders', (M.State.View.Table = 'orders') and (M.State.Face = faTable));
@@ -237,7 +237,7 @@ begin
   Click(M.SidePage, 'orders');
   Settle;
   Check(kind + ': nothing guessed is used unasked', Column('payments: how many') < 0);
-  Click(M.LinesPage, '+ Columns, related tables');
+  Drop(cmPanel);
   Settle;
   Check(kind + ': suggested, and checked against the data', Has(M.PanelPage, 'SUGGESTED') and Has(M.PanelPage, 'payments.order_id = orders.id')
     and Has(M.PanelPage, '8 of 10 payments tried have such order row'));
@@ -245,7 +245,7 @@ begin
   Settle;
   Check(kind + ': taken into use', Has(M.PanelPage, 'your link: payments.order_id → orders.id'));
   Check(kind + ': no word about missing keys where one is declared', not Has(M.PanelPage, 'declares no foreign keys'));
-  Click(M.PanelPage, 'how many (COUNT)', '▾ payments');
+  Click(M.PanelPage, '+ how many (COUNT)', '▾ payments');
   Settle;
   c := Column('payments: how many');
   Check(kind + ': its numbers', (c >= 0) and (CellAt(1, c) = '1 ›') and (CellAt(9, c) = '0') and (M.State.Rows.Count = 5000));
@@ -253,10 +253,10 @@ begin
   { 8 orders have a payment, the other 4,992 have none }
   Click(M.PanelPage, 'with some', '▾ payments');
   Settle;
-  Check(kind + ': only rows with some', (M.State.Rows.Count = 8) and Has(M.LinesPage, 'payments: at least one'));
+  Check(kind + ': only rows with some', (M.State.Rows.Count = 8) and FilterSaid('payments: at least one'));
   Click(M.PanelPage, 'with none', '▾ payments');
   Settle;
-  Check(kind + ': only rows with none', (M.State.Rows.Count = 4992) and Has(M.LinesPage, 'payments: none'));
+  Check(kind + ': only rows with none', (M.State.Rows.Count = 4992) and FilterSaid('payments: none'));
   Click(M.PanelPage, 'with none', '▾ payments');
   Settle;
   Check(kind + ': the same button again shows all', (M.State.Rows.Count = 5000) and (Length(M.State.View.Filter) = 0));
@@ -305,7 +305,7 @@ var
 begin
   Click(M.SidePage, 'shipments');
   Settle;
-  Click(M.LinesPage, '+ Columns, related tables');
+  Drop(cmPanel);
   Settle;
   Click(M.PanelPage, 'Link another table...');
   Settle;
@@ -324,7 +324,7 @@ begin
     and (Pos('*', M.State.UsedLinkKeys) = 1));
   Click(M.ToolsPage, '‹ Back');
   Settle;
-  Click(M.LinesPage, '+ Columns, related tables');
+  Drop(cmPanel);
   Settle;
   Check(kind + ': and offered as a relative', Has(M.PanelPage, 'your link: shipments.ref → orders.id'));
   { the "one" side: all six shipments have their order }
@@ -356,7 +356,7 @@ begin
   Settle;
   c := Column('ref');
   Check(kind + ': back at the rows', (M.State.Face = faTable) and (c >= 0));
-  Click(M.LinesPage, '+ Columns, related tables');
+  Drop(cmPanel);
   Settle;
   Click(M.PanelPage, 'All links...');
   Click(M.SidePage, 'orders');
@@ -415,15 +415,15 @@ begin
   { only the rows with the value one is looking at; the statement gives the same }
   c := Column('customer_id');
   ClickCell(1, c);
-  Click(M.ValuePage, 'Only rows with 2');
+  CellChoice(1, c, 1);
   Settle;
-  Check(kind + ': filtered', (M.State.Rows.Count = 125) and Has(M.LinesPage, '125 of 5,000 rows'));
+  Check(kind + ': filtered', (M.State.Rows.Count = 125) and (Pos('of 125 in orders (5,000 without', M.Status.LeftText) > 0));
   sql := Source.SqlText(M.State.View);
   Check(kind + ': A12 the statement gives those rows', RowsOf(sql) = 125);
-  Click(M.LinesPage, 'customer_id = 2');
+  Drop(cmAddFilter);
+  Click(M.PanePage, 'customer_id = 2');
   Settle;
 
-  Click(M.LinesPage, '+ Filter');
   Click(M.PanePage, 'paid');
   Settle;
   Check(kind + ': the values to tick arrive', Has(M.PanePage, 'no 3,334') and Has(M.PanePage, 'yes 1,666'));
@@ -431,24 +431,26 @@ begin
   Settle;
   Check(kind + ': ticked', (M.State.Rows.Count = 1666) and (CellAt(1, Column('paid')) = 'yes'));
   Click(M.PanePage, 'Close');
-  Click(M.LinesPage, '+ Sort');
+  Drop(cmAddSort);
   Click(M.PanePage, 'total');
-  Click(M.PanePage, 'largest first');
+  M.PanePage.ClickWords(ItemOf(M.PanePage, 'total, smallest first'));
+  Application.ProcessMessages;
   Settle;
   Check(kind + ': sorted and filtered', Pos('499', CellAt(1, Column('total'))) = 1);
   shown := CellAt(1, Column('id'));
   lines := Program_(conn, password, Source.SqlText(M.State.View));
   Check(kind + ': A12 psql or sqlite3 gives the same rows', (Length(lines) = 1666) and (lines[0].Split('|')[0] = shown)
     and (lines[1].Split('|')[0] = CellAt(2, Column('id'))) and (lines[29].Split('|')[0] = CellAt(30, Column('id'))));
-  Click(M.ToolsPage, 'Refresh');
+  M.Command(mcRefresh);
+  Application.ProcessMessages;
   Settle;
   Check(kind + ': the same after asking again', CellAt(1, Column('id')) = shown);
   Snap('db-' + kind);
 
-  Click(M.LinesPage, '+ Columns, related tables');
+  Drop(cmPanel);
   Settle;
   Check(kind + ': the panel shows the relative', Has(M.PanelPage, 'ONE for each row') and Has(M.PanelPage, 'foreign key orders.customer_id → customers.id'));
-  Click(M.PanelPage, 'note');
+  Click(M.ShownPage, 'note');
   Settle;
   Check(kind + ': a column taken away', Column('note') < 0);
   Click(M.PanelHead, '×');
@@ -618,7 +620,7 @@ begin
   Check('the other schema has its heading', Has(M.SidePage, 'extra (schema)') and (ItemOf(M.SidePage, 'extra.parts') < 0));
   Click(M.SidePage, 'parts', 'extra  (schema)');
   Settle;
-  Check('a table there goes by its own name', Has(M.LinesPage, 'parts: 2 of 2') and not Has(M.LinesPage, 'extra.parts')
+  Check('a table there goes by its own name', Has(M.LinesPage, 'Columns 2 ▾') and (Pos('extra.parts', M.Status.LeftText) = 0)
     and (Pos('Row 1 of 1 in parts', M.Status.LeftText) > 0));
   Check('the statement keeps the schema', Has(M.SqlPage, 'from extra.parts'));
   Click(M.ToolsPage, 'Definition');
@@ -629,7 +631,7 @@ begin
   Click(M.SidePage, 'orders', 'extra  (schema)');
   Settle;
   Check('a name in another schema is still recognised', Pos('extra.bins.part_id>extra.parts.id', Suggested_) > 0);
-  Check('a name that two have keeps its schema', Has(M.LinesPage, 'extra.orders: 1 of 1'));
+  Check('a name that two have keeps its schema', Pos('in extra.orders', M.Status.LeftText) > 0);
   Click(M.SidePage, 'orders');
   Settle;
   { a schema shuts and opens }
@@ -681,7 +683,7 @@ begin
   Settle;
   Check('two columns: both show that they lead on', (CellAt(1, Column('order_id')) = '1 ›') and (CellAt(1, Column('line')) = '2 ›')
     and (CellAt(3, Column('order_id')) = '2 ›'));
-  Click(M.LinesPage, '+ Columns, related tables');
+  Drop(cmPanel);
   Settle;
   Check('the panel names both', Has(M.PanelPage, 'checks (order_id, line) → lines (order_id, line)'));
   { declared, and the other table has a name column: it is there from the start }
@@ -694,7 +696,7 @@ begin
   M.State.Col := Column('line');
   M.ShowAll;
   Settle;
-  Check('the value pane says where it leads', Has(M.ValuePage, 'points to lines (order_id, line)'));
+  Check('the value pane says where it leads', Pos('lines (order_id, line)', M.HintOf(M.State.Row, M.State.Col)) > 0);
   M.OpenCell;
   Settle;
   Check('and opens that one line', (M.State.View.Table = 'lines') and (M.State.Rows.Count = 1) and Has(M.RecordPage, 'item 2'));
@@ -702,7 +704,7 @@ begin
   { by hand: the first column does not tell a row apart, so the other is asked for }
   Click(M.SidePage, 'stock');
   Settle;
-  Click(M.LinesPage, '+ Columns, related tables');
+  Drop(cmPanel);
   Settle;
   Click(M.PanelPage, 'Link another table...');
   Settle;
@@ -794,7 +796,7 @@ begin
   Settle;
   Click(M.SidePage, 'books');
   Settle;
-  Click(M.LinesPage, '+ Columns, related tables');
+  Drop(cmPanel);
   Settle;
   Check('no declared keys: said, with what is done instead', Has(M.PanelPage, 'declares no foreign keys') and Has(M.PanelPage, 'SUGGESTED'));
   Fresh;

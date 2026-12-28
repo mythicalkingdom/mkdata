@@ -9,6 +9,7 @@ uses
 
 procedure BuildPanelHead(p: TPage);
 procedure BuildPanel(p: TPage; st: TAppState; const find: string);
+procedure BuildShown(p: TPage; st: TAppState; const find: string);
 procedure BuildLinksPage(p: TPage; st: TAppState);
 procedure BuildRecord(p: TPage; st: TAppState);
 procedure BuildDefinition(p: TPage; st: TAppState; const find: string);
@@ -179,17 +180,17 @@ begin
   end;
 end;
 
-procedure Tick(p: TPage; st: TAppState; const text: string; const ref: TColRef);
+{ a column that can be added, one to a line; one that is shown already is listed on the left instead }
+function Tick(p: TPage; st: TAppState; const text: string; const ref: TColRef): Boolean;
 var
   i: Integer;
-  style: TItemStyle;
 begin
-  style := [];
-  if FindColumn(st.View, ref) >= 0 then style := [isOn];
-  if p.X + p.WidthOf(ikCheck, text) > p.Width - S_(10) then p.NewLine(23);
-  i := p.Add(ikCheck, text, cmToggleRef, style);
+  Result := FindColumn(st.View, ref) < 0;
+  if not Result then exit;
+  if p.X > p.Left_ then p.NewLine(23);
+  i := p.Add(ikRow, '+ ' + text, cmToggleRef);
   p.ArgRef(i, ref);
-  p.Gap(10);
+  p.X := p.Items[i].R.Right;
 end;
 
 { the columns of a table: its name first, its key last; the first few, and the rest behind "▸ n more" }
@@ -222,14 +223,14 @@ begin
   all := st.AllColumns.IndexOf(key) >= 0;
   shown := 0;
   for k := 0 to High(order) do
-    if all or (k < few) or (Length(path) = 0) and (FindColumn(st.View, PathRef(path, t.Columns[order[k]].Name)) >= 0) then
+    if all or (Length(path) = 0) or (k < few) then
     begin
       Tick(p, st, t.Columns[order[k]].Name, PathRef(path, t.Columns[order[k]].Name));
       Inc(shown);
     end;
   if shown < Length(order) then
   begin
-    if p.X + S_(90) > p.Width then p.NewLine(23);
+    if p.X > p.Left_ then p.NewLine(23);
     i := p.Add(ikLink, '▸ ' + IntToStr(Length(order) - shown) + ' more', cmMoreColumns);
     p.Arg(i, 0, key);
   end;
@@ -521,6 +522,52 @@ begin
   Result := True;
 end;
 
+function ColumnNames(st: TAppState; const table: string): TStringArray;
+var
+  t: TTableInfo;
+  i: Integer;
+begin
+  t := st.Source.Info(table);
+  Result := nil;
+  SetLength(Result, Length(t.Columns));
+  for i := 0 to High(t.Columns) do Result[i] := t.Columns[i].Name;
+end;
+
+{ the left-hand list: what is shown, in order.  Dragged into another order, or taken away with its ×.  While something
+  is looked for only those that match are listed, and they are not dragged: the places between them would not be true }
+procedure BuildShown(p: TPage; st: TAppState; const find: string);
+var
+  i, k: Integer;
+  title: string;
+begin
+  p.Clear;
+  p.OnPanel := True;
+  p.Left_ := S_(10);
+  p.X := p.Left_;
+  p.Add(ikText, 'SHOWN, drag to reorder', 0, [isHeading, isSmall]);
+  p.NewLine(22);
+  if Length(st.View.Columns) > 1 then
+  begin
+    p.Add(ikButton, 'Keep only the first', cmHideAll, [isSmall]);
+    p.NewLine(24);
+  end;
+  for i := 0 to High(st.View.Columns) do
+  begin
+    title := ColTitle(st.Source, st.View.Columns[i]);
+    if (find <> '') and (Pos(LowerCase(find), LowerCase(title)) = 0) then continue;
+    k := p.Add(ikChip, title, cmToggleRef);
+    p.Arg(k, i);
+    p.ArgRef(k, st.View.Columns[i]);
+    if st.View.Columns[i].Formula <> '' then p.Words(k, cmCalc) else p.Words(k, cmNoop);
+    if (Length(st.View.Columns) > 1) and (find = '') then p.Draggable(k, cmMoveCol);
+    p.NewLine(27);
+  end;
+  p.NewLine(4);
+  k := p.Add(ikButton, '+ Calculated', cmCalc);
+  p.ArgRef(k, ColRef(''));
+  p.Done;
+end;
+
 procedure BuildPanel(p: TPage; st: TAppState; const find: string);
 var
   root: string;
@@ -548,11 +595,25 @@ begin
     Muted(p, 'This database declares no foreign keys. mkdata suggests links from names and checks them against the data.');
     p.NewLine(8);
   end;
+  p.Add(ikText, 'ADD', 0, [isHeading, isSmall]);
+  p.NewLine(22);
   p.Add(ikText, TableLabel(st.Source, root), 0);
   p.Gap;
   p.Add(ikText, 'this table', 0, [isMuted, isSmall]);
   p.NewLine(24);
-  ColumnTicks(p, st, root, nil, 6);
+  n := 0;
+  for s in ColumnNames(st, root) do
+    if FindColumn(st.View, ColRef(s)) < 0 then Inc(n);
+  if n = 0 then Muted(p, 'all its columns are shown')
+  else
+  begin
+    if n > 1 then
+    begin
+      p.Add(ikButton, 'Add all ' + IntToStr(n), cmShowAllCols, [isSmall]);
+      p.NewLine(24);
+    end;
+    ColumnTicks(p, st, root, nil, 6);
+  end;
   all := Branches(st, root, nil);
   { the ways across go-betweens do not make the panel so full that everything is shut }
   direct := 0;
@@ -896,7 +957,7 @@ begin
   p.Left_ := S_(10);
   p.X := p.Left_;
   p.Y := S_(8);
-  p.Add(ikText, 'COLUMNS AND RELATED TABLES', 0, [isHeading, isSmall]);
+  p.Add(ikText, 'COLUMNS', 0, [isHeading, isSmall]);
   p.X := p.Width - S_(36);
   p.Add(ikButton, '×', cmPanelClose);
   p.Done;
@@ -934,7 +995,7 @@ begin
   p.NewLine(30);
   if st.Why <> '' then
   begin
-    p.Add(ikText, st.Why, 0, [isAccent]);
+    p.Add(ikText, st.Why, 0, [isAlert]);
     p.NewLine(24);
   end;
   bottom := p.Y;

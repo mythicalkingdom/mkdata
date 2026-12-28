@@ -102,6 +102,9 @@ type
     procedure RemoveSort(i: Integer);
     procedure AddSort(const ref: TColRef; desc: Boolean);    { after the others; a column already there is turned }
     procedure FlipSort(i: Integer);
+    procedure MoveColumn(from, to_: Integer);                { the columns as they are shown }
+    procedure KeepFirstColumn;
+    procedure ShowAllColumns;                                { the table's own that are not shown, after the rest }
     procedure MoveSort(from, to_: Integer);                  { to another place in the order of precedence }
     { ---- "Group by" ---- }
     procedure AddGroup(const ref: TColRef);          { a date is taken by month to begin with }
@@ -748,6 +751,42 @@ procedure TAppState.FlipSort(i: Integer);
 begin
   Push;
   View.Order[i].Desc := not View.Order[i].Desc;
+  Refresh_;
+end;
+
+procedure TAppState.MoveColumn(from, to_: Integer);
+var
+  ref, at: TColRef;
+begin
+  if (from = to_) or (from < 0) or (from > High(View.Columns)) or (to_ < 0) or (to_ > High(View.Columns)) then exit;
+  Push;
+  at := View.Columns[Col];
+  ref := View.Columns[from];
+  Delete(View.Columns, from, 1);
+  Insert(ref, View.Columns, to_);
+  { the cell one was on goes with its column }
+  Col := FindColumn(View, at);
+  Refresh_;
+end;
+
+procedure TAppState.KeepFirstColumn;
+begin
+  if Length(View.Columns) < 2 then exit;
+  Push;
+  SetLength(View.Columns, 1);
+  Col := 0;
+  Refresh_;
+end;
+
+procedure TAppState.ShowAllColumns;
+var
+  t: TTableInfo;
+  c: TDbColumn;
+begin
+  Push;
+  t := Source.Info(View.Table);
+  for c in t.Columns do
+    if FindColumn(View, ColRef(c.Name)) < 0 then ToggleColumn(Source, View, ColRef(c.Name));
   Refresh_;
 end;
 

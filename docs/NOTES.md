@@ -438,3 +438,16 @@ Asked for by the owner.
 * `json()` gives text (objects and arrays as JSON); `number()` makes a number of it, NULL if it is not one. `->` and `->>` are read as `json()`. A SQLite text that is not JSON gives NULL; PostgreSQL and MariaDB say what is wrong.
 * `split_part` is the one function SQLite lacks. `add_days` and date `+`, `-` give a date without the time.
 * The text in the formula box is written back only when the tab changes: writing it on every redraw let a late key event undo typing (found by typing with xdotool; the self test sets the text whole and did not see it).
+
+## Less on screen (0.1.6, 2026-12-28)
+
+* The owner: "everything visible" was overstated; too much on screen makes things hard to find. A function stays visible, its variations sit behind it.
+* Columns, Filter and Sort are one button each, with a drop-down that stays open until a press elsewhere or Esc. Columns has two lists, shown (dragged to reorder) and to add (one to a line): ticks would not do for tables of several dozen columns.
+* A filter or sort in use lights its button and counts; what it is, is in the drop-down and in the tip over the button. No lines are spent on it.
+* The line and buttons under the rows are gone: right click on a cell (only, not, copy, change, NULL, open), the tip over a cell (type, whole value, where a link leads), Edit menu. A line appears there only for a warning or an unsaved value, and a warning is bold on a red band.
+* A double click opens the record (it used to edit). Changing: type, F2, the right click menu, or in the record.
+* "Allow changes…" is an amber "Read only" button, also where nothing can be written at all; its tip says why.
+* Save record and Give up changes stand beside Export, only while something waits. New and delete are in the Record menu; Refresh and Look only in View.
+* Taking a filter away is two steps now (was one, A10), and "only rows with this value" two (right click, choose).
+* The tip is drawn by mkdata (the system's hint cut long lines off). The drop-downs are controls over the grid, shut by an input handler of the application.
+* Windows gives the keys to the first box ("find table") when the control that had them is hidden, and also when nothing has them: in the record view Ctrl+Delete and Ctrl+Z then did nothing. Whatever is about to be hidden hands the focus to the grid or the toolbar first (`LetGo`). Linux does not show this; the self test found it on Windows.

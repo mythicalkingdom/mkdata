@@ -135,7 +135,7 @@ begin
   else if c.Kind <> dkText then FState.CheckText(ColRef(c.Name), typed, v);
   if FState.Why = '' then exit;
   Key := 0;
-  BuildValue(FValue, FState);
+  ShowSelection;
   FStatus.LeftText := FState.Why;
 end;
 
