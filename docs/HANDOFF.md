@@ -38,7 +38,7 @@ mkdata and mkcalc now share one list of connections (NOTES). To look at once on 
 
 **Next, to discuss first (the owner, 2026-12-27):** how much is shown on screen. Too many buttons make things hard to find; a function stays visible, but its variations (such as "only rows with / without") may be grouped behind a dropdown.
 
-**Calculated columns are built** (2026-12-27), committed, not pushed or released (NOTES, "Calculated columns").
+**Calculated columns are built** (2026-12-27), committed and pushed, not released (NOTES, "Calculated columns").
 
 **0.1.5 is released** (2026-12-27): exported text is always quoted.
 
