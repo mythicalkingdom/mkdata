@@ -421,7 +421,7 @@ begin
   sql := Source.SqlText(M.State.View);
   Check(kind + ': A12 the statement gives those rows', RowsOf(sql) = 125);
   Drop(cmAddFilter);
-  Click(M.PanePage, 'customer_id = 2');
+  Click(M.ShownPage, 'customer_id = 2');
   Settle;
 
   Click(M.PanePage, 'paid');
@@ -430,10 +430,10 @@ begin
   Click(M.PanePage, 'yes  1,666');
   Settle;
   Check(kind + ': ticked', (M.State.Rows.Count = 1666) and (CellAt(1, Column('paid')) = 'yes'));
-  Click(M.PanePage, 'Close');
+  Click(M.PanelHead, '×');
   Drop(cmAddSort);
   Click(M.PanePage, 'total');
-  M.PanePage.ClickWords(ItemOf(M.PanePage, 'total, smallest first'));
+  M.ShownPage.ClickWords(ItemOf(M.ShownPage, 'total, smallest first'));
   Application.ProcessMessages;
   Settle;
   Check(kind + ': sorted and filtered', Pos('499', CellAt(1, Column('total'))) = 1);

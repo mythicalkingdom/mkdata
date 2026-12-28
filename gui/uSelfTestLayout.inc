@@ -70,6 +70,22 @@ begin
   i := M.LinesPage.Find('Sort (1) ▾');
   Check('the sort button is lit', (i >= 0) and (isActive in M.LinesPage.Items[i].Style));
 
+  { the filter and the sort are laid out as the columns are: in effect on the left, what to add on the right }
+  M.State.AddSort(ColRef('ordered'), True);
+  M.ShowAll;
+  Wait;
+  for c in [cmAddFilter, cmAddSort] do
+  begin
+    Drop(c);
+    if c = cmAddSort then Snap('drop-sort') else Snap('drop-filter');
+    Check('the title bar has nothing to scroll', M.PanelHead.ContentHeight <= M.PanelHead.Height);
+    Check('two sides under one title', M.PanelHead.Visible and M.ShownPage.Visible and M.PanePage.Visible
+      and (M.ShownPage.Left + M.ShownPage.Width = M.PanePage.Left) and (M.ShownPage.Height = M.PanePage.Height)
+      and (M.ShownPage.Top = M.PanePage.Top) and Has(M.PanePage, 'ADD'));
+    Click(M.PanelHead, '×');
+    Check('both shut with the ×', not M.PanelHead.Visible and not M.ShownPage.Visible and not M.PanePage.Visible);
+  end;
+
   { a warning is not to be missed }
   M.State.Why := 'something was refused';
   M.ShowAll;

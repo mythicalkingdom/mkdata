@@ -36,7 +36,7 @@ mkdata and mkcalc now share one list of connections (NOTES). To look at once on 
 
 **0.1.2 is released** (2026-12-27): tabs, a Windows installer, and in 0.1.2 the fix for opening a database from the list. To try on Windows: an SQLite file, PostgreSQL and MariaDB databases, TLS if used, and "keep the password".
 
-**Less on screen (0.1.6, 2026-12-28):** Columns, Filter and Sort are buttons with drop-downs; see NOTES. The owner is having others try it: wait for what they say.
+**Less on screen (0.1.6, 0.1.7, 2026-12-28):** Columns, Filter and Sort are buttons with drop-downs, all three two-sided; see NOTES. The owner is having others try it: wait for what they say.
 
 **Calculated columns are built** (2026-12-27), released in 0.1.6 (NOTES, "Calculated columns").
 

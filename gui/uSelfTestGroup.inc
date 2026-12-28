@@ -166,7 +166,7 @@ begin
       Click(M.PanePage, M.PanePage.Items[i].Text);
       break;
     end;
-  Click(M.PanePage, 'Close');
+  Click(M.PanelHead, '×');
   Settle;
   said := said + GroupsNow;
   lines := M.State.Source.Groups(M.State.View, GroupsShown, more, pending, why);

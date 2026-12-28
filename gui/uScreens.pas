@@ -158,6 +158,7 @@ procedure BuildSide(p: TPage; st: TAppState; const find: string);
 procedure BuildTools(p: TPage; st: TAppState);
 procedure BuildLines(p: TPage; st: TAppState);
 { field: where a field for typing a value is wanted; empty: none }
+procedure BuildInEffect(p: TPage; st: TAppState);
 procedure BuildPane(p: TPage; st: TAppState; out field, title: TRect);
 function SortWords(st: TAppState; i: Integer): string;
 procedure BuildValue(p: TPage; st: TAppState);
@@ -598,54 +599,59 @@ begin
   p.Done;
 end;
 
-{ the filters there are: a click on the words changes one, on its × takes it away }
-procedure FiltersInEffect(p: TPage; st: TAppState);
-var
-  i: Integer;
-
-  procedure Chip(const s: string; n: Integer; words: Boolean);
-  var
-    k: Integer;
-  begin
-    if (p.X > p.Left_) and (p.X + p.WidthOf(ikChip, s) > p.Width - S_(8)) then p.NewLine(26);
-    k := p.Add(ikChip, s, cmRemoveFilter);
-    p.Arg(k, n);
-    if words then p.Words(k, cmEditFilter);
-    p.Gap(6);
-  end;
-
-begin
-  if (Length(st.View.Filter) = 0) and (st.View.AnyText = '') then exit;
-  p.Add(ikText, 'In effect (WHERE)', 0, [isHeading]);
-  p.NewLine(26);
-  for i := 0 to High(st.View.Filter) do Chip(FilterText(st.Source, st.View.Table, st.View.Filter[i]), i, True);
-  if st.View.AnyText <> '' then Chip('find "' + st.View.AnyText + '"', -1, False);
-  p.NewLine(34);
-end;
-
-{ the sort, first key first: a click turns one round, dragging changes which comes first }
-procedure SortInEffect(p: TPage; st: TAppState);
+{ the left side of the filter and the sort drop-downs, as SHOWN is of the columns: what is in effect, one to a line.
+  A click on the words changes a filter or turns a sort key round, the × takes it away, and sort keys are dragged }
+procedure BuildInEffect(p: TPage; st: TAppState);
 var
   i, k: Integer;
+
+  procedure Head(const s: string);
+  begin
+    p.Add(ikText, s, 0, [isHeading, isSmall]);
+    p.NewLine(22);
+  end;
+
 begin
-  if Length(st.View.Order) = 0 then exit;
-  p.Add(ikText, 'Sorted now (ORDER BY)', 0, [isHeading]);
-  p.NewLine(26);
-  for i := 0 to High(st.View.Order) do
+  p.Clear;
+  p.OnPanel := True;
+  p.Left_ := S_(10);
+  p.X := p.Left_;
+  if st.Pane in [pnPickSort, pnSort] then
   begin
-    if (p.X > p.Left_) and (p.X + p.WidthOf(ikChip, SortWords(st, i)) + p.GripWidth > p.Width - S_(8)) then p.NewLine(26);
-    k := p.Add(ikChip, SortWords(st, i), cmRemoveSort);
-    p.Arg(k, i);
-    p.Words(k, cmFlipSort);
-    if Length(st.View.Order) > 1 then p.Draggable(k, cmMoveSort);
-    p.Gap(6);
-  end;
-  if Length(st.View.Order) > 1 then
+    if Length(st.View.Order) > 1 then Head('SORTED (ORDER BY), drag to reorder') else Head('SORTED (ORDER BY)');
+    if Length(st.View.Order) = 0 then p.Add(ikText, 'not sorted yet', 0, [isMuted]);
+    if Length(st.View.Order) > 1 then
+    begin
+      p.Add(ikButton, 'Clear sort', cmClearSort, [isSmall]);
+      p.NewLine(24);
+    end;
+    for i := 0 to High(st.View.Order) do
+    begin
+      k := p.Add(ikChip, SortWords(st, i), cmRemoveSort);
+      p.Arg(k, i);
+      p.Words(k, cmFlipSort);
+      if Length(st.View.Order) > 1 then p.Draggable(k, cmMoveSort);
+      p.NewLine(27);
+    end;
+  end
+  else
   begin
-    if p.X + p.WidthOf(ikButton, 'Clear sort') > p.Width - S_(8) then p.NewLine(26);
-    p.Add(ikButton, 'Clear sort', cmClearSort);
+    Head('IN EFFECT (WHERE)');
+    if (Length(st.View.Filter) = 0) and (st.View.AnyText = '') then p.Add(ikText, 'none, all rows shown', 0, [isMuted]);
+    for i := 0 to High(st.View.Filter) do
+    begin
+      k := p.Add(ikChip, Cut(FilterText(st.Source, st.View.Table, st.View.Filter[i]), 34), cmRemoveFilter);
+      p.Arg(k, i);
+      p.Words(k, cmEditFilter);
+      p.NewLine(27);
+    end;
+    if st.View.AnyText <> '' then
+    begin
+      k := p.Add(ikChip, Cut('find "' + st.View.AnyText + '"', 34), cmRemoveFilter);
+      p.Arg(k, -1);
+    end;
   end;
-  p.NewLine(34);
+  p.Done;
 end;
 
 procedure BuildCalc(p: TPage; st: TAppState; out field, title: TRect); forward;
@@ -735,7 +741,8 @@ begin
       end;
     pnPickColumn:
       begin
-        FiltersInEffect(p, st);
+        p.Add(ikText, 'ADD', 0, [isHeading, isSmall]);
+        p.NewLine(22);
         { the cell one is on comes first: the quickest filter there is }
         if (st.Face = faTable) and (st.Rows.Count > 0) and (Length(st.View.Columns) > 0) then
         begin
@@ -770,11 +777,11 @@ begin
         for c in t.Columns do Choice(c.Name, cmPickColumn, ColRef(c.Name));
         for ref in st.View.Columns do
           if (Length(ref.Path) > 0) or (ref.Formula <> '') then Choice(ColTitle(st.Source, ref), cmPickColumn, ref);
-        Choice('Close', cmPaneClose, ColRef(''));
       end;
     pnPickSort:
       begin
-        SortInEffect(p, st);
+        p.Add(ikText, 'ADD', 0, [isHeading, isSmall]);
+        p.NewLine(22);
         p.Add(ikText, 'Sort by which column?', 0, [isMuted]);
         p.NewLine(26);
         t := st.Source.Info(st.View.Table);
@@ -791,7 +798,6 @@ begin
             for i := 0 to High(st.View.Order) do
               if SameRef(st.View.Order[i].Ref, ref) then p.Mark(p.Count - 1);
           end;
-        Choice('Close', cmPaneClose, ColRef(''));
       end;
     pnColumnMenu:
       begin
@@ -873,7 +879,6 @@ begin
           p.Add(ikText, st.Why, 0, [isAccent]);
           p.NewLine(24);
         end;
-        p.Add(ikButton, 'Close', cmPaneClose);
       end;
   end;
   p.Done;

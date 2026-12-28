@@ -5,19 +5,19 @@ query to build first. In the spirit of Alpha Four and Adminer, going further wit
 
 Mainly for **PostgreSQL**, then **MariaDB**; also SQLite files. Free Pascal, Lazarus / LCL, with the look of its siblings mkwrite and mkcalc.
 
-**Version 0.1.6 (2026-12-28), for Linux and Windows.** PostgreSQL and MariaDB databases and SQLite files can be opened, browsed and changed: filter, sort, search, records, table definitions, related information, saved views, the SQL always shown; editing, adding and deleting with undo, once changes have been allowed for a database.
+**Version 0.1.7 (2026-12-28), for Linux and Windows.** PostgreSQL and MariaDB databases and SQLite files can be opened, browsed and changed: filter, sort, search, records, table definitions, related information, saved views, the SQL always shown; editing, adding and deleting with undo, once changes have been allowed for a database.
 
 ## Installing
 
 On Debian 13 or a system like it, download the package from [Releases](https://github.com/mythicalkingdom/mkdata/releases) (or build it, below) and install it:
 
 ```sh
-sudo apt install ./mkdata_0.1.6_amd64.deb
+sudo apt install ./mkdata_0.1.7_amd64.deb
 ```
 
 That puts mkdata in the menu under Office. The client libraries of the databases you use (`libpq5`, `libmariadb3`, `libsqlite3-0`) and `libsecret-1-0` for keeping passwords are recommended by the package, so `apt` brings them.
 
-On **Windows** (64 bit), download `mkdata-0.1.6-setup.exe` from Releases and run it. It brings the database libraries and installs for the current user. It is not signed, so SmartScreen may warn: "More info", "Run anyway". It has been tried on Windows 11 ([installer/README.md](installer/README.md)).
+On **Windows** (64 bit), download `mkdata-0.1.7-setup.exe` from Releases and run it. It brings the database libraries and installs for the current user. It is not signed, so SmartScreen may warn: "More info", "Run anyway". It has been tried on Windows 11 ([installer/README.md](installer/README.md)).
 
 ## First steps
 

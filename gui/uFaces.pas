@@ -7,7 +7,7 @@ interface
 uses
   Classes, SysUtils, Math, uPage, uTheme, uDataSource, uViews, uState, uScreens, uRowModel, uEdit;
 
-procedure BuildPanelHead(p: TPage);
+procedure BuildPanelHead(p: TPage; const title: string);
 procedure BuildPanel(p: TPage; st: TAppState; const find: string);
 procedure BuildShown(p: TPage; st: TAppState; const find: string);
 procedure BuildLinksPage(p: TPage; st: TAppState);
@@ -950,14 +950,14 @@ begin
 end;
 
 { above the list: it does not scroll; the find field lies on it }
-procedure BuildPanelHead(p: TPage);
+procedure BuildPanelHead(p: TPage; const title: string);
 begin
   p.Clear;
   p.OnPanel := True;
   p.Left_ := S_(10);
   p.X := p.Left_;
   p.Y := S_(8);
-  p.Add(ikText, 'COLUMNS', 0, [isHeading, isSmall]);
+  p.Add(ikText, title, 0, [isHeading, isSmall]);
   p.X := p.Width - S_(36);
   p.Add(ikButton, '×', cmPanelClose);
   p.Done;

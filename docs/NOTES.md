@@ -451,3 +451,4 @@ Asked for by the owner.
 * Taking a filter away is two steps now (was one, A10), and "only rows with this value" two (right click, choose).
 * The tip is drawn by mkdata (the system's hint cut long lines off). The drop-downs are controls over the grid, shut by an input handler of the application.
 * Windows gives the keys to the first box ("find table") when the control that had them is hidden, and also when nothing has them: in the record view Ctrl+Delete and Ctrl+Z then did nothing. Whatever is about to be hidden hands the focus to the grid or the toolbar first (`LetGo`). Linux does not show this; the self test found it on Windows.
+* Filter and Sort are laid out as Columns is (2026-12-28, the owner): title and ×, what is in effect on the left, one to a line, a divider, what to add on the right. Their Close buttons are gone.

@@ -901,12 +901,13 @@ var
   at: TPoint;
   wide, h, i, half: Integer;
   r: TRect;
-  columns: Boolean;
+  columns, split: Boolean;
 begin
   columns := onTable and FState.PanelOpen;
-  FPanelHead.Visible := columns;
+  split := dropped and (FState.Pane in [pnPickColumn, pnFilter, pnPickSort, pnSort]);
+  FPanelHead.Visible := columns or split;
   FPanelP.Visible := columns;
-  FShownP.Visible := columns;
+  FShownP.Visible := columns or split;
   FPanelFind.Parent.Visible := columns;
   FPanelFind.Visible := columns;
   if columns then
@@ -918,7 +919,7 @@ begin
     FPanelP.Framed := True;
     FShownP.Framed := True;
     FPanelHead.SetBounds(at.X, at.Y, wide, S_(66));
-    BuildPanelHead(FPanelHead);
+    BuildPanelHead(FPanelHead, 'COLUMNS');
     FShownP.SetBounds(at.X, at.Y + S_(66), half, S_(30));
     BuildShown(FShownP, FState, Trim(FPanelFind.Text));
     FPanelP.SetBounds(at.X + half, at.Y + S_(66), wide - half, S_(30));
@@ -939,26 +940,43 @@ begin
   end;
   if not dropped then exit;
   FPaneP.Framed := True;
-  case FState.Pane of
-    pnColumnMenu:
-      begin
-        wide := S_(240);
-        at := Point(FGrid.Left, FGrid.Top + S_(28));
-        for i := 0 to High(FState.View.Columns) do
-          if SameRef(FState.View.Columns[i], FState.PaneRef) and FGrid.CellRect(0, i, r) then
-            at := Point(FGrid.Left + r.Left, FGrid.Top + r.Bottom);
-        at.X := Max(0, Min(at.X, ClientWidth - wide - S_(8)));
-      end;
-    pnPickSort, pnSort:
-      begin
-        wide := Min(S_(480), ClientWidth - x0 - S_(16));
-        at := UnderButton(cmAddSort, wide);
-      end;
-  else
-    wide := Min(S_(520), ClientWidth - x0 - S_(16));
-    at := UnderButton(cmAddFilter, wide);
+  wide := Min(S_(520), ClientWidth - x0 - S_(16));
+  at := UnderButton(cmAddFilter, wide);
+  if FState.Pane = pnColumnMenu then
+  begin
+    wide := S_(240);
+    at := Point(FGrid.Left, FGrid.Top + S_(28));
+    for i := 0 to High(FState.View.Columns) do
+      if SameRef(FState.View.Columns[i], FState.PaneRef) and FGrid.CellRect(0, i, r) then
+        at := Point(FGrid.Left + r.Left, FGrid.Top + r.Bottom);
+    at.X := Max(0, Min(at.X, ClientWidth - wide - S_(8)));
   end;
-  PlacePane(at.X, at.Y, wide, bottom - at.Y - S_(4));
+  if not split then
+  begin
+    PlacePane(at.X, at.Y, wide, bottom - at.Y - S_(4));
+    exit;
+  end;
+  { the filter and the sort are laid out as the columns are: a title with its ×, what is in effect, what to add }
+  wide := Min(S_(620), ClientWidth - x0 - S_(16));
+  half := wide * 42 div 100;
+  if FState.Pane in [pnPickSort, pnSort] then at := UnderButton(cmAddSort, wide)
+  else at := UnderButton(cmAddFilter, wide);
+  FPanelHead.Framed := True;
+  FShownP.Framed := True;
+  FPanelHead.SetBounds(at.X, at.Y, wide, S_(40));
+  if FState.Pane in [pnPickSort, pnSort] then BuildPanelHead(FPanelHead, 'SORT')
+  else BuildPanelHead(FPanelHead, 'FILTER');
+  FShownP.SetBounds(at.X, at.Y + S_(40), half, S_(30));
+  BuildInEffect(FShownP, FState);
+  PlacePane(at.X + half, at.Y + S_(40), wide - half, bottom - at.Y - S_(44));
+  h := Max(FPaneP.ContentHeight, FShownP.ContentHeight) + S_(10);
+  h := Max(S_(60), Min(h, bottom - at.Y - S_(44)));
+  FPaneP.Height := h;
+  FShownP.Height := h;
+  FPaneP.Done;
+  FShownP.Done;
+  FPanelHead.BringToFront;
+  FShownP.BringToFront;
 end;
 
 { a press anywhere else shuts what is dropped down.  Only the controls are hidden: laying out anew now would move what
@@ -991,6 +1009,8 @@ begin
   begin
     FState.Pane := pnNone;
     FPaneP.Visible := False;
+    FPanelHead.Visible := False;
+    FShownP.Visible := False;
     LetGo(FField);
     FField.Parent.Visible := False;
   end;
@@ -1300,6 +1320,7 @@ var
   more, pending: Boolean;
 begin
   FGuessOp := False;
+  FState.PanelOpen := False;
   FState.Pane := pnFilter;
   FState.PaneRef := ref;
   FState.Why := '';
@@ -1678,7 +1699,14 @@ begin
       end;
     cmHideAll: FState.KeepFirstColumn;
     cmShowAllCols: FState.ShowAllColumns;
-    cmPanelClose: FState.PanelOpen := False;
+    cmPanelClose:
+      { the × of any of the three drop-downs }
+      if FState.PanelOpen then FState.PanelOpen := False
+      else
+      begin
+        CloseEditPane;
+        FState.Pane := pnNone;
+      end;
     cmToggleRef:
       begin
         FState.ToggleRef(Item.Ref);

@@ -349,11 +349,11 @@ var
   i, k: Integer;
 begin
   Drop(cmAddSort);
-  i := M.PanePage.Find(what);
-  k := M.PanePage.Find(onto);
+  i := M.ShownPage.Find(what);
+  k := M.ShownPage.Find(onto);
   Check('there is "' + what + '" to drag onto "' + onto + '"', (i >= 0) and (k >= 0));
   if (i < 0) or (k < 0) then exit;
-  M.PanePage.DragItem(i, k, after);
+  M.ShownPage.DragItem(i, k, after);
   Application.ProcessMessages;
   Wait;
 end;
@@ -399,7 +399,7 @@ begin
   { A10: take it away with its ×, in 1 }
   Steps := 0;
   Drop(cmAddFilter);
-  Click(M.PanePage, 'customer_id = ' + cust);
+  Click(M.ShownPage, 'customer_id = ' + cust);
   Check('A10 in 2 steps, and the drop-down stays', (Steps <= 2) and (M.State.Pane = pnPickColumn));
   Check('A10 the filter is gone', M.State.Rows.Count = 700);
 
@@ -414,7 +414,7 @@ begin
   M.ShowAll;
   Wait;
   Drop(cmAddSort);
-  Click(M.PanePage, 'ordered, newest first');
+  Click(M.ShownPage, 'ordered, newest first');
   Check('A10 the sort is gone', Length(M.State.View.Order) = 0);
 
   { the sort from its drop-down, which stays for more; a click on a key's words turns it round }
@@ -425,9 +425,9 @@ begin
   Drop(cmAddSort);
   Click(M.PanePage, 'paid');
   Check('the rows follow the column picked', (Length(M.State.View.Order) = 1) and SortSaid('paid, smallest first'));
-  i := ItemOf(M.PanePage, 'paid, smallest first');
+  i := ItemOf(M.ShownPage, 'paid, smallest first');
   Check('the key stands at the head of the drop-down', i >= 0);
-  if i >= 0 then M.PanePage.ClickWords(i);
+  if i >= 0 then M.ShownPage.ClickWords(i);
   Application.ProcessMessages;
   Wait;
   Inc(Steps);
@@ -436,14 +436,14 @@ begin
   Check('a second column sorts within the first', (Length(M.State.View.Order) = 2) and SortSaid('then ordered, oldest first')
     and (M.State.Rows.ValueOf(0, ColRef('paid')).Text = '1')
     and (M.State.Rows.ValueOf(0, ColRef('ordered')).Text <= M.State.Rows.ValueOf(1, ColRef('ordered')).Text));
-  Click(M.PanePage, 'then ordered, oldest first');
-  Click(M.PanePage, 'paid, largest first');
+  Click(M.ShownPage, 'then ordered, oldest first');
+  Click(M.ShownPage, 'paid, largest first');
   Check('each is taken away with its ×', Length(M.State.View.Order) = 0);
-  Click(M.PanePage, 'Close');
+  Click(M.PanelHead, '×');
 
   { the same built by clicking titles: each adds, turns, then leaves the others }
   ClickCell(0, Column('paid'));
-  Check('one column: no number, no Clear sort', (TitleText(M.State, Column('paid')) = 'paid ↑') and (ItemOf(M.PanePage, 'Clear sort') < 0));
+  Check('one column: no number, no Clear sort', (TitleText(M.State, Column('paid')) = 'paid ↑') and (ItemOf(M.ShownPage, 'Clear sort') < 0));
   ClickCell(0, Column('ordered'));
   Check('a second title adds to the sort', (Length(M.State.View.Order) = 2) and SortSaid('then ordered, oldest first'));
   Check('the titles are numbered', (TitleText(M.State, Column('paid')) = 'paid ↑1') and (TitleText(M.State, Column('ordered')) = 'ordered ↑2'));
@@ -470,16 +470,16 @@ begin
   WholeAndWorded('three sorts');
   Snap('dragged');
   Drop(cmAddSort);
-  Click(M.PanePage, 'Clear sort');
+  Click(M.ShownPage, 'Clear sort');
   Check('Clear sort takes all away', (Length(M.State.View.Order) = 0) and Has(M.LinesPage, 'Sort ▾'));
   Click(M.ToolsPage, '‹ Back');
   Check('and Back brings them again', Length(M.State.View.Order) = 3);
   Drop(cmAddSort);
-  Click(M.PanePage, 'Clear sort');
-  Click(M.PanePage, 'Close');
+  Click(M.ShownPage, 'Clear sort');
+  Click(M.PanelHead, '×');
   Drop(cmAddFilter);
   Check('the filter drop-down asks for a column', Has(M.PanePage, 'Filter by which column?'));
-  Click(M.PanePage, 'Close');
+  Click(M.PanelHead, '×');
   Check('the SQL takes one line', (M.SqlPage.Height <= S_(28)) and (M.SqlPage.ContentHeight <= M.SqlPage.Height));
 
   { the ▾ of a column: its menu under the lines }
@@ -489,8 +489,8 @@ begin
   begin
     ClickCell(0, c);       { sorts; take it away again }
     Drop(cmAddSort);
-    Click(M.PanePage, ColTitle(M.State.Source, M.State.View.Columns[c]) + ', smallest first');
-    Click(M.PanePage, 'Close');
+    Click(M.ShownPage, ColTitle(M.State.Source, M.State.View.Columns[c]) + ', smallest first');
+    Click(M.PanelHead, '×');
   end;
   Drop(cmAddFilter);
   Click(M.PanePage, 'paid');
@@ -504,7 +504,7 @@ begin
     end;
   Check('the rows follow the tick', (M.State.Rows.Count < 700) and FilterSaid('paid = no'));
   Snap('filter');
-  Click(M.PanePage, 'Close');
+  Click(M.PanelHead, '×');
   c := Column('total');
   M.State.Pane := pnPickColumn;
   M.ShowAll;
@@ -517,7 +517,7 @@ begin
   Check('a wrong value is said so', Has(M.PanePage, '"abc" is not a number'));
   TypeIn(M.ValueField, '100');
   Check('the typed filter holds', FilterSaid('total > 100'));
-  Click(M.PanePage, 'Close');
+  Click(M.PanelHead, '×');
 
   { A4: rows that contain a text, in 2 }
   OpenShopTable('orders');
@@ -658,7 +658,7 @@ begin
   OpenShopTable('orders');
   Drop(cmAddFilter);
   Click(M.PanePage, 'paid');
-  Click(M.PanePage, 'Close');
+  Click(M.PanelHead, '×');
   M.State.SetFilter(ColRef('paid'), foIs, [DbValue('0')]);
   M.State.AddSort(ColRef('total'), True);
   M.ShowAll;
@@ -747,9 +747,9 @@ begin
   M.ShowAll;
   Wait;
   Drop(cmAddFilter);
-  Check('V6 terms: WHERE', Has(M.PanePage, 'In effect (WHERE)'));
+  Check('V6 terms: WHERE', Has(M.ShownPage, 'IN EFFECT (WHERE)'));
   Drop(cmAddSort);
-  Check('V6 terms: ORDER BY', Has(M.PanePage, 'Sorted now (ORDER BY)'));
+  Check('V6 terms: ORDER BY', Has(M.ShownPage, 'SORTED (ORDER BY)'));
   Drop(cmPanel);
   Check('V6 terms', Has(M.PanelPage, 'many-to-one')
     and Has(M.PanelPage, 'one-to-many') and Has(M.PanelPage, 'how many (COUNT)') and Has(M.PanelPage, '(SUM)'));
@@ -762,7 +762,7 @@ begin
   Wait;
   Drop(cmAddFilter);
   Check('V7 many filters: counted on the button, all listed in the drop-down', (Length(M.State.View.Filter) >= 8)
-    and Has(M.LinesPage, 'Filter (' + IntToStr(Length(M.State.View.Filter)) + ') ▾') and Has(M.PanePage, 'note has a value'));
+    and Has(M.LinesPage, 'Filter (' + IntToStr(Length(M.State.View.Filter)) + ') ▾') and Has(M.ShownPage, 'note has a value'));
   Check('V7 columns beyond the edge are marked', Has(M.LinesPage, 'more columns to the right'));
 end;
 
@@ -798,8 +798,8 @@ begin
   c := Column('ordered');
   ClickCell(0, c);
   Drop(cmAddSort);
-  Click(M.PanePage, 'ordered, oldest first');
-  Click(M.PanePage, 'Close');
+  Click(M.ShownPage, 'ordered, oldest first');
+  Click(M.PanelHead, '×');
   Drop(cmAddFilter);
   Click(M.PanePage, 'ordered');
   Click(M.PanePage, 'this year');
@@ -1133,6 +1133,7 @@ begin
     WhereYouWere;
     More;
     Room;
+    Layout;
     Editing;
     if (size = 1) and (shot <> '') then
     begin
