@@ -16,6 +16,8 @@ type
     procedure Take(const row: TDbRow; var stop: Boolean);
   end;
 
+{$I calccases.inc}
+
 var
   Checks, Passed, Big: Integer;
   Db: TDbSession;                     { a second way in, to ask the database itself }
@@ -213,6 +215,10 @@ var
   why, column, file_: string;
   was: RawByteString;
   spec: TExportSpec;
+  calc: TColRef;
+  n_: Integer;
+  view: TView;
+  ids: TIds;
   part: TDatePart;
   expect: Integer;
 
@@ -237,6 +243,91 @@ var
         'insert into %s select i, i %% 1000, case when i %% 7 = 0 then null else (i * 37) %% 101 end, ' +
         'case when i %% 11 = 0 then null else ''n'' || (i %% 500) || case when i %% 13 = 0 then '' o''''Brien %%_'' else '''' end end, ' +
         'date(''2025-01-01'', ''+'' || (i %% 700) || '' days''), i %% 3 = 0 from s', [count, table]));
+  end;
+
+
+  { one row each of bills; '-' for NULL }
+  procedure CalcCheck(const formula: string; const want: array of string; const sort_: string);
+  var
+    v: TView;
+    r: TRowset;
+    x: uDataSource.TDbValue;
+    n: Integer;
+    got: string;
+    ok: Boolean;
+    fs: TFormatSettings;
+  begin
+    fs := DefaultFormatSettings;
+    fs.DecimalSeparator := '.';
+    v := DefaultView(src, 'bills');
+    Insert(CalcRef('calc', formula), v.Columns, Length(v.Columns));
+    r := src.Rows(v);
+    Settle(src);
+    ok := r.Count = 3;
+    got := '';
+    if ok then
+      for n := 0 to 2 do
+      begin
+        At(src, r, n, 'id');
+        x := r.Value(n, High(v.Columns));
+        if x.State = uDataSource.dsNull then
+        begin
+          got := got + ' -';
+          ok := ok and (want[n] = '-');
+        end
+        else
+        begin
+          got := got + ' [' + x.Text + ']';
+          if want[n] = '-' then ok := False
+          else if sort_ = 'number' then ok := ok and SameValue(StrToFloatDef(x.Text, -1E9, fs), StrToFloat(want[n], fs), 1E-6)
+          else if sort_ = 'bool' then ok := ok and (((x.Text = '1') or (x.Text = 't')) = (want[n] = '1'))
+          else ok := ok and (x.Text = want[n]);
+        end;
+      end;
+    Check(ok, name + ': ' + formula + ' gives' + got + ' ' + r.Problem);
+    r.Free;
+  end;
+
+  { the same over docs }
+  procedure DocCheck(const formula: string; const want: array of string; const sort_: string);
+  var
+    v: TView;
+    r: TRowset;
+    x: uDataSource.TDbValue;
+    n: Integer;
+    got: string;
+    ok: Boolean;
+    fs: TFormatSettings;
+  begin
+    fs := DefaultFormatSettings;
+    fs.DecimalSeparator := '.';
+    v := DefaultView(src, 'docs');
+    Insert(CalcRef('calc', formula), v.Columns, Length(v.Columns));
+    r := src.Rows(v);
+    Settle(src);
+    ok := r.Count = 3;
+    got := '';
+    if ok then
+      for n := 0 to 2 do
+      begin
+        At(src, r, n, 'id');
+        x := r.Value(n, High(v.Columns));
+        if x.State = uDataSource.dsNull then
+        begin
+          got := got + ' -';
+          ok := ok and (want[n] = '-');
+        end
+        else
+        begin
+          got := got + ' [' + x.Text + ']';
+          if want[n] = '-' then ok := False
+          else if sort_ = 'number' then ok := ok and SameValue(StrToFloatDef(x.Text, -1E9, fs), StrToFloat(want[n], fs), 1E-6)
+          else if sort_ = 'bool' then ok := ok and (((x.Text = '1') or (x.Text = 't')) = (want[n] = '1'))
+          else ok := ok and (x.Text = want[n]);
+        end;
+      end;
+    Check(ok, name + ': ' + formula + ' gives' + got + ' ' + r.Problem);
+    r.Free;
   end;
 
 begin
@@ -420,6 +511,106 @@ begin
       Check((why = '') and (n = 5) and (Length(groups) = expect), name + ': ' + column + ' grouped by part ' + IntToStr(Ord(part)) +
         ': ' + IntToStr(Length(groups)) + ' ' + why);
     end;
+
+  { calculated columns: the same results from every database }
+  Db.Exec('create table who(id integer primary key, name ' + BoolToStr(my, 'varchar(50)', 'text') + ')');
+  Db.Exec('create table bills(id integer primary key, who_id integer, billed decimal(10,2), qty integer, note ' +
+    BoolToStr(my, 'varchar(50)', 'text') + ', foreign key (who_id) references who(id))');
+  Db.Exec('create table pays(id integer primary key, bill_id integer not null, amount decimal(10,2), foreign key (bill_id) references bills(id))');
+  Db.Exec('insert into who values (1, ''Ann''), (2, ''bob'')');
+  Db.Exec('insert into bills values (1, 1, 100.30, 7, ''a?1 $1 it''''s''), (2, 2, 50.00, 0, null), (3, null, null, 2, ''  x  '')');
+  Db.Exec('insert into pays values (1, 1, 40.10), (2, 1, 0.20), (3, 2, 50.00)');
+  src.Free;
+  src := TSqlSource.Create(name, conn, password);
+  Settle(src);
+  CalcCheck('billed - sum(pays.amount)', ['60', '0', '-'], 'number');
+  CalcCheck('billed - coalesce(sum(pays.amount), 0)', ['60', '0', '-'], 'number');
+  CalcCheck('count(pays) * 10', ['20', '10', '0'], 'number');
+  CalcCheck('max(pays.amount) + min(pays.amount)', ['40.3', '100', '-'], 'number');
+  CalcCheck('upper(who.name)', ['ANN', 'BOB', '-'], 'text');
+  CalcCheck('concat(who.name, '':'', qty)', ['Ann:7', 'bob:0', ':2'], 'text');
+  CalcCheck('who.name || ''!''', ['Ann!', 'bob!', '-'], 'text');
+  CalcCheck('qty / 2', ['3.5', '0', '1'], 'number');
+  CalcCheck('billed / qty', ['14.3286', '-', '-'], 'number');
+  CalcCheck('-(qty + 1) * 2', ['-16', '-2', '-6'], 'number');
+  CalcCheck('round(billed / 3, 1)', ['33.4', '16.7', '-'], 'number');
+  CalcCheck('round(billed)', ['100', '50', '-'], 'number');
+  CalcCheck('abs(qty - billed)', ['93.3', '50', '-'], 'number');
+  CalcCheck('length(trim(note))', [IntToStr(Length('a?1 $1 it''s')), '-', '1'], 'number');
+  CalcCheck('coalesce(note, ''none ?1 $2'')', ['a?1 $1 it''s', 'none ?1 $2', '  x  '], 'text');
+  CalcCheck('billed > 60', ['1', '0', '-'], 'bool');
+  CalcCheck('lower(who.name) = ''ann''', ['1', '0', '-'], 'bool');
+  CalcCheck('''it''''s''', ['it''s', 'it''s', 'it''s'], 'text');
+
+  { every function, the same everywhere }
+  for n_ := 0 to High(CalcCases) do
+    if (Pos('split_part', CalcCases[n_][0]) = 0) then
+      CalcCheck(CalcCases[n_][0], [CalcCases[n_][1], CalcCases[n_][1], CalcCases[n_][1]],
+        BoolToStr(CalcCases[n_][2] = 'n', 'number', BoolToStr(CalcCases[n_][2] = 'b', 'bool', 'text')));
+  { and over columns: dates with and without a time, JSON as the database keeps it }
+  Db.Exec('create table docs(id integer primary key, d date, at_ ' + BoolToStr(my, 'datetime', 'timestamp') + ', data ' +
+    BoolToStr(pg, 'jsonb', BoolToStr(my, 'json', 'text')) + ', t ' + BoolToStr(my, 'varchar(100)', 'text') + ')');
+  Db.Exec('insert into docs values (1, ''2026-03-09'', ''2026-03-10 08:30:00'', ''{"city":"Oslo","items":[{"p":2.5},{"p":1}]}'', ''a,b,c''), ' +
+    '(2, ''2024-02-28'', ''2024-02-28 23:59:00'', ''{"items":[]}'', ''plain''), (3, null, null, null, null)');
+  src.Free;
+  src := TSqlSource.Create(name, conn, password);
+  Settle(src);
+  DocCheck('data->>''city''', ['Oslo', '-', '-'], 'text');
+  DocCheck('json(data, ''items[0].p'')', ['2.5', '-', '-'], 'number');
+  DocCheck('number(data->''items''->1->>''p'') * 10', ['10', '-', '-'], 'number');
+  DocCheck('json_length(data, ''items'')', ['2', '0', '-'], 'number');
+  DocCheck('json_has(data, ''city'')', ['1', '0', '-'], 'bool');
+  DocCheck('year(d) * 100 + month(d)', ['202603', '202402', '-'], 'number');
+  DocCheck('hour(at_)', ['8', '23', '-'], 'number');
+  DocCheck('date(at_) - d', ['1', '0', '-'], 'number');
+  DocCheck('at_ - d', ['1', '0', '-'], 'number');
+  DocCheck('d + 1', ['2026-03-10', '2024-02-29', '-'], 'text');
+  DocCheck('d - 9', ['2026-02-28', '2024-02-19', '-'], 'text');
+  DocCheck('d > ''2025-01-01''', ['1', '0', '-'], 'bool');
+  DocCheck('if(d is null, ''none'', text(year(d)))', ['2026', '2024', 'none'], 'text');
+  DocCheck('substr(t, position(t, '','') + 1, id)', ['b', 'pl', '-'], 'text');
+  DocCheck('left(t, id) || right(t, id)', ['ac', 'plin', '-'], 'text');
+  DocCheck('lpad(text(id), 3, ''0'')', ['001', '002', '003'], 'text');
+  DocCheck('greatest(id, 2)', ['2', '2', '3'], 'number');
+  DocCheck('coalesce(t, ''?'')', ['a,b,c', 'plain', '?'], 'text');
+  if src.CalcLacks('split_part') = '' then
+  begin
+    DocCheck('split_part(t, '','', 2)', ['b', '', '-'], 'text');
+    DocCheck('split_part(t, '','', 9)', ['', '', '-'], 'text');
+  end;
+
+  { sorted, filtered, grouped and totalled like any other column; the SQL shown says the same }
+  view := DefaultView(src, 'bills');
+  calc := CalcRef('due', 'billed - coalesce(sum(pays.amount), 0)');
+  Insert(calc, view.Columns, Length(view.Columns));
+  SetLength(view.Order, 1);
+  view.Order[0].Ref := calc;
+  view.Order[0].Desc := True;
+  SetLength(view.Filter, 1);
+  view.Filter[0] := Default(TFilterItem);
+  view.Filter[0].Ref := calc;
+  view.Filter[0].Op := foAtLeast;
+  SetLength(view.Filter[0].Values, 1);
+  view.Filter[0].Values[0] := uDataSource.DbValue('0');
+  rows := src.Rows(view);
+  Settle(src);
+  Check((rows.Count = 2) and (At(src, rows, 0, 'id').Text = '1') and (At(src, rows, 1, 'id').Text = '2'),
+    name + ': sorted and filtered by a calculated column: ' + IntToStr(rows.Count) + ' ' + rows.Problem);
+  rows.Free;
+  ids := Truth(src.SqlText(view));
+  Check((Length(ids) = 2) and (ids[0] = 1), name + ': and the SQL shown runs');
+  view.Filter := nil;
+  view.Order := nil;
+  SetLength(view.Group, 1);
+  view.Group[0] := CalcRef('owed', 'billed > coalesce(sum(pays.amount), 0)');
+  SetLength(view.Totals, 1);
+  view.Totals[0].Ref := calc;
+  view.Totals[0].How := suSum;
+  repeat
+    groups := src.Groups(view, 100, more, pending, why);
+    Settle(src);
+  until not pending;
+  Check((why = '') and (Length(groups) = 3), name + ': grouped by one and totalled by another: ' + why);
 
   { to a file: every row, not only those that were loaded; quotes, line breaks, empty and NULL told apart }
   Db.Exec('create table outs(id integer primary key, t ' + BoolToStr(my, 'varchar(100)', 'text') + ', flag boolean, raw ' +

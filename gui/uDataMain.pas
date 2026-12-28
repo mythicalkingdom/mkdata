@@ -7,7 +7,7 @@ interface
 uses
   Classes, SysUtils, Math, Types, Forms, Controls, Graphics, StdCtrls, ExtCtrls, LCLType, Clipbrd,
   Dialogs, uTheme, uFlat, uGrid, uPage, uDataSource, uMemSource, uViews, uState, uRowModel, uScreens, uFaces, uVersion,
-  uSaved, uSqlSource, uDbSession, uDbConnList, uKeyring, uConnDlg, uEdit, uEditPages, uHelp;
+  uSaved, uSqlSource, uDbSession, uDbConnList, uKeyring, uConnDlg, uEdit, uEditPages, uHelp, uFuncs, uCalc, uCalcFuncs;
 
 const
   mcQuit = 1;
@@ -54,7 +54,7 @@ type
     FStatus: TFlatStatus;
     FStart, FSide, FTools, FLines, FPaneP, FValue, FSql, FPanelP, FRecordP, FDefP, FGroupP, FSideHead, FPanelHead: TPage;
     FGrid: TFlatGrid;
-    FSideFind, FFind, FPanelFind, FDefFind, FField: TEdit;
+    FSideFind, FFind, FPanelFind, FDefFind, FField, FTitleField: TEdit;
     FSelecting: Boolean;                 { the grid is being set up: its events mean nothing }
     FDownX: Integer;                     { where the grid was last pressed }
     FTimer: TTimer;                      { takes what the database has sent }
@@ -72,6 +72,8 @@ type
     FQuiet: Boolean;
     FMemo: TMemo;                        { a long value being typed }
     FHelp: THelpForm;                    { made when first asked for }
+    FFuncs: TFuncForm;                   { the functions of a formula; made when first asked for }
+    FCalcShown: TAppState;               { whose formula the boxes hold }
     FAfterCmd: Integer;                  { what waits for the record to be saved; 0 nothing }
     FAfterItem: TPageItem;
     FSeek: string;                       { the record to go to once the rows are read anew }
@@ -122,6 +124,11 @@ type
     procedure BuildPaneNow;
     procedure GridEditorKey(Sender: TObject; var Key: Word; Shift: TShiftState);
     procedure FieldChanged(Sender: TObject);
+    procedure ShowFuncs;
+    procedure FuncPicked(index: Integer);
+    procedure PutInFormula(const what: string; wholeWord: Boolean);
+    function CursorBytes: Integer;
+    procedure FieldKeyUp(Sender: TObject; var Key: Word; Shift: TShiftState);
     procedure MayClose(Sender: TObject; var CanClose: Boolean);
     procedure Tick(Sender: TObject);
     function StartList: TStartList;
@@ -209,9 +216,11 @@ type
     procedure EditCellNow;               { what F2 does }
     procedure ShowHelp;
     property Help: THelpForm read FHelp;
+    property Funcs: TFuncForm read FFuncs;
     procedure SaveEdit;
     property LongField: TMemo read FMemo;
     property ValueField: TEdit read FField;
+    property TitleField: TEdit read FTitleField;
     property PanelFind: TEdit read FPanelFind;
   end;
 
@@ -339,6 +348,10 @@ begin
   FDefFind := NewField('find a column', nil, @ListFindChanged);
   FFind := NewField('find in table', @FindKey, nil);
   FField := NewField('', @FieldKey, @FieldChanged);
+  FField.OnKeyUp := @FieldKeyUp;
+  { coming back to it must not mark the whole formula, or the next key would replace it; it is marked where wanted }
+  FField.AutoSelect := False;
+  FTitleField := NewField('its formula, if left empty', @FieldKey, @FieldChanged);
   FMemo := TMemo.Create(Self);
   FMemo.Parent := Self;
   FMemo.Visible := False;
@@ -426,6 +439,16 @@ procedure TDataMain.FieldChanged(Sender: TObject);
 var
   l: TLink;
 begin
+  if FState.Pane = pnCalc then
+  begin
+    if (FField.Text = FState.CalcFormula) and (FTitleField.Text = FState.CalcTitle) then exit;
+    FState.CalcFormula := FField.Text;
+    FState.CalcTitle := FTitleField.Text;
+    FState.CalcCursor := CursorBytes;
+    FState.Why := '';
+    ShowAll;
+    exit;
+  end;
   if not FSelecting and not FFillField and (FState.Source <> nil) and FState.HasTable and (FState.Pane = pnField)
     and FField.Visible and ChoiceLink(FState, FState.PaneColumn, l) then ChooserFind(FField.Text);
 end;
@@ -662,7 +685,7 @@ begin
   { a field stands out from its ground: light on the bars, darker on the page }
   FMemo.Color := Theme.Panel;
   FMemo.Font.Color := Theme.Text;
-  for e in [FSideFind, FPanelFind, FDefFind, FFind, FField] do
+  for e in [FSideFind, FPanelFind, FDefFind, FFind, FField, FTitleField] do
   begin
     if (e = FFind) or (e = FDefFind) then e.Color := Theme.Panel else e.Color := Theme.Bg;
     TPanel(e.Parent).Color := e.Color;
@@ -684,7 +707,15 @@ begin
     FFind.TextHint := 'find in ' + TableLabel(FState.Source, FState.View.Table);
   { not while something is being typed there }
   if table and (FFind.Text <> FState.View.AnyText) and not FFind.Focused then FFind.Text := FState.View.AnyText;
-  if not (FState.Pane in [pnFilter, pnSaveView, pnField]) then FField.Text := '';
+  if not (FState.Pane in [pnFilter, pnSaveView, pnField, pnCalc]) then FField.Text := '';
+  { what is being typed belongs to the tab: the boxes are filled when another tab comes.  Never while one types in
+    the same tab: a key's effect can arrive after the next key, and writing back would undo it }
+  if (FState.Pane = pnCalc) and (FCalcShown <> FState) then
+  begin
+    FCalcShown := FState;
+    if FField.Text <> FState.CalcFormula then FField.Text := FState.CalcFormula;
+    if FTitleField.Text <> FState.CalcTitle then FTitleField.Text := FState.CalcTitle;
+  end;
   FSelecting := True;
   try
     FModel.Reload;
@@ -715,7 +746,7 @@ end;
 procedure TDataMain.Relayout;
 var
   menuH, statusH, y0, bottom, x0, right, sideW, panelW, h, toolsH, sqlH, valueH, w, i, fieldY, fieldW, total: Integer;
-  field, memo: TRect;
+  field, memo, title: TRect;
   has, onTable, started: Boolean;
 
   procedure Place(c: TControl; x, y, cw, ch: Integer; show: Boolean);
@@ -733,6 +764,7 @@ var
 
 begin
   if FSql = nil then exit;
+  title := Rect(0, 0, 0, 0);
   w := ClientWidth;
   menuH := S_(28);
   statusH := S_(26);
@@ -826,7 +858,7 @@ begin
   if FPaneP.Visible then
   begin
     if FState.Pane in [pnField, pnConflict, pnDelete, pnAllow] then BuildEditPane(FPaneP, FState, field, memo)
-    else BuildPane(FPaneP, FState, field);
+    else BuildPane(FPaneP, FState, field, title);
     { the panes of changing are the thing one is doing: they get more room }
     if FState.Pane in [pnField, pnConflict, pnDelete, pnAllow] then h := Min(FPaneP.ContentHeight + S_(4), (bottom - y0) * 3 div 4)
     else h := Min(FPaneP.ContentHeight + S_(4), (bottom - y0) div 2);
@@ -834,6 +866,7 @@ begin
     FPaneP.Done;
   end;
   PutField(FField, x0 + field.Left, y0 + field.Top, field.Width, field.Height, FPaneP.Visible and (field.Width > 0));
+  PutField(FTitleField, x0 + title.Left, y0 + title.Top, title.Width, title.Height, FPaneP.Visible and (title.Width > 0));
   Place(FMemo, x0 + memo.Left, y0 + memo.Top, memo.Width, memo.Height, FPaneP.Visible and (memo.Width > 0));
   if FPaneP.Visible then
   begin
@@ -1026,17 +1059,104 @@ begin
   end;
 end;
 
+function TDataMain.CursorBytes: Integer;
+begin
+  Result := Length(UTF8Encode(Copy(UTF8Decode(FField.Text), 1, FField.SelStart)));
+end;
+
+{ the cursor moved without the text changing: the hint goes with it }
+procedure TDataMain.FieldKeyUp(Sender: TObject; var Key: Word; Shift: TShiftState);
+begin
+  if FState.Pane <> pnCalc then exit;
+  if (FState.CalcCursor = CursorBytes) and (FState.CalcFormula = FField.Text) then exit;
+  FState.CalcFormula := FField.Text;
+  FState.CalcCursor := CursorBytes;
+  ShowAll;
+end;
+
+{ at the cursor; wholeWord: in place of the word being typed }
+procedure TDataMain.PutInFormula(const what: string; wholeWord: Boolean);
+var
+  s, word_: string;
+  here, inside, from: Integer;
+begin
+  if FState.Pane <> pnCalc then exit;
+  s := FState.CalcFormula;
+  here := EnsureRange(FState.CalcCursor, 0, Length(s));
+  from := here + 1;
+  if wholeWord then CalcAt(s, here, inside, from, word_);
+  Delete(s, from, here - from + 1);
+  Insert(what, s, from);
+  FState.CalcFormula := s;
+  FState.CalcCursor := from - 1 + Length(what);
+  FState.Why := '';
+  FField.Text := s;
+  FField.SelStart := Length(UTF8Decode(Copy(s, 1, FState.CalcCursor)));
+end;
+
+procedure TDataMain.ShowFuncs;
+var
+  inside, from: Integer;
+  word_: string;
+begin
+  if FFuncs = nil then FFuncs := TFuncForm.CreateFuncs(Self, @FuncPicked);
+  CalcAt(FState.CalcFormula, FState.CalcCursor, inside, from, word_);
+  { a word already typed is what is looked for }
+  if (Length(SearchFuncs(word_)) = 0) or (FState.Source.ColumnIndex(FState.View.Table, word_) >= 0) then word_ := '';
+  FFuncs.Open(word_);
+end;
+
+procedure TDataMain.FuncPicked(index: Integer);
+var
+  inside, from: Integer;
+  word_: string;
+  found: TIntegerDynArray;
+  replacing: Boolean;
+  i: Integer;
+begin
+  if (FState.Pane <> pnCalc) or not FState.HasTable then exit;
+  CalcAt(FState.CalcFormula, FState.CalcCursor, inside, from, word_);
+  { the word typed so far was the search: the function takes its place }
+  replacing := False;
+  if word_ <> '' then
+  begin
+    found := SearchFuncs(word_);
+    for i := 0 to High(found) do replacing := replacing or (found[i] = index);
+  end;
+  if Func(index).Most = 0 then PutInFormula(Func(index).Name + '()', replacing)
+  else PutInFormula(Func(index).Name + '(', replacing);
+  ShowAll;
+  if FField.Visible and FField.CanFocus then
+  begin
+    FField.SetFocus;
+    FField.SelStart := Length(UTF8Decode(Copy(FState.CalcFormula, 1, FState.CalcCursor)));
+  end;
+end;
+
 procedure TDataMain.FieldKey(Sender: TObject; var Key: Word; Shift: TShiftState);
 var
   words: TStringArray;
   a, b: TDbValue;
 begin
+  if (FState.Pane = pnCalc) and (((Key = VK_F4) and (Shift = [])) or ((Key = VK_SPACE) and (Shift = [ssCtrl]))) then
+  begin
+    Key := 0;
+    FState.CalcCursor := CursorBytes;
+    ShowFuncs;
+    exit;
+  end;
   if Key <> VK_RETURN then exit;
   Key := 0;
   if FState.Pane = pnField then
   begin
     { in a list to choose from, Enter takes the first }
     if (FState.Chooser <> nil) then Choose(0) else FieldOk;
+    ShowAll;
+    exit;
+  end;
+  if FState.Pane = pnCalc then
+  begin
+    FState.SaveCalc;
     ShowAll;
     exit;
   end;
@@ -1204,6 +1324,7 @@ var
   lines: TGroupLines;
   more, pending: Boolean;
   why: string;
+  at: Integer;
 
   procedure Toggle(list: TStringList; const s: string; present: Boolean);
   var
@@ -1233,7 +1354,7 @@ begin
   if (FState.Source <> nil) and FState.HasTable and (Cmd in [cmTable, cmBack, cmRefresh, cmFaceDef, cmToggleRef, cmRemoveFilter,
     cmRemoveSort, cmFlipSort, cmClearSort, cmMoveSort, cmSortUp, cmSortDown, cmSortColumn, cmSortWay, cmTickValue, cmDateWords,
     cmOnly, cmNot, cmOnlyWith, cmOpenLink, cmOpenRows, cmOpenView, cmDefTable, cmLinks, cmLinkByHand, cmPrev, cmNext,
-    cmUseLink, cmDropLink, cmOneRow, cmFaceGroup, cmExport]) then
+    cmUseLink, cmDropLink, cmOneRow, cmFaceGroup, cmExport, cmCalc, cmCalcSave]) then
     if not ReadyToLeave(Cmd, Item) then exit;
   { a pane of changing closes with anything else }
   if (FState.Source <> nil) and (FState.Pane in [pnField, pnDelete, pnAllow]) and (Cmd <> cmStop) and (Cmd <> cmSqlMore) then CloseEditPane;
@@ -1396,6 +1517,19 @@ begin
         else FField.Text := TableLabel(FState.Source, FState.View.Table);
       end;
     cmSaveNow: SaveNamedView;
+    cmCalc:
+      begin
+        FState.OpenCalc(Item.Ref);
+        FCalcShown := FState;
+        FField.Text := FState.CalcFormula;
+        FTitleField.Text := FState.CalcTitle;
+      end;
+    cmCalcSave: FState.SaveCalc;
+    cmCalcInsert: PutInFormula(Item.S, False);
+    cmCalcWord:
+      if Func(Item.N).Most = 0 then PutInFormula(Func(Item.N).Name + '()', True)
+      else PutInFormula(Func(Item.N).Name + '(', True);
+    cmCalcFuncs: ShowFuncs;
     cmForgetView:
       begin
         SaveView(ViewsFile, FLinkStore, FState.SavedName, '');
@@ -1457,6 +1591,17 @@ begin
   if Cmd = cmTable then FDefFind.Text := '';
   ShowAll;
   { a box that was just opened for typing takes the keys; what is in it goes with the first one typed }
+  if (Cmd in [cmCalcInsert, cmCalcWord]) and FField.Visible and FField.CanFocus then
+  begin
+    FField.SetFocus;
+    { taking the focus would mark it all, and the next click would replace it }
+    FField.SelStart := Length(UTF8Decode(Copy(FState.CalcFormula, 1, FState.CalcCursor)));
+  end;
+  if (Cmd = cmCalc) and FField.Visible and FField.CanFocus then
+  begin
+    FField.SetFocus;
+    FField.SelStart := Length(UTF8Decode(FField.Text));
+  end;
   if (Cmd in [cmSaveView, cmAddFilter, cmEditFilter, cmFilterColumn, cmPickColumn, cmOp]) and FField.Visible and FField.CanFocus then
   begin
     FField.SetFocus;

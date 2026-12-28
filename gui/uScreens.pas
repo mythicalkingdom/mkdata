@@ -111,6 +111,11 @@ const
   cmGroupSort = 166;        { N: the column of the result, from 1 }
   cmGroupRow = 167;         { N: the line }
 
+  cmCalc = 170;             { + Calculated, or an existing one to change (with its ref) }
+  cmCalcSave = 171;
+  cmCalcInsert = 172;       { S: what goes into the formula where the cursor is }
+  cmCalcFuncs = 173;        { the list of all functions }
+  cmCalcWord = 174;         { N: the function that takes the place of the word being typed }
   cmExport = 169;           { what is shown, to a CSV or TSV file }
   cmGroupPart = 168;        { N: which of the group columns; S: Ord(TDatePart) }
 
@@ -148,7 +153,7 @@ procedure BuildSide(p: TPage; st: TAppState; const find: string);
 procedure BuildTools(p: TPage; st: TAppState);
 procedure BuildLines(p: TPage; st: TAppState);
 { field: where a field for typing a value is wanted; empty: none }
-procedure BuildPane(p: TPage; st: TAppState; out field: TRect);
+procedure BuildPane(p: TPage; st: TAppState; out field, title: TRect);
 procedure BuildValue(p: TPage; st: TAppState);
 procedure BuildSql(p: TPage; st: TAppState);
 { the "Group by" view }
@@ -156,6 +161,9 @@ procedure BuildGroups(p: TPage; st: TAppState);
 function StatusText(st: TAppState): string;
 
 implementation
+
+uses
+  uCalc, uCalcFuncs;
 
 function One(const table: string): string;
 var
@@ -519,6 +527,7 @@ end;
 
 procedure BuildLines(p: TPage; st: TAppState);
 var
+  pass: Integer;
   i, k, own, limit, hidden, shown: Integer;
   t: TTableInfo;
   ref: TColRef;
@@ -613,7 +622,7 @@ begin
   begin
     own := 0;
     for ref in st.View.Columns do
-      if Length(ref.Path) = 0 then Inc(own);
+      if (Length(ref.Path) = 0) and (ref.Formula = '') then Inc(own);
     p.Add(ikText, 'Columns', cmPanel, [isMuted]);
     p.Gap;
     p.Add(ikText, TableLabel(st.Source, st.View.Table) + ': ' + IntToStr(own) + ' of ' + IntToStr(Length(t.Columns)), cmPanel);
@@ -621,20 +630,28 @@ begin
     limit := p.WidthOf(ikButton, ColumnsWords(st)) + p.WidthOf(ikButton, '+99 more') + S_(24);
     hidden := 0;
     shown := 0;
+    { calculated ones first: their chip is also the way to change them, so it should not be among the "more" }
+    for pass := 0 to 1 do
     for i := 0 to High(st.View.Columns) do
     begin
       ref := st.View.Columns[i];
-      if Length(ref.Path) = 0 then continue;
+      if (ref.Formula <> '') <> (pass = 0) then continue;
+      if (Length(ref.Path) = 0) and (ref.Formula = '') then continue;
       k := Chip(ColTitle(st.Source, ref), cmToggleRef, 0, limit);
       if k >= 0 then
       begin
         p.ArgRef(k, ref);
-        p.Words(k, cmPanel);
+        { a calculated one is clicked to change its formula }
+        if ref.Formula <> '' then p.Words(k, cmCalc) else p.Words(k, cmPanel);
       end;
     end;
     More(hidden);
     if p.X + p.WidthOf(ikButton, ColumnsWords(st)) > p.Width then p.NewLine(24);
     p.Add(ikButton, ColumnsWords(st), cmPanel);
+    p.Gap(6);
+    if p.X + p.WidthOf(ikButton, '+ Calculated') > p.Width then p.NewLine(24);
+    k := p.Add(ikButton, '+ Calculated', cmCalc);
+    p.ArgRef(k, ColRef(''));
     p.NewLine(26);
   end;
 
@@ -711,7 +728,9 @@ begin
   p.Done;
 end;
 
-procedure BuildPane(p: TPage; st: TAppState; out field: TRect);
+procedure BuildCalc(p: TPage; st: TAppState; out field, title: TRect); forward;
+
+procedure BuildPane(p: TPage; st: TAppState; out field, title: TRect);
 var
   t: TTableInfo;
   kind: TDbKind;
@@ -748,9 +767,11 @@ var
 
 begin
   field := Rect(0, 0, 0, 0);
+  title := Rect(0, 0, 0, 0);
   p.Clear;
   p.OnPanel := True;
   case st.Pane of
+    pnCalc: BuildCalc(p, st, field, title);
     pnText:
       begin
         s := st.PaneText;
@@ -799,7 +820,7 @@ begin
         t := st.Source.Info(st.View.Table);
         for c in t.Columns do Choice(c.Name, cmPickColumn, ColRef(c.Name));
         for ref in st.View.Columns do
-          if Length(ref.Path) > 0 then Choice(ColTitle(st.Source, ref), cmPickColumn, ref);
+          if (Length(ref.Path) > 0) or (ref.Formula <> '') then Choice(ColTitle(st.Source, ref), cmPickColumn, ref);
         Choice('Close', cmPaneClose, ColRef(''));
       end;
     pnPickSort:
@@ -809,7 +830,7 @@ begin
         t := st.Source.Info(st.View.Table);
         for c in t.Columns do Choice(c.Name, cmSortColumn, ColRef(c.Name));
         for ref in st.View.Columns do
-          if Length(ref.Path) > 0 then Choice(ColTitle(st.Source, ref), cmSortColumn, ref);
+          if (Length(ref.Path) > 0) or (ref.Formula <> '') then Choice(ColTitle(st.Source, ref), cmSortColumn, ref);
         Choice('Close', cmPaneClose, ColRef(''));
       end;
     pnSort:
@@ -837,6 +858,7 @@ begin
         Choice('Sort upwards', cmSortUp, st.PaneRef);
         Choice('Sort downwards', cmSortDown, st.PaneRef);
         Choice('Filter by this column', cmFilterColumn, st.PaneRef);
+        if st.PaneRef.Formula <> '' then Choice('Change the formula', cmCalc, st.PaneRef);
         Choice('Hide this column', cmToggleRef, st.PaneRef);
         Choice('Close', cmPaneClose, st.PaneRef);
       end;
@@ -911,6 +933,154 @@ begin
       end;
   end;
   p.Done;
+end;
+
+{ the pane of a calculated column: two boxes, what is wrong with what is typed, and what there is to type }
+procedure BuildCalc(p: TPage; st: TAppState; out field, title: TRect);
+var
+  t, other: TTableInfo;
+  c: TDbColumn;
+  calc: TCalc;
+  why, way, table, f: string;
+  step: TLinkStep;
+  steps: TLinkPath;
+  path: TLinkPath;
+  l: TLink;
+  ref: TColRef;
+  w, i, k, inside, from: Integer;
+  word: string;
+  near: TIntegerDynArray;
+
+  procedure Insert_(const text, what: string);
+  var
+    k: Integer;
+  begin
+    if p.X + p.WidthOf(ikButton, text, [isSmall]) > p.Width - S_(12) then p.NewLine(22);
+    k := p.Add(ikButton, text, cmCalcInsert, [isSmall]);
+    p.Arg(k, 0, what);
+    p.Gap(3);
+  end;
+
+  function Keyish(const table_, column: string; const info: TTableInfo): Boolean;
+  var
+    k: Integer;
+    x: TLink;
+  begin
+    Result := False;
+    for k := 0 to High(info.Key) do
+      if info.Columns[info.Key[k]].Name = column then exit(True);
+    for x in st.Source.Links do
+      if (x.FromTable = table_) and InCols(x.FromCols, column) then exit(True);
+  end;
+
+begin
+  field := Rect(0, 0, 0, 0);
+  title := Rect(0, 0, 0, 0);
+  if st.CalcOld = '' then p.Add(ikText, 'New calculated column', 0, [isHeading])
+  else p.Add(ikText, 'Change ' + Cut(st.CalcOld, 30), 0, [isHeading]);
+  p.NewLine(28);
+  p.Add(ikText, 'Formula', 0);
+  p.Gap;
+  w := Min(S_(460), p.Width - p.X - S_(12));
+  field := Bounds(p.X, p.Y, w, S_(28));
+  p.NewLine(34);
+  p.Add(ikText, 'Name', 0);
+  p.Gap;
+  title := Bounds(field.Left, p.Y, S_(200), S_(28));
+  p.X := title.Right + S_(10);
+  if st.CalcOld = '' then p.Add(ikButton, 'Add column', cmCalcSave) else p.Add(ikButton, 'Change', cmCalcSave);
+  p.Gap;
+  p.Add(ikButton, 'Close', cmPaneClose);
+  p.NewLine(32);
+
+  if st.Why <> '' then p.Add(ikText, st.Why, 0, [isAccent])
+  else if Trim(st.CalcFormula) = '' then
+    p.Add(ikText, 'for example total - sum(payments.amount), or upper(name); Enter adds it', 0, [isMuted])
+  else
+  begin
+    calc := CompileCalc(st.Source, st.View.Table, st.CalcFormula, why);
+    if calc = nil then p.Add(ikText, why, 0, [isAccent])
+    else
+    begin
+      case calc.Kind of
+        dkInteger, dkDecimal: why := 'a number';
+        dkText: why := 'a text';
+        dkBool: why := 'yes or no';
+      else
+        why := 'a date';
+      end;
+      p.Add(ikText, 'Good: it gives ' + why + '. Press Enter.', 0, [isMuted]);
+      calc.Free;
+    end;
+  end;
+  p.NewLine(24);
+  { the function the cursor is in, or those that go with the word being typed }
+  CalcAt(st.CalcFormula, st.CalcCursor, inside, from, word);
+  near := nil;
+  if (Length(word) > 1) and (st.Source.ColumnIndex(st.View.Table, word) < 0) then near := SearchFuncs(word);
+  { a word that is a whole name, with its bracket to come, or a part of one }
+  if Length(near) > 0 then
+  begin
+    p.Add(ikText, 'Functions like "' + Cut(word, 16) + '"', 0, [isMuted, isSmall]);
+    p.Gap;
+    for i := 0 to Min(3, High(near)) do
+    begin
+      f := FuncSignature(Func(near[i]));
+      if p.X + p.WidthOf(ikButton, f, [isSmall]) > p.Width - S_(12) then p.NewLine(22);
+      k := p.Add(ikButton, f, cmCalcWord, [isSmall]);
+      p.Arg(k, near[i]);
+      p.Gap(3);
+    end;
+    p.NewLine(24);
+  end
+  else if inside >= 0 then
+  begin
+    p.Add(ikText, FuncSignature(Func(inside)), 0, [isSmall, isMono]);
+    p.Gap;
+    p.Add(ikText, Func(inside).Does, 0, [isSmall, isMuted]);
+    p.NewLine(24);
+  end;
+
+  { what can be typed, to be clicked }
+  p.Add(ikText, 'Columns', 0, [isMuted, isSmall]);
+  p.Gap;
+  t := st.Source.Info(st.View.Table);
+  for c in t.Columns do Insert_(c.Name, CalcName(c.Name));
+  steps := CalcSteps(st.Source, st.View.Table);
+  for step in steps do
+  begin
+    way := CalcStepName(st.Source, step);
+    table := StepTable(st.Source, step);
+    other := st.Source.Info(table);
+    f := CalcName(way);
+    if StepIsOne(st.Source, step) then
+    begin
+      { the name of the record, and what of it is in the table already }
+      if other.NameColumn >= 0 then
+        Insert_(way + '.' + other.Columns[other.NameColumn].Name, f + '.' + CalcName(other.Columns[other.NameColumn].Name));
+      for ref in st.View.Columns do
+        if (ref.Formula = '') and (ref.Summary = suNone) and (Length(ref.Path) = 1) and (ref.Path[0].Link = step.Link)
+          and (ref.Path[0].Forward = step.Forward) and
+          not ((other.NameColumn >= 0) and (other.Columns[other.NameColumn].Name = ref.Column)) then
+          Insert_(way + '.' + ref.Column, f + '.' + CalcName(ref.Column));
+    end
+    else
+    begin
+      Insert_('count(' + way + ')', 'count(' + f + ')');
+      for i := 0 to High(other.Columns) do
+        if (other.Columns[i].Kind in [dkInteger, dkDecimal]) and not Keyish(table, other.Columns[i].Name, other) then
+          Insert_('sum(' + way + '.' + other.Columns[i].Name + ')', 'sum(' + f + '.' + CalcName(other.Columns[i].Name) + ')');
+    end;
+  end;
+  p.NewLine(26);
+  p.Add(ikText, 'With', 0, [isMuted, isSmall]);
+  p.Gap;
+  for why in TStringArray.Create('+', '-', '*', '/') do Insert_(why, ' ' + why + ' ');
+  Insert_('|| (join texts)', ' || ');
+  for why in TStringArray.Create('upper(', 'length(', 'round(', 'if(', 'coalesce(', 'json(') do Insert_(why, why);
+  p.Gap(8);
+  if p.X + p.WidthOf(ikButton, 'All functions… (F4)', [isSmall]) > p.Width - S_(12) then p.NewLine(22);
+  p.Add(ikButton, 'All functions… (F4)', cmCalcFuncs, [isSmall]);
 end;
 
 procedure BuildValue(p: TPage; st: TAppState);
@@ -993,7 +1163,7 @@ begin
     p.Add(ikText, s, 0);
     p.Gap(20);
     { a change waiting on this cell: what is before this is what the database holds }
-    if (st.Edit <> nil) and (Length(ref.Path) = 0) and (ref.Summary = suNone) and st.Edit.IsKey(st.Rows.RowKey(st.Row))
+    if (st.Edit <> nil) and (Length(ref.Path) = 0) and (ref.Formula = '') and (ref.Summary = suNone) and st.Edit.IsKey(st.Rows.RowKey(st.Row))
       and st.Edit.Changed(st.Source.ColumnIndex(st.View.Table, ref.Column), pending) then
     begin
       if pending.State = dsNull then s := 'NULL' else s := Cut(ShowValue(kind, pending), 40);
@@ -1012,7 +1182,7 @@ begin
   p.NewLine(24);
   if (ref.Summary = suCount) and (v.Text <> '0') then
     Put('Open the ' + Rows_(StrToIntDef(v.Text, 0)) + ' ›', cmOpenRows, 0, '');
-  if (Length(ref.Path) = 0) and (ref.Summary = suNone) and (st.Source.WhyNotWritable(st.View.Table) = '')
+  if (Length(ref.Path) = 0) and (ref.Formula = '') and (ref.Summary = suNone) and (st.Source.WhyNotWritable(st.View.Table) = '')
     and (Copy(v.Text, 1, 9) <> '(binary, ') then
   begin
     Put('Change (F2)', cmEditCell, 0, '');
@@ -1143,7 +1313,8 @@ begin
   refs := nil;
   for i := 0 to High(t.Columns) do Insert(ColRef(t.Columns[i].Name), refs, Length(refs));
   for i := 0 to High(st.View.Columns) do
-    if Length(st.View.Columns[i].Path) > 0 then Insert(st.View.Columns[i], refs, Length(refs));
+    if (Length(st.View.Columns[i].Path) > 0) or (st.View.Columns[i].Formula <> '') then
+      Insert(st.View.Columns[i], refs, Length(refs));
   nk := Length(st.View.Group);
 
   p.Y := S_(8);

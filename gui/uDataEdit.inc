@@ -12,6 +12,7 @@ begin
   Result := FState.Source.WhyNotWritable(FState.View.Table);
   if Result <> '' then exit('READ-ONLY · ' + Result);
   ref := FState.View.Columns[c];
+  if ref.Formula <> '' then exit('This is calculated from a formula: it cannot be typed into.');
   if ref.Summary = suCount then exit('This is a count, worked out from other records: it cannot be typed into.');
   if ref.Summary <> suNone then exit('This is worked out from other records: it cannot be typed into.');
   if Length(ref.Path) > 0 then
@@ -213,7 +214,8 @@ var
     if k >= 0 then FState.Row := k;
     if r.Column < 0 then exit;
     for k := 0 to High(FState.View.Columns) do
-      if (Length(FState.View.Columns[k].Path) = 0) and (FState.View.Columns[k].Summary = suNone) and
+      if (Length(FState.View.Columns[k].Path) = 0) and (FState.View.Columns[k].Formula = '') and
+        (FState.View.Columns[k].Summary = suNone) and
         (FState.Source.ColumnIndex(FState.View.Table, FState.View.Columns[k].Column) = r.Column) then FState.Col := k;
   end;
 

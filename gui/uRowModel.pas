@@ -200,7 +200,7 @@ begin
   if (FState.Edit = nil) or FState.Edit.IsNew or (FState.Edit.Table <> FState.View.Table) or (r < 1) or
     (c >= Length(FState.View.Columns)) then exit;
   ref := FState.View.Columns[c];
-  if (Length(ref.Path) > 0) or (ref.Summary <> suNone) then exit;
+  if (Length(ref.Path) > 0) or (ref.Formula <> '') or (ref.Summary <> suNone) then exit;
   if not FState.Edit.IsKey(FState.Rows.RowKey(r - 1)) then exit;
   Result := FState.Edit.Changed(FState.Source.ColumnIndex(FState.View.Table, ref.Column), v);
 end;
@@ -237,7 +237,7 @@ begin
     exit;
   end;
   if RefKind(FState.Source, FState.View.Table, ref) in [dkInteger, dkDecimal] then st.HAlign := ghRight;
-  if Length(ref.Path) > 0 then st.BackColor := Rgb24(Theme.Hover);       { from elsewhere: a slightly different ground }
+  if (Length(ref.Path) > 0) or (ref.Formula <> '') then st.BackColor := Rgb24(Theme.Hover);       { from elsewhere: a slightly different ground }
   if FState.Rows.Value(r - 1, c).State <> dsFull then st.FontColor := Rgb24(Theme.Muted);
   if Pending(r, c, v) then
   begin

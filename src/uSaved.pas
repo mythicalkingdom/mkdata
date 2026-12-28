@@ -21,6 +21,7 @@ procedure SaveView(const fileName, database, name, text: string);      { text ''
 implementation
 
 uses
+  uCalc,
   uViews;
 
 function RefJson(const r: TColRef): TJSONObject;
@@ -31,6 +32,7 @@ begin
   way := TJSONArray.Create;
   for s in r.Path do way.Add(TJSONObject.Create(['link', s.Link, 'forward', s.Forward]));
   Result := TJSONObject.Create(['path', way, 'column', r.Column, 'summary', Ord(r.Summary)]);
+  if r.Formula <> '' then Result.Add('formula', r.Formula);
 end;
 
 function RefOf(o: TJSONObject): TColRef;
@@ -47,6 +49,7 @@ begin
     Result.Path[i].Forward := way.Objects[i].Booleans['forward'];
   end;
   Result.Column := o.Strings['column'];
+  Result.Formula := o.Get('formula', '');
   n := o.Integers['summary'];
   if (n >= 0) and (n <= Ord(High(TSummary))) then Result.Summary := TSummary(n);
 end;
@@ -187,10 +190,23 @@ var
 
   function There(const r: TColRef): Boolean;
   var
-    table, what: string;
+    table, what, why: string;
     s: TLinkStep;
     l: TLink;
+    calc: TCalc;
   begin
+    if r.Formula <> '' then
+    begin
+      calc := CompileCalc(src, v.Table, r.Formula, why);
+      Result := calc <> nil;
+      calc.Free;
+      if not Result and (Pos(r.Column, gone) = 0) then
+      begin
+        if gone <> '' then gone := gone + ', ';
+        gone := gone + r.Column;
+      end;
+      exit;
+    end;
     table := v.Table;
     Result := True;
     for s in r.Path do

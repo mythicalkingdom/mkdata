@@ -997,6 +997,21 @@ begin
       end;
     p.NewLine(26);
   end;
+  { the calculated columns of the view, after the table's own }
+  for i := 0 to High(st.View.Columns) do
+  begin
+    if st.View.Columns[i].Formula = '' then continue;
+    p.X := p.Left_;
+    p.Add(ikText, Cut(st.View.Columns[i].Column, 18), 0, [isMuted]);
+    p.X := valueX;
+    v := st.Rows.ValueOf(st.Row, st.View.Columns[i]);
+    if v.State = dsNull then p.Add(ikText, 'NULL (no value)', 0, [isMuted])
+    else if v.State = dsPending then p.Add(ikText, '…', 0, [isMuted])
+    else p.Add(ikText, Cut(ShowValue(RefKind(st.Source, st.View.Table, st.View.Columns[i]), v), 34), 0);
+    p.Gap(12);
+    p.Add(ikText, 'calculated', 0, [isMuted, isSmall]);
+    p.NewLine(26);
+  end;
   n := p.Y;
 
   p.Left_ := right;

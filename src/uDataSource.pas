@@ -71,6 +71,7 @@ type
     Path: TLinkPath;             { empty: a column of the table itself }
     Column: string;              { '' with suCount }
     Summary: TSummary;
+    Formula: string;             { not '': a calculated column (uCalc), and Column is its name }
   end;
   TColRefs = array of TColRef;
 
@@ -213,6 +214,8 @@ type
   protected
     FExportSaid: string;
   public
+    { why a formula function cannot be used with this database; '' it can }
+    function CalcLacks(const func: string): string; virtual;
     function Title: string; virtual; abstract;
     function Tables: TStringArray; virtual; abstract;
     function Info(const table: string): TTableInfo; virtual; abstract;
@@ -295,6 +298,11 @@ begin
   if (s = '1') or (s = 't') or (s = 'true') then Result := 'true'
   else if (s = '0') or (s = 'f') or (s = 'false') then Result := 'false'
   else Result := s;
+end;
+
+function TDataSource.CalcLacks(const func: string): string;
+begin
+  Result := '';
 end;
 
 procedure TDataSource.StartExport(const view: TView; const spec: TExportSpec);

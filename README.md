@@ -21,7 +21,7 @@ On **Windows** (64 bit), download `mkdata-0.1.5-setup.exe` from Releases and run
 
 ## First steps
 
-Start mkdata and click **Open the sample shop**: invented data, built in, nothing can be harmed. Click a table, click a value, try "Only rows with ...". "+ Columns, related tables" puts a customer's name beside each order. **Group** counts and totals the rows by the values of a column. **Export...** writes what is shown to a CSV or TSV file. **+ New tab**, beside the menu, or a right click on a table, shows a second table or database alongside. **F1** shows the rest.
+Start mkdata and click **Open the sample shop**: invented data, built in, nothing can be harmed. Click a table, click a value, try "Only rows with ...". "+ Columns, related tables" puts a customer's name beside each order. **Group** counts and totals the rows by the values of a column. **Export...** writes what is shown to a CSV or TSV file. **+ Calculated** adds a column worked out by a formula, with a searchable list of functions (text, numbers, dates, choices, JSON). **+ New tab**, beside the menu, or a right click on a table, shows a second table or database alongside. **F1** shows the rest.
 
 Your own database is added with **+ Add a database** (PostgreSQL, MariaDB) or **Open an SQLite file...**, or by `mkdata file.sqlite`. It is only looked at until you choose **Allow changes...** for it.
 

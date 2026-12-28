@@ -419,3 +419,22 @@ Asked for by the owner.
 * The rows are streamed on a connection of their own, so browsing goes on. The file is written as `name.part` and renamed when whole: stopping (Esc) or failing leaves an older file as it was. Closing the tab stops it.
 * **Formulas are not guarded against.** A text beginning with `=`, `+`, `-` or `@` may be run as a formula by a spreadsheet program. Marking such values would change data (telephone numbers begin with `+`). Decided by the owner (2026-12-27): values are kept as they are; reading one as text is for the importing side.
 * FPC 3.2.2 crashes (internal error 2011010304) on `Insert` into a dynamic array of a record's field from a nested procedure here; `SetLength` is used instead.
+
+## Calculated columns (2026-12-27)
+
+* A formula is typed, with buttons for the columns and functions; mkdata reads it itself (`uCalc`) and writes SQL for each database, or works it out for the made-up shop. What was typed never reaches a database as it stands, a formula means the same in all of them, and a mistake is said in plain words while typing.
+* A calculated column belongs to the view (`TColRef.Formula`), not to the database. In the SQL it is one more column of the statement, so filters, sorting, groups, totals and export need nothing of their own.
+* Linked records: `customer.name` one way; `sum / avg / min / max / count` where several are linked. Only a column inside them: `sum(order_lines.quantity * price)` is not read.
+* Chosen here: `/` never divides whole numbers, gives four places, and NULL by zero; SQLite's sums are rounded to ten places (binary fractions); `concat()` takes NULL for nothing, `||` gives NULL; `+` does not join texts.
+* Not yet: aggregates of expressions (`sum(lines.quantity * price)`). `upper`/`lower` on SQLite change only unaccented letters.
+* A page of rows sorted by a calculated column is found by counting (as for MariaDB's odd types), since a worked-out number sent back might not come out equal.
+* In `{$mode objfpc}` a function's own name without `()` is its result, not a call: a recursive call needs the parentheses.
+
+### Functions (2026-12-27)
+
+* The owner: users are fairly technical but not everyday SQL users, and people who use several languages forget what SQL calls a thing. Also asked: JSON values from PostgreSQL.
+* One catalog (`uCalcFuncs`) holds each function's name, parameters, words to find it by, SQL for each database and working-out for the made-up shop. `tests/calccases.inc` is run against the shop and all three databases, so they are held to the same results.
+* Names from elsewhere are taken as they are only where meaning and order are the same (`len`, `substring`, `ifnull`, `iif`). `datediff`, `date_add`, `int`, `indexof` are only found by search: their order, rounding or starting number differ between languages.
+* `json()` gives text (objects and arrays as JSON); `number()` makes a number of it, NULL if it is not one. `->` and `->>` are read as `json()`. A SQLite text that is not JSON gives NULL; PostgreSQL and MariaDB say what is wrong.
+* `split_part` is the one function SQLite lacks. `add_days` and date `+`, `-` give a date without the time.
+* The text in the formula box is written back only when the tab changes: writing it on every redraw let a late key event undo typing (found by typing with xdotool; the self test sets the text whole and did not see it).

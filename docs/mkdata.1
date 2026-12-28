@@ -31,6 +31,16 @@ beside the menu or Ctrl+T, or a right click on a table. Drag a tab to move it. C
 gives one line for each value of one to three columns, with the number of rows and, if wanted, totals, averages, smallest
 and largest values. Dates are grouped by year, month or day. A click on a line shows its rows.
 .PP
+.B "+ Calculated"
+adds a column worked out by a formula: columns by name (in [brackets] if the name has spaces), + \- * /, comparisons, || to join
+texts, texts in 'quotes', %, and, or, not, is null, and functions for text, numbers, dates, choices (if, coalesce) and JSON
+(json(data, 'address.city'), or data\->'address'\->>'city' as in PostgreSQL). "All functions" (F4) lists them with their
+parameters and can be searched, also by names from other languages (len, strlen, indexof); while typing, the parameters of the
+function in hand are shown. A dot reaches a linked record
+(customer.name); where several are linked, sum, avg, min, max or count makes them one (sum(payments.amount)). Division is
+given to four places and by zero gives NULL. The column can be sorted, filtered, grouped, totalled, exported and saved in a
+view. It is not stored in the database.
+.PP
 .B Export...
 (Ctrl+E) writes what is shown to a CSV file, or to a TSV file if the name ends in .tsv: every row that matches the filters, with
 the columns and order shown, or in Group the groups. Text and titles are always quoted; NULL is written as nothing and an empty text as "". Values are written as they

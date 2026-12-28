@@ -22,6 +22,7 @@ function PathRef(const path: TLinkPath; const column: string; summary: TSummary 
 function AddStep(const path: TLinkPath; const link: TLink; forward: Boolean): TLinkPath;
 function SamePath(const a, b: TLinkPath): Boolean;
 function SameRef(const a, b: TColRef): Boolean;
+function CalcRef(const name, formula: string): TColRef;
 function FindColumn(const v: TView; const ref: TColRef): Integer;
 { in if it is out, out if it is in; a related column goes beside the foreign key it comes through }
 procedure ToggleColumn(src: TDataSource; var v: TView; const ref: TColRef);
@@ -58,6 +59,9 @@ function EndSaid(source: TDataSource; const table: string; const cols: TStringAr
 function TableLabel(source: TDataSource; const table: string): string;
 
 implementation
+
+uses
+  uCalc;
 
 function IsGoBetween(src: TDataSource; const table: string; out one, two: TLink): Boolean;
 const
@@ -170,7 +174,14 @@ end;
 
 function SameRef(const a, b: TColRef): Boolean;
 begin
-  Result := (a.Column = b.Column) and (a.Summary = b.Summary) and SamePath(a.Path, b.Path);
+  Result := (a.Column = b.Column) and (a.Summary = b.Summary) and (a.Formula = b.Formula) and SamePath(a.Path, b.Path);
+end;
+
+function CalcRef(const name, formula: string): TColRef;
+begin
+  Result := Default(TColRef);
+  Result.Column := name;
+  Result.Formula := formula;
 end;
 
 function FindColumn(const v: TView; const ref: TColRef): Integer;
@@ -301,6 +312,7 @@ var
   direct: Boolean;
   x, one, two: TLink;
 begin
+  if ref.Formula <> '' then exit(ref.Column);
   { a count through a go-between is a count of what is on the other side: "products: how many" }
   if (ref.Summary = suCount) and ThroughGoBetween(src, ref.Path, between) and src.FindLink(ref.Path[0].Link, l) and
     src.FindLink(ref.Path[1].Link, x) then
@@ -333,9 +345,18 @@ end;
 
 function RefKind(src: TDataSource; const table: string; const ref: TColRef): TDbKind;
 var
-  t: string;
+  t, why: string;
   c: Integer;
+  calc: TCalc;
 begin
+  if ref.Formula <> '' then
+  begin
+    Result := dkText;
+    calc := CompileCalc(src, table, ref.Formula, why);
+    if calc <> nil then Result := calc.Kind;
+    calc.Free;
+    exit;
+  end;
   if ref.Summary = suCount then exit(dkInteger);
   if ref.Summary in [suSum, suAverage] then exit(dkDecimal);
   t := PathTable(src, table, ref.Path);
@@ -348,6 +369,7 @@ var
   t: string;
   c: Integer;
 begin
+  if ref.Formula <> '' then exit(RefKind(src, table, ref) = dkText);
   if ref.Summary in [suCount, suSum, suAverage] then exit(False);
   t := PathTable(src, table, ref.Path);
   c := src.ColumnIndex(t, ref.Column);
@@ -360,6 +382,7 @@ var
   c: Integer;
 begin
   timed := False;
+  if ref.Formula <> '' then exit(False);
   if ref.Summary in [suCount, suSum, suAverage] then exit(False);
   t := PathTable(src, table, ref.Path);
   c := src.ColumnIndex(t, ref.Column);

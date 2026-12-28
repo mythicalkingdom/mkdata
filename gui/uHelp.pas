@@ -30,7 +30,7 @@ type
   TLines = array of string;
 
 const
-  Looking: array[0..16] of string = (
+  Looking: array[0..19] of string = (
     'Click a table on the left to see its rows.',
     'Click a value, then "Only rows with …" below the rows.',
     'Click a column title to sort by it; again for the other',
@@ -47,7 +47,10 @@ const
     '"Group" gives one line for each value of a column,',
     '  with counts and totals; click a line for its rows.',
     '"Export..." (Ctrl+E) writes every row shown, or the groups,',
-    '  to a CSV or TSV file for a spreadsheet.');
+    '  to a CSV or TSV file for a spreadsheet.',
+    '"+ Calculated" adds a column worked out by a formula, such',
+    '  as total - sum(payments.amount) or upper(name).',
+    '  F4 there lists and searches all the functions.');
   Databases: array[0..4] of string = (
     '"+ Add a database" for PostgreSQL or MariaDB,',
     '  "Open an SQLite file..." for a file.',

@@ -11,7 +11,7 @@ uses
 type
   TFace = (faTable, faRecord, faDefinition, faLinks, faGroup);
   TPaneKind = (pnNone, pnPickColumn, pnColumnMenu, pnFilter, pnText, pnPickSort, pnSort, pnSaveView,
-    pnField, pnConflict, pnDelete, pnAllow);
+    pnField, pnConflict, pnDelete, pnAllow, pnCalc);
 
   { what Back returns to }
   TPlace = record
@@ -43,6 +43,9 @@ type
     PaneRef: TColRef;                    { the column the pane is about }
     PaneOp: TFilterOp;
     PaneText: string;                    { a long value shown whole }
+    { the calculated column being typed: the one it replaces ('' a new one), its name and formula }
+    CalcOld, CalcTitle, CalcFormula: string;
+    CalcCursor: Integer;                 { bytes of the formula before the cursor, for the hints }
     TotalWay: TSummary;                  { grouped view: a column is being chosen for this; suNone not }
     Why: string;                         { why the last thing asked for is not possible }
     Expanded, Shut, AllColumns: TStringList;   { nodes of the column panel, by path }
@@ -89,6 +92,10 @@ type
     procedure OneRowFor(const path: TLinkPath);
 
     procedure ToggleRef(const ref: TColRef);
+    { the pane for a calculated column: an empty name is a new one }
+    procedure OpenCalc(const ref: TColRef);
+    { the column typed is taken into the view; False and Why when it cannot be }
+    function SaveCalc: Boolean;
     { a click on a title: added after the others, upwards; then turned downwards; then taken out again }
     procedure CycleSort(const ref: TColRef);
     procedure ClearSort;
@@ -135,6 +142,9 @@ type
   end;
 
 implementation
+
+uses
+  uCalc;
 
 constructor TAppState.Create;
 begin
@@ -398,7 +408,7 @@ var
   l: TLink;
   several: Boolean;
 begin
-  if Length(ref.Path) = 0 then
+  if (Length(ref.Path) = 0) and (ref.Formula = '') then
     for several in Boolean do
       for l in Source.Links do
         if (l.FromTable = View.Table) and (Length(l.FromCols) > 1 = several) and InCols(l.FromCols, ref.Column) and l.ToUnique then
@@ -593,6 +603,102 @@ begin
   Push;
   ToggleColumn(Source, View, ref);
   Refresh_;
+end;
+
+procedure TAppState.OpenCalc(const ref: TColRef);
+begin
+  Why := '';
+  CalcOld := '';
+  if ref.Formula <> '' then CalcOld := ref.Column;
+  CalcTitle := CalcOld;
+  CalcFormula := ref.Formula;
+  CalcCursor := Length(CalcFormula);
+  Pane := pnCalc;
+end;
+
+function TAppState.SaveCalc: Boolean;
+var
+  calc: TCalc;
+  name, formula, problem: string;
+  t: TTableInfo;
+  ref: TColRef;
+  c: TDbColumn;
+  i: Integer;
+  kind: TDbKind;
+  found: Boolean;
+
+  function Old(const r: TColRef): Boolean;
+  begin
+    Result := (CalcOld <> '') and (r.Formula <> '') and SameText(r.Column, CalcOld);
+  end;
+
+  procedure Refuse(const why_: string);
+  begin
+    Why := why_;
+  end;
+
+begin
+  Result := False;
+  formula := Trim(CalcFormula);
+  calc := CompileCalc(Source, View.Table, formula, problem);
+  if calc = nil then
+  begin
+    Refuse(problem);
+    exit;
+  end;
+  kind := calc.Kind;
+  calc.Free;
+  name := Trim(CalcTitle);
+  if name = '' then
+  begin
+    name := formula;
+    if Length(UTF8Decode(name)) > 40 then name := UTF8Encode(Copy(UTF8Decode(name), 1, 39)) + '…';
+  end;
+  t := Source.Info(View.Table);
+  for c in t.Columns do
+    if SameText(c.Name, name) then
+    begin
+      Refuse('The table has a column called ' + c.Name + ': give this one another name');
+      exit;
+    end;
+  for ref in View.Columns do
+    if not Old(ref) and SameText(ColTitle(Source, ref), name) then
+    begin
+      Refuse('There is a column called ' + name + ' already: give this one another name');
+      exit;
+    end;
+  Push;
+  ref := CalcRef(name, formula);
+  found := False;
+  for i := 0 to High(View.Columns) do
+    if Old(View.Columns[i]) then
+    begin
+      View.Columns[i] := ref;
+      Col := i;
+      found := True;
+    end;
+  if not found then
+  begin
+    Insert(ref, View.Columns, Length(View.Columns));
+    Col := High(View.Columns);
+  end;
+  { what was done with the old one goes on with the new one, where it still makes sense }
+  for i := High(View.Order) downto 0 do
+    if Old(View.Order[i].Ref) then View.Order[i].Ref := ref;
+  for i := High(View.Filter) downto 0 do
+    if Old(View.Filter[i].Ref) then
+      if formula = View.Filter[i].Ref.Formula then View.Filter[i].Ref := ref
+      else Delete(View.Filter, i, 1);                  { its value was chosen among the old results }
+  for i := High(View.Group) downto 0 do
+    if Old(View.Group[i]) then View.Group[i] := ref;
+  for i := High(View.Totals) downto 0 do
+    if Old(View.Totals[i].Ref) then
+      if (View.Totals[i].How in [suSum, suAverage]) and not (kind in [dkInteger, dkDecimal]) then RemoveTotal(i)
+      else View.Totals[i].Ref := ref;
+  Pane := pnNone;
+  Why := '';
+  Refresh_;
+  Result := True;
 end;
 
 procedure TAppState.CycleSort(const ref: TColRef);
@@ -921,10 +1027,23 @@ procedure TAppState.DropLink(const key: string);
   function Through(const ref: TColRef): Boolean;
   var
     s: TLinkStep;
+    calc: TCalc;
+    reads: TColRefs;
+    r: TColRef;
+    why_: string;
   begin
     for s in ref.Path do
       if s.Link = key then exit(True);
     Result := False;
+    if ref.Formula = '' then exit;
+    calc := CompileCalc(Source, View.Table, ref.Formula, why_);
+    if calc = nil then exit;
+    reads := nil;
+    CalcColumns(calc, reads);
+    calc.Free;
+    for r in reads do
+      for s in r.Path do
+        if s.Link = key then exit(True);
   end;
 
   function Uses_(const v: TView): Boolean;

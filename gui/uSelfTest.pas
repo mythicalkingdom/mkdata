@@ -726,6 +726,7 @@ begin
   M.Grid.OnKeyDown(M.Grid, key, []);
   Check('Enter opens what a foreign key points to', (M.State.Face = faRecord) and (M.State.View.Table = 'customers'));
   Press(VK_LEFT, [ssAlt]);
+  Settle;                        { a database sends the rows again: under load that is not at once }
   Check('Alt+Left goes back to the same row and scroll place', (M.State.View.Table = 'orders') and (M.State.Row = 199) and (M.Grid.TopRow = top) and (top > 1));
   n := M.State.Row;
   Press(VK_F8);
@@ -833,6 +834,7 @@ end;
 {$I uSelfTestTabs.inc}
 {$I uSelfTestGroup.inc}
 {$I uSelfTestExport.inc}
+{$I uSelfTestCalc.inc}
 
 { help is on the first screen and a key away, and fits }
 procedure Helping;
@@ -997,6 +999,8 @@ begin
   Grouped;
   Where := name + ' export';
   Exporting;
+  Where := name + ' calculated';
+  Calculating;
   Where := name + ' tabs';
   TabbedServer(name);
   ShopDb := False;
@@ -1063,6 +1067,8 @@ begin
   Grouped;
   Where := 'export';
   Exporting;
+  Where := 'calculated';
+  Calculating;
   Databases;
   ShopOnServer(skPostgres);
   ShopOnServer(skMysql);

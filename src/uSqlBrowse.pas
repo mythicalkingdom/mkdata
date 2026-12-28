@@ -6,7 +6,7 @@ unit uSqlBrowse;
 interface
 
 uses
-  Classes, SysUtils, uDbTypes, uSqlText, uDataSource, uViews;
+  Classes, SysUtils, uDbTypes, uSqlText, uDataSource, uViews, uCalc;
 
 type
   TBrowseColumn = record
@@ -71,16 +71,96 @@ function AverageSql(dialect: TSqlDialect; const what: string): string;
 { all rows of the view as shown, to be read, or run elsewhere }
 function ShownSql(const b: TBrowse; const view: TView): string;
 
+{ a calculated column; cols: how each column it reads is written }
+function CalcSql(c: TCalc; dialect: TSqlDialect; const cols: TStringArray): string;
+
 { a text as it is written into SQL that is shown }
 function QuotedText(dialect: TSqlDialect; const s: string): string;
 
 implementation
+
+uses
+  uCalcFuncs;
 
 function QuotedText(dialect: TSqlDialect; const s: string): string;
 begin
   Result := s;
   if dialect = sdMysql then Result := StringReplace(Result, '\', '\\', [rfReplaceAll]);
   Result := '''' + StringReplace(Result, '''', '''''', [rfReplaceAll]) + '''';
+end;
+
+function CalcSql(c: TCalc; dialect: TSqlDialect; const cols: TStringArray): string;
+
+  function One(i: Integer): string;
+  begin
+    Result := CalcSql(c.Args[i], dialect, cols);
+  end;
+
+  { as a text: PostgreSQL wants an enum, a uuid or a number made one first }
+  function Txt(i: Integer): string;
+  begin
+    Result := One(i);
+    if dialect = sdPostgres then Result := 'cast(' + Result + ' as text)';
+  end;
+
+var
+  i: Integer;
+  sql: array of string;
+  kinds: array of TDbKind;
+  a, b: string;
+begin
+  Result := '';
+  case c.Op of
+    coColumn: Result := cols[c.Index];
+    coNumber: Result := c.Text;
+    coText: Result := QuotedText(dialect, c.Text);
+    coYesNo:
+      if dialect <> sdPostgres then Result := c.Text
+      else if c.Text = '1' then Result := 'true'
+      else Result := 'false';
+    coMinus: Result := '(-' + One(0) + ')';
+    coNot: Result := '(not ' + One(0) + ')';
+    coIsNull: Result := '(' + One(0) + ' ' + c.Name + ' null)';
+    coOperator:
+      if c.Name = '||' then
+        if dialect = sdMysql then Result := 'concat(' + One(0) + ', ' + One(1) + ')'
+        else Result := '(' + Txt(0) + ' || ' + Txt(1) + ')'
+      else if c.Name = '/' then
+        { never whole-number division, and by nothing gives NULL, not an error }
+        case dialect of
+          sdPostgres: Result := 'round(cast(' + One(0) + ' as numeric) / nullif(cast(' + One(1) + ' as numeric), 0), 4)';
+          sdSqlite: Result := 'round(cast(' + One(0) + ' as real) / nullif(' + One(1) + ', 0), 4)';
+        else
+          Result := 'round(' + One(0) + ' / nullif(' + One(1) + ', 0), 4)';
+        end
+      else
+      begin
+        a := One(0);
+        b := One(1);
+        { two texts compared: as texts.  A text typed beside a date is left for the database to take as a date }
+        if (dialect = sdPostgres) and (c.Args[0].Kind = dkText) and (c.Args[1].Kind = dkText) then
+        begin
+          a := Txt(0);
+          b := Txt(1);
+        end;
+        Result := '(' + a + ' ' + c.Name + ' ' + b + ')';
+        { SQLite works in binary fractions: 0.1 + 0.2 would not show as 0.3 }
+        if (dialect = sdSqlite) and (c.Kind = dkDecimal) then Result := 'round(' + Result + ', 10)';
+      end;
+    coFunction:
+      begin
+        sql := nil;
+        kinds := nil;
+        SetLength(sql, Length(c.Args));
+        SetLength(kinds, Length(c.Args));
+        for i := 0 to High(c.Args) do
+        begin
+          sql[i] := One(i);
+          kinds[i] := c.Args[i].Kind;
+        end;
+        Result := FuncSql(c.Name, dialect, sql, kinds, c.Parts, c.Kind);
+      end;
+  end;
 end;
 
 function TBinder.Put(const v: uDbTypes.TDbValue): string;
@@ -131,9 +211,9 @@ function RefColumn(const b: TBrowse; const ref: TColRef): Integer;
 var
   i: Integer;
 begin
-  if Length(ref.Path) = 0 then exit(ColumnOf(b, ref.Column));
+  if (Length(ref.Path) = 0) and (ref.Formula = '') then exit(ColumnOf(b, ref.Column));
   for i := b.Shown to High(b.Columns) do
-    if (Length(b.Columns[i].Ref.Path) > 0) and SameRef(b.Columns[i].Ref, ref) then exit(i);
+    if ((Length(b.Columns[i].Ref.Path) > 0) or (b.Columns[i].Ref.Formula <> '')) and SameRef(b.Columns[i].Ref, ref) then exit(i);
   Result := -1;
 end;
 

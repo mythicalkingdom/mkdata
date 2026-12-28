@@ -70,7 +70,13 @@ type
     procedure CheckLink(const link: TLink; limit: Integer; out found, tried: Integer); override;
   end;
 
+{ the order of two values of a column, NULL last }
+function CompareValues(const a, b: TDbValue; kind: TDbKind): Integer;
+
 implementation
+
+uses
+  uCalc, uCalcFuncs, uViews;
 
 {$I shopdata.inc}
 
@@ -91,9 +97,11 @@ type
     FView: TView;
     FBase: TMemTable;
     FAll, FRows: TIntArray;          { row numbers of the base table: before the filters, and shown }
+    FCalcs: TStringList;             { the formulas read so far, each with its tree }
     { the rows of the last table of the path that the base row leads to }
     function Reach(baseRow: Integer; const path: TLinkPath; const from: TMemTable; out last: TMemTable): TIntArray;
     function Eval(baseRow: Integer; const ref: TColRef): TDbValue;
+    function EvalCalc(baseRow: Integer; const formula: string): TDbValue;
     function KindOf(const ref: TColRef): TDbKind;
     function Passes(baseRow: Integer; const f: TFilterItem): Boolean;
     function PassesText(baseRow: Integer): Boolean;
@@ -101,6 +109,7 @@ type
     procedure Sort;
   public
     function Shot(row: Integer): TRecordShot; override;
+    destructor Destroy; override;
     constructor Create(source: TMemSource; const view: TView);
     function Count: Integer; override;
     function TotalCount: Integer; override;
@@ -609,6 +618,12 @@ begin
   end;
 end;
 
+destructor TMemRowset.Destroy;
+begin
+  FCalcs.Free;
+  inherited Destroy;
+end;
+
 constructor TMemRowset.Create(source: TMemSource; const view: TView);
 var
   i, j, n, origin: Integer;
@@ -616,6 +631,9 @@ var
   ok: Boolean;
   f: TFilterItem;
 begin
+  FCalcs := TStringList.Create;
+  FCalcs.OwnsObjects := True;
+  FCalcs.CaseSensitive := True;
   FSource := source;
   FView := view;
   FBase := source.Tbl(view.Table);
@@ -732,6 +750,114 @@ begin
   SetLength(Result, n);
 end;
 
+function TMemRowset.EvalCalc(baseRow: Integer; const formula: string): TDbValue;
+var
+  calc: TObject;
+  i: Integer;
+  why: string;
+  fs: TFormatSettings;
+
+  function Number(const v: TDbValue): Double;
+  begin
+    Result := StrToFloatDef(v.Text, 0, fs);
+  end;
+
+  function Said(x: Double; kind: TDbKind; places: Integer = 2): TDbValue;
+  begin
+    if kind = dkInteger then Result := DbValue(IntToStr(Round(x)))
+    else if places = 0 then Result := DbValue(FormatFloat('0', x, fs))
+    else Result := DbValue(FormatFloat('0.' + StringOfChar('0', places), x, fs));
+  end;
+
+  function YesNo(b: Boolean): TDbValue;
+  begin
+    if b then Result := DbValue('1') else Result := DbValue('0');
+  end;
+
+  function Work(c: TCalc): TDbValue;
+  var
+    a, b: TDbValue;
+    k: Integer;
+    x, y: Double;
+    cmp: Integer;
+    kind: TDbKind;
+    values: array of TDbValue;
+    kinds: array of TDbKind;
+  begin
+    Result := DbNull;
+    case c.Op of
+      coColumn: exit(Eval(baseRow, c.Ref));
+      coNumber, coText, coYesNo: exit(DbValue(c.Text));
+      coFunction:
+        begin
+          values := nil;
+          kinds := nil;
+          SetLength(values, Length(c.Args));
+          SetLength(kinds, Length(c.Args));
+          for k := 0 to High(c.Args) do
+          begin
+            values[k] := Work(c.Args[k]);
+            kinds[k] := c.Args[k].Kind;
+          end;
+          exit(FuncValue(c.Name, values, kinds, c.Parts, c.Kind));
+        end;
+    end;
+    a := Work(c.Args[0]);
+    if c.Op = coIsNull then exit(YesNo((a.State = dsNull) = (c.Name = 'is')));
+    if (c.Name = 'and') or (c.Name = 'or') then
+    begin
+      { as SQL has it: one side can settle it, even when the other is not known }
+      b := Work(c.Args[1]);
+      k := Ord(c.Name = 'or');
+      if ((a.State <> dsNull) and (a.Text = IntToStr(k))) or ((b.State <> dsNull) and (b.Text = IntToStr(k))) then exit(YesNo(k = 1));
+      if (a.State = dsNull) or (b.State = dsNull) then exit;
+      exit(YesNo(k = 0));
+    end;
+    if a.State = dsNull then exit;
+    if c.Op = coMinus then exit(Said(-Number(a), c.Kind));
+    if c.Op = coNot then exit(YesNo(a.Text <> '1'));
+    b := Work(c.Args[1]);
+    if b.State = dsNull then exit;
+    if c.Name = '||' then exit(DbValue(a.Text + b.Text));
+    if (c.Name = '+') or (c.Name = '-') or (c.Name = '*') or (c.Name = '/') then
+    begin
+      x := Number(a);
+      y := Number(b);
+      case c.Name[1] of
+        '+': Result := Said(x + y, c.Kind);
+        '-': Result := Said(x - y, c.Kind);
+        '*': Result := Said(x * y, c.Kind);
+      else
+        if y <> 0 then Result := Said(x / y, dkDecimal, 4);
+      end;
+      exit;
+    end;
+    kind := c.Args[0].Kind;
+    if kind = dkInteger then kind := c.Args[1].Kind;
+    cmp := CompareValues(a, b, kind);
+    case c.Name of
+      '=': Result := YesNo(cmp = 0);
+      '<>': Result := YesNo(cmp <> 0);
+      '<': Result := YesNo(cmp < 0);
+      '<=': Result := YesNo(cmp <= 0);
+      '>': Result := YesNo(cmp > 0);
+      '>=': Result := YesNo(cmp >= 0);
+    end;
+  end;
+
+begin
+  fs := DefaultFormatSettings;
+  fs.DecimalSeparator := '.';
+  i := FCalcs.IndexOf(formula);
+  if i < 0 then
+  begin
+    calc := CompileCalc(FSource, FBase.Info.Name, formula, why);
+    i := FCalcs.AddObject(formula, calc);
+  end;
+  if FCalcs.Objects[i] = nil then exit(DbNull);
+  Result := Work(TCalc(FCalcs.Objects[i]));
+end;
+
 function TMemRowset.Eval(baseRow: Integer; const ref: TColRef): TDbValue;
 var
   rows: TIntArray;
@@ -742,6 +868,7 @@ var
   fs: TFormatSettings;
   kind: TDbKind;
 begin
+  if ref.Formula <> '' then exit(EvalCalc(baseRow, ref.Formula));
   if Length(ref.Path) = 0 then
   begin
     c := FSource.ColumnIndex(FBase.Info.Name, ref.Column);
@@ -786,6 +913,7 @@ var
   link: TLink;
   c: Integer;
 begin
+  if ref.Formula <> '' then exit(RefKind(FSource, FBase.Info.Name, ref));
   if ref.Summary = suCount then exit(dkInteger);
   if ref.Summary in [suSum, suAverage] then exit(dkDecimal);
   table := FBase.Info.Name;

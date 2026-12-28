@@ -2,7 +2,7 @@
 
 A desktop database browser and editor, mainly for PostgreSQL, then MariaDB, also SQLite. Free Pascal, Lazarus / LCL, with the look of mkwrite and mkcalc.
 
-**State (2026-12-27): M1 done. M2 done (mkdb). M3 done (browsing PostgreSQL and SQLite, read-only). M4 mostly done. M5 done (MariaDB, reading). M6 done (mkcalc uses mkdb). M7 done (writing and undo). M8 built (editing in the window, off until allowed for a database). M9 done (version 0.1.0: help, man page, menu entry, .deb). Version 0.1.5 released: tabs, "Group by", export to CSV/TSV, and a Windows installer. What is left: docs/HANDOFF.md.** Read [docs/HANDOFF.md](docs/HANDOFF.md) first.
+**State (2026-12-27): M1 done. M2 done (mkdb). M3 done (browsing PostgreSQL and SQLite, read-only). M4 mostly done. M5 done (MariaDB, reading). M6 done (mkcalc uses mkdb). M7 done (writing and undo). M8 built (editing in the window, off until allowed for a database). M9 done (version 0.1.0: help, man page, menu entry, .deb). Version 0.1.5 released: tabs, "Group by", export to CSV/TSV, and a Windows installer. Calculated columns are built, not yet released. What is left: docs/HANDOFF.md.** Read [docs/HANDOFF.md](docs/HANDOFF.md) first.
 
 `make test` runs everything; `make gui` builds `build/mkdata`.
 

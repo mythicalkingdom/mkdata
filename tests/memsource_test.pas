@@ -2,7 +2,10 @@ program memsource_test;
 {$mode objfpc}{$H+}
 { The source in memory, views and suggested links, without a window. }
 uses
+  {$IFDEF UNIX}cwstring,{$ENDIF}      { capitals beyond ASCII, as the window has them }
   SysUtils, uDataSource, uMemSource, uViews;
+
+{$I calccases.inc}
 
 var
   src: TMemSource;
@@ -210,6 +213,36 @@ begin
   Check('a related column goes beside the others from there', ColTitle(src, v.Columns[4]) = 'customer › phone');
 end;
 
+{ every function of a formula, worked out here }
+procedure Calculations;
+var
+  i: Integer;
+  v: TView;
+  r: TRowset;
+  x: TDbValue;
+  ok: Boolean;
+  a, b: Double;
+  fs: TFormatSettings;
+begin
+  fs := DefaultFormatSettings;
+  fs.DecimalSeparator := '.';
+  for i := 0 to High(CalcCases) do
+  begin
+    v := DefaultView(src, 'orders');
+    Insert(CalcRef('calc', CalcCases[i][0]), v.Columns, Length(v.Columns));
+    r := src.Rows(v);
+    x := r.Value(0, High(v.Columns));
+    if CalcCases[i][1] = '-' then ok := x.State = dsNull
+    else if x.State = dsNull then ok := False
+    else if CalcCases[i][2] = 'n' then
+      ok := TryStrToFloat(x.Text, a, fs) and TryStrToFloat(CalcCases[i][1], b, fs) and (Abs(a - b) < 1E-6)
+    else ok := x.Text = CalcCases[i][1];
+    if x.State = dsNull then x.Text := '-';
+    Check(CalcCases[i][0] + ' gives [' + x.Text + ']', ok);
+    r.Free;
+  end;
+end;
+
 begin
   src := TMemSource.Create;
   Check('the tables', src.HasTable('orders') and src.HasTable('log') and src.HasTable('stock_value'));
@@ -219,6 +252,7 @@ begin
   Totals;
   Filters;
   Suggestions;
+  Calculations;
   src.Free;
   WriteLn('memsource: ', total - fails, '/', total, ' checks passed');
   if fails > 0 then Halt(1);

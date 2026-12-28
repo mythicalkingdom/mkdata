@@ -96,6 +96,7 @@ type
     function SqlText(const view: TView): string; override;
     function Groups(const view: TView; limit: Integer; out more, pending: Boolean; out why: string): TGroupLines; override;
     function GroupSqlText(const view: TView): string; override;
+    function CalcLacks(const func: string): string; override;
     procedure StartExport(const view: TView; const spec: TExportSpec); override;
     function Exporting(out got: Int64): Boolean; override;
     function Related: Boolean; override;
@@ -118,6 +119,9 @@ type
   end;
 
 implementation
+
+uses
+  uCalc;
 
 type
   TCatalogJob = class(TJob)
@@ -657,7 +661,7 @@ var
   var
     x: TColRef;
   begin
-    if Length(r.Path) = 0 then exit;
+    if (Length(r.Path) = 0) and (r.Formula = '') then exit;
     for x in refs do
       if SameRef(x, r) then exit;
     Insert(r, refs, Length(refs));
@@ -852,6 +856,40 @@ var
     if r.Summary = suCount then Result := 'coalesce(' + a + '.n, 0)' else Result := a + '.n';
   end;
 
+  { a calculated column; '' when it cannot be read any more }
+  function Calculated(const r: TColRef; out kind: uDataSource.TDbKind): string;
+  var
+    calc: TCalc;
+    reads: TColRefs;
+    cols: TStringArray;
+    k: Integer;
+    why: string;
+    k2: uDataSource.TDbKind;
+    bin, far: Boolean;
+  begin
+    Result := '';
+    kind := uDataSource.dkText;
+    calc := CompileCalc(Self, t.Info.Name, r.Formula, why);
+    if calc = nil then exit;
+    try
+      reads := nil;
+      CalcColumns(calc, reads);
+      cols := nil;
+      SetLength(cols, Length(reads));
+      for k := 0 to High(reads) do
+      begin
+        cols[k] := Expression(reads[k], k2, bin, far);
+        if (cols[k] = '') or bin then exit;
+      end;
+      kind := calc.Kind;
+      Result := CalcSql(calc, FDialect, cols);
+      { a text alone has no type of its own in PostgreSQL }
+      if (FDialect = sdPostgres) and (calc.Op = coText) then Result := 'cast(' + Result + ' as text)';
+    finally
+      calc.Free;
+    end;
+  end;
+
   { only the rows reached from one record: there is a way back to it }
   function Reached: string;
   var
@@ -918,7 +956,13 @@ begin
     for i := 0 to High(refs) do
     begin
       col := Default(TBrowseColumn);
-      expr := Expression(refs[i], col.Kind, col.Binary, col.OffsetOnly);
+      if refs[i].Formula <> '' then
+      begin
+        expr := Calculated(refs[i], col.Kind);
+        { a worked-out number is not sent back to find the next page: it might not come out equal }
+        col.OffsetOnly := True;
+      end
+      else expr := Expression(refs[i], col.Kind, col.Binary, col.OffsetOnly);
       if expr = '' then continue;
       { named as the screen names it, so that the statement can be read }
       heading := ColTitle(Self, refs[i]);
@@ -1612,6 +1656,12 @@ begin
     SetLength(Result[i].Totals, Length(totals));
     for k := 0 to High(totals) do Result[i].Totals[k] := Value(e.Rows[i], Length(keys) + 1 + k);
   end;
+end;
+
+function TSqlSource.CalcLacks(const func: string): string;
+begin
+  Result := '';
+  if (func = 'split_part') and (FDialect = sdSqlite) then Result := 'SQLite has no split_part()';
 end;
 
 procedure TSqlSource.StartExport(const view: TView; const spec: TExportSpec);
@@ -2415,7 +2465,8 @@ begin
               if TSqlRowset(FRowsets[i]).FTable = t then
               begin
                 for k := t.Browse.Shown to High(TSqlRowset(FRowsets[i]).FBrowse.Columns) do
-                  if relinked and (Length(TSqlRowset(FRowsets[i]).FBrowse.Columns[k].Ref.Path) > 0) then r.Patched := False;
+                  if (relinked and (Length(TSqlRowset(FRowsets[i]).FBrowse.Columns[k].Ref.Path) > 0)) or
+                    (TSqlRowset(FRowsets[i]).FBrowse.Columns[k].Ref.Formula <> '') then r.Patched := False;
                 TSqlRowset(FRowsets[i]).Patch(key, job.Done.After[0]);
               end;
           end;
